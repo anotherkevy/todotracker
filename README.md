@@ -42,8 +42,12 @@ The dot next to ⚙︎ shows sync status: grey = local only, green = synced, ora
 Replace the changed files in the GitHub repo (or `git push`). Bump `CACHE` in `sw.js` and `APP_VERSION` in `app.js`.
 Open the app on your phone; it picks up the new version (close and reopen it if you still see the old one).
 
-## Tips
-- Quick add: end with `!` for high priority. In Shopping, `milk @costco` files it under Costco.
-- Tap a task to set a due date, repeat schedule, time estimate, amount, and **where you can do it**
-  (home / laptop / phone / out / store). The **Now** tab uses those to plan your free time.
-- Recurring chores and bills roll forward to the next due date when you check them off. Daily habits reset each day and track a streak.
+## Using the app
+- **+** (bottom bar, or "New item" in the side menu) opens the add pop-up: name, list, priority, and list-specific fields.
+- **☰** opens the side menu with all lists (Errands, Shopping, Home, Daily, Finance, Desk). On a computer it stays open as a sidebar.
+- **★ Pinned** (bottom bar) shows pinned lists and tasks. Tap ☆ on a task, or ☆ in the top bar of a list, to pin it.
+- **Priority:** None (no highlight), Low (blue), Medium (orange), High (red).
+- **Shopping:** sections for Costco / Bulk, Groceries, plus any store you add from the Store dropdown. Refunds/returns are highlighted purple.
+- **Swipe left** on any task to delete it (Undo appears briefly).
+- **Now:** pick where you are and how long you have; it plans tasks whose "Where can I do this?" tags fit.
+- Recurring chores and bills roll forward to the next due date when checked off. Daily habits reset each day and track a streak.

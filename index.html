@@ -16,8 +16,16 @@
 <title>Life Todo</title>
 </head>
 <body>
+  <aside id="drawer" class="drawer" aria-label="Lists">
+    <div class="drawer-h">Life Todo</div>
+    <button class="new-btn" data-act="new">＋ New item</button>
+    <nav id="drawerNav"></nav>
+  </aside>
+  <div id="scrim" class="scrim"></div>
   <header class="top">
+    <button id="menuBtn" class="icon-btn menu-btn" aria-label="Open lists">☰</button>
     <h1 id="title">Now</h1>
+    <button id="listPin" class="icon-btn star-btn hidden" data-act="pinlist" aria-label="Pin list">☆</button>
     <div class="top-right">
       <span id="syncDot" class="sync-dot local" title="Local only"></span>
       <button id="settingsBtn" class="icon-btn" aria-label="Settings">⚙︎</button>
