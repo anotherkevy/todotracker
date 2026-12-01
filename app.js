@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.14.1';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -404,7 +404,7 @@ function viewCat(cat) {
   const all = items.filter(i => i.cat === cat && !i.deleted && (cat !== 'household' || !i.hh || i.hh === hh?.id));
   const open = all.filter(isOpen).sort(cmp);
   const closed = all.filter(i => !isOpen(i));
-  let h = cat === 'household' ? shareCard() : '';
+  let h = '';
 
   if (cat === 'daily') {
     const done = closed.length, total = all.length;
@@ -434,6 +434,7 @@ function viewCat(cat) {
     }
   }
   if (!all.length && cat !== 'shopping') h += `<p class="empty">Nothing here yet. Tap + to add one.</p>`;
+  if (cat === 'household') h += shareCard();   // small, low-key option at the bottom
   return h;
 }
 const section = (title, list) => list.length ? `${title ? `<div class="sec-h"><span>${esc(title)}</span></div>` : ''}<div class="list">${list.map(i => row(i)).join('')}</div>` : '';
@@ -880,11 +881,11 @@ async function leaveHousehold() {
   unsubscribeShared(); hh = null; meta.hh = null; persist(); closeSheet(); render(); toast('You left the shared Household list — you kept a copy of its tasks');
 }
 function shareCard() {
-  if (!user) return `<div class="share-card muted-card"><span>👥 Sign in to share this list with someone</span><button class="link" data-act="setup">Sign in</button></div>`;
+  if (!user) return `<button class="share-link" data-act="setup">👥 Sign in to share this list</button>`;
   const others = hh ? hh.members.filter(m => m.user_id !== user.id) : [];
-  if (!others.length && !hh?.invites?.length) return `<button class="share-card" data-act="share"><span>👥 <b>Share this list</b><small>Invite someone to see and add Household tasks with you</small></span><span class="chev">›</span></button>`;
+  if (!others.length && !hh?.invites?.length) return `<button class="share-link" data-act="share">👥 Share this list</button>`;
   const who = others.length ? `Shared with ${others.map(memberFirst).join(', ')}` : `Invite sent to ${hh.invites[0].email}`;
-  return `<button class="share-card on" data-act="share"><span><span class="faces">${[...hh.members].map(m => face(m)).join('')}</span><b>${esc(who)}</b></span><span class="link">Manage</span></button>`;
+  return `<button class="share-link" data-act="share"><span class="faces">${[...hh.members].map(m => face(m)).join('')}</span>${esc(who)} · <u>Manage</u></button>`;
 }
 function face(m) {
   const n = memberFirst(m) || '?'; let h = 0; for (const ch of (m.name || m.email || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;

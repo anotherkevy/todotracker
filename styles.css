@@ -392,3 +392,10 @@ html, body { overscroll-behavior-y: none; }
 .setup-banner.invite { border-left-color: var(--ok); }
 .invite-msg { margin: 0; } .invite-msg p { margin: 6px 0; }
 .panel > .list { margin: 0; }
+
+/* v1.14.1: sharing is a small link at the bottom of the Household list */
+.share-link { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 18px auto 4px; border: 0; background: none;
+  color: var(--muted); font-size: 13px; padding: 6px 10px; border-radius: 999px; }
+.share-link:active { background: var(--card); }
+.share-link u { text-decoration: none; color: var(--accent); }
+.share-link .face { width: 20px; height: 20px; font-size: 10px; box-shadow: 0 0 0 2px var(--bg); }
