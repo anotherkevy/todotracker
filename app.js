@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.11.1';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -713,7 +713,9 @@ async function initSync() {
   if (user) await pull(); else setSync('signedout');
 }
 async function pull() {
-  if (sb && user && items.some(i => i.demo)) { clearDemo(); render(); }
+  // Signing in replaces the demo tasks with the tasks saved to your account
+  let fromDemo = false;
+  if (sb && user && items.some(i => i.demo)) { clearDemo(); fromDemo = true; render(); }
   if (!sb || !user) return; setSync('syncing');
   const { data, error } = await sb.from('items').select('id,data');
   if (error) { setSync('error', error.message); return; }
@@ -724,7 +726,9 @@ async function pull() {
     else if ((li.updatedAt || '') > (ri.updatedAt || '')) dirty.add(r.id);
   }
   for (const i of map.values()) if (!remote.has(i.id)) dirty.add(i.id);
-  items = [...map.values()]; persist(); render(); await push();
+  items = [...map.values()]; persist(); render();
+  if (fromDemo) { const n = items.filter(i => !i.deleted && CATS[i.cat]).length; ui.tab = 'now'; render(); toast(n ? `Signed in — loaded your ${n} task${n === 1 ? '' : 's'}` : 'Signed in — demo cleared. Tap + to add your first task'); }
+  await push();
 }
 let pushing = false, pushTimer;
 function scheduleSync() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 800); }
