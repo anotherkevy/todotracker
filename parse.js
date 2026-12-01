@@ -1,0 +1,204 @@
+// Life Todo — natural-language entry parser.
+// parseEntry("refund box on Amazon by Monday at 3p") →
+//   { title: "Refund box", cat: "shopping", store: "Amazon", refund: true, due: "2026-12-07", time: "15:00", ... }
+// Pure function (no DOM), so it can be unit-tested in Node.
+// Fields are only present when something was detected.
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const WD = '(sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)';
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MON = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const LISTS = { errands: 'errands', errand: 'errands', shopping: 'shopping', shop: 'shopping', home: 'household', household: 'household',
+  chores: 'household', daily: 'daily', habits: 'daily', finance: 'finance', finances: 'finance', money: 'finance', desk: 'desk', laptop: 'desk', work: 'desk' };
+
+// Store name patterns → store section. Order matters (first match wins).
+const STORES = [
+  ["costco|sam'?s club|bj'?s(?: wholesale)?|bulk store|wholesale|in bulk", 'Costco / Bulk'],
+  ["grocery store|grocery|groceries|supermarket|safeway|trader joe'?s?|tj'?s|whole foods|kroger|ralphs|vons|sprouts|aldi|publix|h-?e-?b|wegmans|albertsons|food ?4 ?less|99 ranch|h ?mart|farmers'? market", 'Groceries'],
+  ['amazon', 'Amazon'], ['target', 'Target'], ['walmart', 'Walmart'], ['home depot', 'Home Depot'], ["lowe'?s", "Lowe's"],
+  ['best buy', 'Best Buy'], ['ikea', 'IKEA'], ['cvs', 'CVS'], ['walgreens', 'Walgreens'], ['rite aid', 'Rite Aid'],
+  ['apple store', 'Apple Store'], ['rei', 'REI'], ['nordstrom', 'Nordstrom'], ["macy'?s", "Macy's"], ['sephora', 'Sephora'],
+  ['ulta', 'Ulta'], ['petco', 'Petco'], ['petsmart', 'PetSmart'], ['chewy', 'Chewy'], ['etsy', 'Etsy'], ['ebay', 'eBay'],
+  ['wayfair', 'Wayfair'], ['zara', 'Zara'], ['uniqlo', 'Uniqlo'], ['nike', 'Nike'], ['staples', 'Staples'],
+  ['michaels', 'Michaels'], ['ace hardware', 'Ace Hardware'], ['dollar tree', 'Dollar Tree'], ['tj ?maxx', 'TJ Maxx'],
+  ['marshalls', 'Marshalls'], ['old navy', 'Old Navy'], ['h&m', 'H&M'], ['dick\'?s(?: sporting goods)?', "Dick's"],
+];
+const BULK_ITEMS = /\b(toilet paper|tp|paper towels?|water bottles|sparkling water|la ?croix|trash bags|garbage bags|laundry detergent|detergent|diapers|wipes|dishwasher pods|kirkland)\b/i;
+const GROCERY_ITEMS = /\b(milk|eggs?|bread|butter|cheese|yogurt|cream|bananas?|apples?|oranges?|berries|strawberries|grapes|lemons?|limes?|fruit|veggies|vegetables|lettuce|spinach|kale|tomato(es)?|onions?|garlic|potato(es)?|avocados?|carrots?|broccoli|peppers?|cucumbers?|chicken|beef|pork|steak|bacon|turkey|ham|fish|salmon|tuna|shrimp|tofu|rice|pasta|noodles|cereal|oatmeal|oats|granola|coffee( beans)?|tea|juice|soda|snacks?|chips|crackers|cookies|chocolate|ice cream|flour|sugar|salt|pepper|olive oil|cooking oil|vinegar|ketchup|mustard|mayo|sauce|salsa|hummus|peanut butter|jam|honey|toothpaste|toothbrush(es)?|floss|mouthwash|shampoo|conditioner|body wash|soap|hand soap|deodorant|razors?|lotion|sunscreen|tissues|kleenex|toilet paper|paper towels?|dish soap|sponges?|detergent|trash bags|diapers|wipes|batteries|light ?bulbs?|groceries|dog food|cat food|cat litter|vitamins|medicine|advil|tylenol)\b/i;
+
+// Category keyword rules. "start" rules only match the first word(s); "any" match anywhere.
+const RULES = [
+  { cat: 'finance', start: /^(pay|transfer|deposit|invest|rebalance|budget|file|reimburse|venmo|zelle|refinance|contribute|cancel subscription)\b/i,
+    any: /\b(bills?|rent|mortgage|tax(es)?|401\s?k|ira|roth|hsa|fsa|invest(ment)?s?|rebalance|stocks?|portfolio|brokerage|budget|expenses?|reimburse(ment)?|venmo|zelle|paypal|credit card|bank|insurance|premium|invoice|paycheck|payroll|savings|loan|statement|subscription)\b/i },
+  { cat: 'household', start: /^(clean|vacuum|wash|mop|dust|sweep|tidy|organize|declutter|fold|iron|mow|water|weed|fix|repair|replace|change|take out|empty|unload|load|scrub|wipe|make the bed|cook|meal prep|defrost|descale|hang)\b/i,
+    any: /\b(laundry|dishes|dishwasher|vacuum|trash|garbage|recycling|bathroom|toilet|shower|kitchen|fridge|freezer|oven|stove|microwave|bedroom|closet|garage|yard|lawn|plants|sheets|bedding|windows|floors?|counter ?tops?|counters|gutters|filter|smoke detector|lightbulb|furnace|ac unit|sink|drain)\b/i },
+  { cat: 'desk', start: /^(email|e-mail|reply|respond|write|draft|update|research|apply|submit|fill out|review|schedule|book|plan|print|scan|back ?up|sign up|register|renew|unsubscribe|read|study|learn|code|design|edit|send|message|slack|zoom|follow up|look up|google|compare|order online|download|upload)\b/i,
+    any: /\b(email|e-mail|inbox|resume|cv|cover letter|spreadsheet|slides|deck|report|proposal|document|doc|online|website|laptop|computer|zoom|form|application|password|backup|photos|calendar|newsletter|portal|account)\b/i },
+  { cat: 'errands', start: /^(pick up|drop off|drop|mail|ship|post|return library|get (a )?haircut|go to|visit|take .* to)\b/i,
+    any: /\b(dmv|post office|usps|ups|fedex|pharmacy|prescription|dry ?clean(ing|ers)?|tailor|haircut|barber|salon|car ?wash|oil change|car service|tires?|smog|mechanic|dentist|doctor|dr\.?|vet|clinic|appointment|library|bank branch|notary|passport|license|registration)\b/i },
+];
+
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const wdIndex = s => WEEKDAYS.findIndex(w => w.startsWith(s.slice(0, 3).toLowerCase()));
+const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+export function parseEntry(input, { now = new Date(), stores = [] } = {}) {
+  const out = {};
+  let s = ' ' + String(input || '') + ' ';
+  const take = (re, fn) => { s = s.replace(re, (...m) => { const r = fn(...m); return r === false ? m[0] : ' '; }); };
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  // 1. Explicit list: "#desk", "to my shopping list", "(finance)"
+  take(/(?:^|\s)#(\w+)/i, (m, w) => LISTS[w.toLowerCase()] ? (out.cat = LISTS[w.toLowerCase()], true) : false);
+  take(/\b(?:to|on|in|for) (?:the |my )?(errands?|shopping|home|household|chores|daily|habits|finances?|money|desk|laptop|work) list\b/i, (m, w) => { out.cat = LISTS[w.toLowerCase()]; });
+
+  // 2. Priority
+  take(/\s(!{1,3})\s*$/, () => { out.priority = 'high'; });
+  take(/\b(urgent(ly)?|asap|a\.s\.a\.p\.?|high priority|top priority|important|critical)\b/i, () => { out.priority = 'high'; });
+  take(/\b(medium|med|normal) priority\b/i, () => { out.priority = 'medium'; });
+  take(/\b(low priority|someday|whenever|no rush|eventually|if time)\b/i, () => { out.priority = 'low'; });
+
+  // 3. Amount
+  take(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)\b/, (m, a) => { out.amount = Number(a.replace(/,/g, '')); });
+
+  // 4. Repeats
+  take(/\b(every ?day|daily|each day|every morning|every night|nightly|each morning|each night)\b/i, () => { out.daily = true; });
+  take(new RegExp(`\\bevery\\s+${WD}s?\\b`, 'i'), (m, w) => {
+    out.recur = { n: 1, unit: 'week' };
+    const i = wdIndex(w); out.due = ymd(addDays(today, ((i - today.getDay() + 7) % 7)));
+  });
+  take(/\b(?:every\s+other\s+week|biweekly|bi-weekly|every 2 weeks|every two weeks|fortnightly)\b/i, () => { out.recur = { n: 2, unit: 'week' }; });
+  take(/\bevery\s+(\d+|two|three|four|six)\s+(day|week|month)s?\b/i, (m, n, u) => {
+    const num = { two: 2, three: 3, four: 4, six: 6 }[n.toLowerCase()] || Number(n); out.recur = { n: num, unit: u.toLowerCase() };
+  });
+  take(/\b(?:every\s+(week|month|year|quarter)|(weekly|monthly|yearly|annually|quarterly))\b/i, (m, a, b) => {
+    const u = (a || b).toLowerCase();
+    out.recur = /quarter/.test(u) ? { n: 3, unit: 'month' } : /year|annual/.test(u) ? { n: 12, unit: 'month' } : { n: 1, unit: /month/.test(u) ? 'month' : 'week' };
+  });
+
+  // 5. Dates
+  const setDue = d => { out.due = ymd(d); };
+  const PRE = '(?:\\b(?:by|on|due|before|this|for|until|til|till)\\s+)?';
+  take(new RegExp(`${PRE}\\b(today|tonight|this evening|tomorrow|tmrw|tmr)\\b`, 'i'), (m, w) => {
+    w = w.toLowerCase();
+    if (w === 'today') setDue(today);
+    else if (w === 'tonight' || w === 'this evening') { setDue(today); out.time ||= w === 'tonight' ? '20:00' : '18:00'; }
+    else setDue(addDays(today, 1));
+  });
+  take(/\b(?:by\s+|on\s+|due\s+)?(?:the\s+)?(?:end of (?:the )?week|eow|this weekend|the weekend|weekend|end of (?:the )?month|eom|next week|next month)\b/i, (m) => {
+    m = m.toLowerCase(); const dow = today.getDay();
+    if (/end of (the )?week|eow/.test(m)) setDue(addDays(today, (5 - dow + 7) % 7));
+    else if (/weekend/.test(m)) setDue(addDays(today, (6 - dow + 7) % 7));
+    else if (/end of (the )?month|eom/.test(m)) setDue(new Date(today.getFullYear(), today.getMonth() + 1, 0));
+    else if (/next week/.test(m)) setDue(addDays(today, ((1 - dow + 7) % 7) || 7));
+    else if (/next month/.test(m)) setDue(new Date(today.getFullYear(), today.getMonth() + 1, 1));
+  });
+  take(/\b(?:in|within)\s+(\d+|a|an|one|two|three|four|five|a couple(?: of)?|a few)\s+(day|week|month)s?\b/i, (m, n, u) => {
+    const num = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5 }[n.toLowerCase()] || (/couple/i.test(n) ? 2 : /few/i.test(n) ? 3 : Number(n));
+    const d = new Date(today);
+    if (/month/i.test(u)) d.setMonth(d.getMonth() + num); else d.setDate(d.getDate() + num * (/week/i.test(u) ? 7 : 1));
+    setDue(d);
+  });
+  take(new RegExp(`(?:\\b(?:by|on|due|before|this|next|until|til|till|for)\\s+)?(?:(?:the\\s+)?(next|this|coming)\\s+)?\\b${WD}\\b`, 'i'), (m, _q, w) => {
+    if (out.recur && out.due) return false; // "every monday" already handled
+    const i = wdIndex(w); let diff = (i - today.getDay() + 7) % 7;
+    if (diff === 0 && !/\bthis\b/i.test(m)) diff = 7;
+    setDue(addDays(today, diff));
+  });
+  take(new RegExp(`(?:\\b(?:by|on|due|before|until|for)\\s+)?\\b${MON}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, 'i'), (m, mon, d, y) => {
+    const mi = MONTHS.indexOf(mon.slice(0, 3).toLowerCase());
+    let dt = new Date(y ? Number(y) : today.getFullYear(), mi, Number(d));
+    if (!y && dt < today) dt = new Date(today.getFullYear() + 1, mi, Number(d));
+    setDue(dt);
+  });
+  take(/\b(?:by|on|due|before|until|for)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/i, (m, d) => {
+    let dt = new Date(today.getFullYear(), today.getMonth(), Number(d));
+    if (dt < today) dt = new Date(today.getFullYear(), today.getMonth() + 1, Number(d));
+    setDue(dt);
+  });
+  take(/(?:\b(?:by|on|due|before|until|for)\s+)(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b|\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*$/i, (m, a, b, c, a2, b2, c2) => {
+    const mo = Number(a || a2) - 1, d = Number(b || b2), y = c || c2;
+    if (mo > 11 || d > 31) return false;
+    let dt = new Date(y ? (String(y).length === 2 ? 2000 + Number(y) : Number(y)) : today.getFullYear(), mo, d);
+    if (!y && dt < today) dt = new Date(today.getFullYear() + 1, mo, d);
+    setDue(dt);
+  });
+
+  // 6. Times: "at 3p", "3:30 pm", "15:00", "noon", "in the morning"
+  take(/\b(?:at|@|by|around|before)?\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m?\.?|p\.?m?\.?)(?=\s|$|[,.!])/i, (m, h, mi, ap) => {
+    let hr = Number(h) % 12; if (/^p/i.test(ap)) hr += 12; if (hr > 23 || Number(mi || 0) > 59) return false;
+    out.time = `${pad(hr)}:${mi || '00'}`;
+  });
+  take(/\b(?:at|@|by|around|before)\s+(\d{1,2}):(\d{2})\b/i, (m, h, mi) => {
+    if (Number(h) > 23) return false; let hr = Number(h); if (hr >= 1 && hr <= 7) hr += 12; out.time = `${pad(hr)}:${mi}`;
+  });
+  take(/\b(?:at|@)\s+(\d{1,2})(?=\s|$)(?!\s*(?:am|pm|%|\/|st|nd|rd|th|days?|weeks?))/i, (m, h) => {
+    let hr = Number(h); if (hr < 1 || hr > 12) return false; if (hr <= 7) hr += 12; out.time = `${pad(hr)}:00`;
+  });
+  take(/\b(?:at\s+)?(noon|midday|midnight)\b/i, (m, w) => { out.time = /mid(night)/i.test(w) ? '23:59' : '12:00'; });
+  take(/\b(?:in the |this )?(morning|afternoon|evening)\b/i, (m, w) => {
+    if (out.daily) return false; out.time ||= { morning: '09:00', afternoon: '15:00', evening: '18:00' }[w.toLowerCase()];
+  });
+  if (out.time && !out.due) {
+    const [h, mi] = out.time.split(':').map(Number);
+    const at = new Date(today); at.setHours(h, mi);
+    out.due = ymd(at > now ? today : addDays(today, 1));
+  }
+
+  // 7. Store
+  const fuzzy = x => esc(x).replace(/'/g, "'?").replace(/([^'])s$/i, "$1'?s");
+  const storePats = [...stores.filter(x => !STORES.some(([, n]) => n === x)).map(x => [fuzzy(x), x]), ...STORES];
+  for (const [pat, name] of storePats) {
+    const re = new RegExp(`(?:(?:\\b(?:at|from|on|via|to|in|through)|@)\\s*(?:the\\s+)?)?\\b(?:${pat})(?:\\s+(?:store|run|order))?(?=\\s|$|[,.!])`, 'i');
+    if (re.test(s)) { out.store = name; s = s.replace(re, ' '); break; }
+  }
+
+  // 8. Refund / return
+  if (/\b(refunds?|refunded|returns?|returning|exchange|send(ing)? back|rma)\b/i.test(s) && !/\breturn(ing)?\b.*\b(call|calls|email|text|message|favor|library|book|books|home|trip|flight|visit|serve)\b/i.test(s)) {
+    out.refund = true;
+  }
+
+  // 9. Category
+  const body = s.trim();
+  const shopVerb = /^(buy|purchase|order|restock|re-?order|grab|get|pick up|we need|need( to buy| more)?|we'?re out of|out of|running low on|low on|stock up on)\b/i;
+  if (!out.cat) {
+    if (out.daily) out.cat = 'daily';
+    else if (out.refund || out.store) out.cat = 'shopping';
+    else if (/^(buy|purchase|order|restock|re-?order|we need|need to buy|we'?re out of|out of|running low on|low on|stock up on)\b/i.test(body)) out.cat = 'shopping';
+    else if (/^(call|text|phone|facetime|ring)\b/i.test(body)) { out.cat = 'errands'; out.ctx = ['phone']; }
+    else {
+      // score each list: a leading verb counts 2, a keyword anywhere 1 (finance keywords count 2 — money words are a strong signal)
+      let best = null, bestScore = 0;
+      for (const r of RULES) {
+        const sc = (r.start.test(body) ? 2 : 0) + (r.any.test(body) ? (r.cat === 'finance' ? 2 : 1) : 0);
+        if (sc > bestScore) { best = r.cat; bestScore = sc; }
+      }
+      if (bestScore >= 2) out.cat = best;
+      else if (GROCERY_ITEMS.test(body) && (shopVerb.test(body) || body.split(/\s+/).length <= 3)) out.cat = 'shopping';
+      else if (best) out.cat = best;
+    }
+  }
+  if (out.cat === 'shopping' && !out.store) {
+    if (BULK_ITEMS.test(body)) out.store = 'Costco / Bulk';
+    else if (GROCERY_ITEMS.test(body)) out.store = 'Groceries';
+  }
+  if (/\b(online|on (my|the) laptop|on (my|the) computer)\b/i.test(s) && out.cat !== 'shopping') { out.ctx = ['laptop']; }
+
+  // 10. Title cleanup
+  let t = s;
+  if (out.cat === 'shopping') {
+    t = t.replace(/\b(online|on amazon)\b/i, ' ');
+    t = t.replace(/^\s*(buy|purchase|order|restock|re-?order|grab|get|pick up|we need|need to buy|need more|need|we'?re out of|out of|running low on|low on|stock up on)\s+(some\s+|more\s+|a\s+|an\s+)?/i, ' ');
+    const q = t.match(/^\s*(\d+)\s*(?:x\s+)?(?!\s*(?:am|pm|st|nd|rd|th))/i) || t.match(/\s(?:x\s?(\d+)|(\d+)\s?x)\s*$/i);
+    if (q) { out.qty = q[1] || q[2]; t = t.replace(q[0], ' '); }
+    else { const dz = t.match(/^\s*(a dozen|dozen|a couple(?: of)?|a few|a pack of|a box of|a bag of)\s+/i); if (dz) { out.qty = dz[1].replace(/^a /i, ''); t = t.replace(dz[0], ' '); } }
+  }
+  t = t.replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < 3; i++) t = t.replace(/\s*\b(by|on|at|from|for|due|before|until|til|till|in|the|to|and|this|next|every)\s*$/i, '').replace(/^\s*(to|and)\s+/i, '').replace(/[\s,;:.-]+$/, '').trim();
+  out.title = t ? cap(t) : '';
+  out.changed = out.title !== String(input || '').trim();
+  return out;
+}

@@ -1,3 +1,4 @@
+import { parseEntry } from './parse.js';
 // Life Todo — app logic.
 // ─────────────────────────────────────────────────────────────────────────────
 // DATA-SAFETY RULES FOR FUTURE UPDATES
@@ -7,10 +8,9 @@
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
-const REFUND_RE = /\b(refunds?|refunded|returns?|returning|exchange|send(ing)? back|rma)\b/i;
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
 const DEFAULT_STORES = ['Costco / Bulk', 'Groceries'];
 const LS_ITEMS = 'lifetodo.items.v1';
@@ -108,6 +108,12 @@ const recurFromCode = c => { if (!c) return null; const n = parseInt(c), u = c.s
 const recurToCode = r => r ? `${r.n}${r.unit[0]}` : '';
 const recurLabel = r => (RECURS.find(x => x[0] === recurToCode(r)) || [, `every ${r.n} ${r.unit}s`])[1].toLowerCase();
 const fmtDate = s => parseD(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const fmtTime = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`; };
+function fmtDue(d, t) {
+  const n = diffDays(today(), d);
+  const day = n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n > 1 && n < 7 ? parseD(d).toLocaleDateString(undefined, { weekday: 'short' }) : fmtDate(d);
+  return t ? `${day} ${fmtTime(t)}` : day;
+}
 const money = n => '$' + Number(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
 // ── Task semantics ──────────────────────────────────────────────────────────
@@ -237,19 +243,23 @@ function toast(msg, undo) {
   if (undo) t.querySelector('button').onclick = () => { undo(); t.classList.add('hidden'); };
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 4000);
 }
-function dueChip(du) {
+function dueChip(du, time) {
   if (du === null) return '';
+  const t = time ? ' ' + fmtTime(time) : '';
   if (du < 0) return `<span class="chip bad">Overdue ${-du}d</span>`;
-  if (du === 0) return `<span class="chip warn">Today</span>`;
-  if (du === 1) return `<span class="chip warn">Tomorrow</span>`;
-  if (du <= 7) return `<span class="chip">in ${du}d</span>`;
-  return `<span class="chip">${fmtDate(addDays(today(), du))}</span>`;
+  if (du === 0) {
+    const late = time && new Date().toTimeString().slice(0, 5) > time;
+    return `<span class="chip ${late ? 'bad' : 'warn'}">Today${t}</span>`;
+  }
+  if (du === 1) return `<span class="chip warn">Tomorrow${t}</span>`;
+  if (du <= 6) return `<span class="chip">${parseD(addDays(today(), du)).toLocaleDateString(undefined, { weekday: 'short' })}${t}</span>`;
+  return `<span class="chip">${fmtDate(addDays(today(), du))}${t}</span>`;
 }
 function row(it, { showCat = false } = {}) {
   const open = isOpen(it), du = daysUntil(it), m = [];
   if (showCat) m.push(`<span>${CATS[it.cat].icon} ${CATS[it.cat].label}</span>`);
   if (it.cat === 'daily') { const s = streak(it); if (s) m.push(`<span>🔥 ${s} day${s > 1 ? 's' : ''}</span>`); }
-  else if (open || it.recur) m.push(dueChip(du));
+  else if (open || it.recur) m.push(dueChip(du, it.dueTime));
   if (it.recur && it.cat !== 'daily') m.push(`<span>↻ ${esc(recurLabel(it.recur))}</span>`);
   if (it.amount) m.push(`<span>${money(it.amount)}</span>`);
   if (it.qty) m.push(`<span>×${esc(it.qty)}</span>`);
@@ -267,7 +277,7 @@ function row(it, { showCat = false } = {}) {
     </div><button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Unpin' : 'Pin'}">${it.pinned ? '★' : '☆'}</button></div></div>`;
 }
 const cmp = (a, b) => {
-  const da = a.due || '9999', db = b.due || '9999';
+  const da = (a.due || '9999') + (a.dueTime || '99'), db = (b.due || '9999') + (b.dueTime || '99');
   if (da !== db) return da < db ? -1 : 1;
   const p = x => ({ high: 0, medium: 1, low: 2 })[x.priority] ?? 3;
   if (p(a) !== p(b)) return p(a) - p(b);
@@ -492,19 +502,21 @@ function openSheet(it, isNew) {
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
   <form class="panel" id="editForm">
     <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${isNew ? 'New item' : 'Edit'}</b><button class="link strong">${isNew ? 'Add' : 'Save'}</button></div>
-    <label>Name<input name="title" required value="${esc(it.title)}" autocomplete="off" enterkeyhint="done"></label>
+    <label>Name<input name="title" required value="${esc(it.title)}" autocomplete="off" enterkeyhint="done" ${isNew ? 'placeholder="e.g. Refund box on Amazon by Friday"' : ''}></label>
+    <div class="nlp hidden"></div>
     <label>List<select name="cat">${Object.entries(CATS).map(([k, c]) => `<option value="${k}" ${it.cat === k ? 'selected' : ''}>${c.icon} ${c.label}</option>`).join('')}</select></label>
-    <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund<span class="auto-hint hidden">· detected from name</span></label>
+    <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund</label>
     <div><div class="label">Priority</div><div class="seg">${PRIORITIES.map(([k, l]) => `<label class="seg-${k || 'none'}"><input type="radio" name="priority" value="${k}" ${(it.priority || '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
     <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
     <div class="more-opts">
       <div class="two" data-show="shopping"><label>Store<select name="store">${storesInUse().map(st => `<option ${(it.store || 'Groceries') === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}<option value="__new">＋ Add new store…</option></select></label>
         <label>Qty<input name="qty" value="${esc(it.qty || '')}" placeholder="1"></label></div>
       <label data-show="shopping" class="newstore hidden">New store name<input name="newstore" placeholder="e.g. Target" autocomplete="off"></label>
-      <div class="two" data-hide="daily shopping"><label>Due<input type="date" name="due" value="${it.due || ''}"></label>
-        <label>Repeats<select name="recur">${RECURS.map(([c, l]) => `<option value="${c}" ${recurToCode(it.recur) === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
-      <div class="two" data-hide="shopping"><label>Takes (min)<input type="number" inputmode="numeric" name="mins" value="${it.mins || ''}" placeholder="15"></label>
-        <label data-show-inline="finance errands">Amount ($)<input type="number" step="0.01" inputmode="decimal" name="amount" value="${it.amount || ''}"></label></div>
+      <div class="two" data-hide="daily"><label>Due<input type="date" name="due" value="${it.due || ''}"></label>
+        <label>Time<input type="time" name="time" value="${it.dueTime || ''}"></label></div>
+      <div class="two" data-hide="shopping"><label data-hide-inline="daily">Repeats<select name="recur">${RECURS.map(([c, l]) => `<option value="${c}" ${recurToCode(it.recur) === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label>Takes (min)<input type="number" inputmode="numeric" name="mins" value="${it.mins || ''}" placeholder="15"></label></div>
+      <label data-show="finance errands shopping">Amount ($)<input type="number" step="0.01" inputmode="decimal" name="amount" value="${it.amount ?? ''}"></label>
       <div data-hide="shopping"><div class="label">Where</div>
         <div class="chips">${Object.entries(CTX).map(([k, c]) => `<label class="pill check-pill"><input type="checkbox" name="ctx" value="${k}" ${(it.ctx || []).includes(k) ? 'checked' : ''}>${c.icon} ${c.label}</label>`).join('')}</div></div>
       <label>Notes<textarea name="notes" rows="3">${esc(it.notes || '')}</textarea></label>
@@ -517,52 +529,82 @@ function openSheet(it, isNew) {
     const cat = f.cat.value;
     f.querySelectorAll('[data-show]').forEach(e => e.style.display = e.dataset.show.split(' ').includes(cat) ? '' : 'none');
     f.querySelectorAll('[data-hide]').forEach(e => e.style.display = e.dataset.hide.split(' ').includes(cat) ? 'none' : '');
-    f.querySelectorAll('[data-show-inline]').forEach(e => e.style.visibility = e.dataset.showInline.split(' ').includes(cat) ? '' : 'hidden');
+    f.querySelectorAll('[data-hide-inline]').forEach(e => e.style.visibility = e.dataset.hideInline.split(' ').includes(cat) ? 'hidden' : '');
   };
   f.querySelector('[data-act=moreopts]').onclick = () => f.classList.toggle('expanded');
-  const applyCat = () => {
-    if (isNew) { // fresh item: apply the new list's defaults
-      const d = newItem(f.cat.value, '');
-      f.querySelectorAll('input[name=ctx]').forEach(x => x.checked = d.ctx.includes(x.value));
-      f.recur.value = recurToCode(d.recur); f.due.value = d.due || ''; f.mins.value = d.mins || '';
+  const nsWrap = f.querySelector('.newstore');
+  f.store.onchange = () => { const on = f.store.value === '__new'; nsWrap.classList.toggle('hidden', !on); if (on) f.newstore.focus(); };
+
+  // ── Smart entry: read list, store, refund, dates, times, priority… from the name (new items only).
+  // Anything you change by hand is left alone; everything else follows what you type.
+  const touched = new Set();
+  const FIELDS = ['cat', 'store', 'refund', 'priority', 'due', 'time', 'recur', 'qty', 'amount', 'mins'];
+  FIELDS.forEach(k => f.querySelectorAll(`[name=${k}]`).forEach(el => el.addEventListener('change', () => touched.add(k))));
+  f.querySelectorAll('input[name=ctx]').forEach(el => el.addEventListener('change', () => touched.add('ctx')));
+  const setField = (k, v) => {
+    if (k === 'refund') f.refund.checked = !!v;
+    else if (k === 'priority') f.querySelectorAll('input[name=priority]').forEach(r => r.checked = r.value === (v || ''));
+    else if (k === 'ctx') f.querySelectorAll('input[name=ctx]').forEach(x => x.checked = (v || []).includes(x.value));
+    else if (k === 'store') {
+      if (v && ![...f.store.options].some(o => o.value === v)) f.store.insertBefore(new Option(v, v), f.store.querySelector('option[value=__new]'));
+      f.store.value = v || 'Groceries';
+    } else f.elements[k].value = v ?? '';
+  };
+  let parsed = {};
+  const baseStore = it.store || 'Groceries';
+  const sync = () => {
+    if (isNew) {
+      parsed = f.title.value.trim() ? parseEntry(f.title.value, { stores: storesInUse() }) : {};
+      const cat = touched.has('cat') ? f.cat.value : (parsed.cat || it.cat);
+      const d = newItem(cat, '');
+      const want = { cat, store: parsed.store || baseStore, refund: parsed.refund, priority: parsed.priority || '',
+        due: parsed.due || d.due || '', time: parsed.time || '', recur: recurToCode(parsed.recur || d.recur),
+        qty: parsed.qty || '', amount: parsed.amount ?? '', mins: d.mins || '', ctx: parsed.ctx || d.ctx };
+      for (const k of [...FIELDS, 'ctx']) if (!touched.has(k)) setField(k, want[k]);
+      renderDetected();
     }
     vis();
   };
-  let catTouched = false, refundTouched = false, auto = null;
-  f.cat.onchange = () => { catTouched = true; applyCat(); };
-  f.refund.onchange = () => { refundTouched = true; };
-  // Typing a refund/return-style name files it as a Shopping refund (until you change those fields yourself)
-  if (isNew) f.title.oninput = () => {
-    const hit = REFUND_RE.test(f.title.value);
-    if (hit && !auto) {
-      auto = { cat: f.cat.value, refund: f.refund.checked };
-      if (!catTouched && f.cat.value !== 'shopping') { f.cat.value = 'shopping'; applyCat(); }
-      if (!refundTouched) f.refund.checked = true;
-      f.querySelector('.auto-hint')?.classList.remove('hidden');
-    } else if (!hit && auto) {
-      if (!catTouched && f.cat.value !== auto.cat) { f.cat.value = auto.cat; applyCat(); }
-      if (!refundTouched) f.refund.checked = auto.refund;
-      auto = null; f.querySelector('.auto-hint')?.classList.add('hidden');
-    }
+  const renderDetected = () => {
+    const p = parsed, chips = [];
+    if (p.cat) chips.push(`${CATS[p.cat].icon} ${CATS[p.cat].label}`);
+    if (p.store) chips.push(`🏬 ${esc(p.store)}`);
+    if (p.refund) chips.push('↩︎ Refund');
+    if (p.due) chips.push(`📅 ${fmtDue(p.due, p.time)}`);
+    else if (p.time) chips.push(`🕒 ${fmtTime(p.time)}`);
+    if (p.recur) chips.push(`↻ ${recurLabel(p.recur)}`);
+    if (p.daily) chips.push('↻ every day');
+    if (p.priority) chips.push(`<span class="pchip-${p.priority}">${PRIORITIES.find(x => x[0] === p.priority)[1]} priority</span>`);
+    if (p.qty) chips.push(`×${esc(p.qty)}`);
+    if (p.amount != null) chips.push(money(p.amount));
+    if (p.ctx?.includes('phone')) chips.push('📱 Phone');
+    const box = f.querySelector('.nlp');
+    box.classList.toggle('hidden', !chips.length && !p.changed);
+    box.innerHTML = `${chips.map(c => `<span class="nlp-chip">${c}</span>`).join('')}${p.changed && p.title ? `<span class="nlp-save">Saves as “${esc(p.title)}”</span>` : ''}`;
   };
-  applyCat();
-  const nsWrap = f.querySelector('.newstore');
-  f.store.onchange = () => { const on = f.store.value === '__new'; nsWrap.classList.toggle('hidden', !on); if (on) f.newstore.focus(); };
+  f.cat.addEventListener('change', sync);
+  if (isNew) f.title.addEventListener('input', sync);
+  sync();
+
   f.onsubmit = e => {
     e.preventDefault();
     let store = f.store.value === '__new' ? f.newstore.value.trim() : f.store.value;
-    if (f.cat.value === 'shopping' && !store) { f.newstore.focus(); return; }
-    const n = { ...it, title: f.title.value.trim(), cat: f.cat.value, notes: f.notes.value.trim(),
+    if (f.cat.value === 'shopping' && !store) { f.classList.add('expanded'); f.newstore.focus(); return; }
+    // use the cleaned-up name unless you overrode the list it was cleaned for (e.g. kept "order printer ink" on Desk)
+    const title = isNew && parsed.changed && parsed.title && (!parsed.cat || parsed.cat === f.cat.value) ? parsed.title : f.title.value.trim();
+    const n = { ...it, title, cat: f.cat.value, notes: f.notes.value.trim(),
       store: f.cat.value === 'shopping' ? store : (it.store || null), qty: f.qty.value.trim() || null,
-      refund: f.refund.checked || undefined,
-      due: f.due.value || null, recur: recurFromCode(f.recur.value),
+      refund: f.cat.value === 'shopping' ? (f.refund.checked || undefined) : it.refund,
+      due: f.due.value || null, dueTime: f.time.value || null, recur: recurFromCode(f.recur.value),
       mins: parseInt(f.mins.value) || null, priority: f.priority.value || null,
       amount: f.amount.value ? Number(f.amount.value) : null,
       ctx: [...f.querySelectorAll('input[name=ctx]:checked')].map(x => x.value) };
-    if (n.cat === 'daily') { n.recur = null; n.due = null; }
+    if (n.cat === 'daily') { n.recur = null; n.due = null; n.dueTime = null; }
+    if (n.cat === 'shopping') n.recur = null;
     if (n.recur && !n.due) n.due = today();
+    if (n.dueTime && !n.due) n.due = today();
     closeSheet(); upsertItem(n);
-    if (isNew && CATS[ui.tab] && n.cat !== ui.tab) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.refund ? ' as a refund' : ''}`);
+    if (isNew && n.cat !== ui.tab) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`);
   };
   f.querySelector('[data-act=delete]')?.addEventListener('click', () => { closeSheet(); removeItem(it.id); });
   if (isNew) setTimeout(() => f.title.focus(), 50);

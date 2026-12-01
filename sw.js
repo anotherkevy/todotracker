@@ -2,8 +2,8 @@
 // show up as soon as you're online. Bump CACHE when you ship an update.
 // NOTE: this only caches app CODE. Your tasks live in localStorage + Supabase,
 // which a code update never touches.
-const CACHE = 'lifetodo-1.6.0';
-const ASSETS = ['./', './index.html', './app.js', './styles.css', './config.js',
+const CACHE = 'lifetodo-1.7.0';
+const ASSETS = ['./', './index.html', './app.js', './parse.js', './styles.css', './config.js',
   './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
