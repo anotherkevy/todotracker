@@ -48,7 +48,11 @@ const wdIndex = s => WEEKDAYS.findIndex(w => w.startsWith(s.slice(0, 3).toLowerC
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function parseEntry(input, { now = new Date(), stores = [] } = {}) {
+// "cleans" → "clean", "washes" → "wash", "empties" → "empty", "does" → "do"
+const deconj = w => /(sh|ch|x|ss|z|o)es$/i.test(w) ? w.slice(0, -2) : /[^aeiou]ies$/i.test(w) ? w.slice(0, -3) + 'y'
+  : (/[^s]s$/i.test(w) && !/(us|is|ss)$/i.test(w)) ? w.slice(0, -1) : w;
+
+export function parseEntry(input, { now = new Date(), stores = [], members = [] } = {}) {
   const out = {};
   let s = ' ' + String(input || '') + ' ';
   const take = (re, fn) => { s = s.replace(re, (...m) => { const r = fn(...m); return r === false ? m[0] : ' '; }); };
@@ -57,6 +61,17 @@ export function parseEntry(input, { now = new Date(), stores = [] } = {}) {
   // 1. Explicit list: "#desk", "to my shopping list", "(finance)"
   take(/(?:^|\s)#(\w+)/i, (m, w) => LISTS[w.toLowerCase()] ? (out.cat = LISTS[w.toLowerCase()], true) : false);
   take(/\b(?:to|on|in|for) (?:the |my )?(errands?|shopping|home|household|chores|daily|habits|finances?|money|desk|laptop|work|gym|fitness|workouts|training|general|misc|other) list\b/i, (m, w) => { out.cat = LISTS[w.toLowerCase()]; });
+
+  // 1b. Collaborator (shared Household list): "Lara cleans up carpet stains", "Lara's turn to vacuum", "for Lara", "@Lara"
+  for (const m of members) {
+    const first = (m.name || '').trim().split(/\s+/)[0]; if (!first || first.length < 2) continue;
+    const n = esc(first);
+    const lead = new RegExp(`^\\s*${n}(?:'s turn to|\\s+(?:should|needs? to|has to|have to|will|can|could|must|to))?\\s+([a-z]+)`, 'i');
+    const mm = s.match(lead);
+    if (mm) { out.assignee = m.id; s = s.replace(lead, ' ' + deconj(mm[1]) + ' ').replace(/^\s*and\s+/i, ' '); break; }
+    const tag = new RegExp(`(?:\\b(?:for|assign(?:ed)? to)\\s+|@)${n}\\b`, 'i');
+    if (tag.test(s)) { out.assignee = m.id; s = s.replace(tag, ' '); break; }
+  }
 
   // 2. Priority
   take(/\s(!{1,3})\s*$/, () => { out.priority = 'high'; });
@@ -184,6 +199,8 @@ export function parseEntry(input, { now = new Date(), stores = [] } = {}) {
       else if (best) out.cat = best;
     }
   }
+  // collaborators only exist on the shared Household list
+  if (out.assignee) { if (!out.cat) out.cat = 'household'; else if (out.cat !== 'household') delete out.assignee; }
   if (out.cat === 'shopping' && !out.store) {
     if (BULK_ITEMS.test(body)) out.store = 'Costco / Bulk';
     else if (GROCERY_ITEMS.test(body)) out.store = 'Groceries';

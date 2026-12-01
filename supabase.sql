@@ -48,3 +48,52 @@ select cron.schedule('lifetodo-reminders', '0 * * * *', $$
     headers := jsonb_build_object('Content-Type','application/json','x-cron-secret',(select cron_secret from public.push_config where id = 1)),
     body := '{}'::jsonb)
 $$);
+
+-- ── Shared Household list (v1.14) ─────────────────────────────────────────
+create table if not exists public.households (
+  id uuid primary key default gen_random_uuid(),
+  created_by uuid not null default auth.uid() references auth.users on delete cascade,
+  created_at timestamptz not null default now());
+create table if not exists public.household_members (
+  household_id uuid not null references public.households on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text, email text, joined_at timestamptz not null default now(),
+  primary key (household_id, user_id));
+create unique index if not exists household_members_one_per_user on public.household_members(user_id);
+create table if not exists public.household_invites (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households on delete cascade,
+  email text not null check (email = lower(email)),
+  invited_by uuid not null default auth.uid() references auth.users on delete cascade,
+  inviter_name text, created_at timestamptz not null default now(), accepted_at timestamptz,
+  unique (household_id, email));
+create table if not exists public.shared_items (
+  household_id uuid not null references public.households on delete cascade,
+  id text not null, data jsonb not null,
+  updated_at timestamptz not null default now(), updated_by uuid default auth.uid(),
+  primary key (household_id, id));
+create or replace function public.is_household_member(hid uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.household_members m where m.household_id = hid and m.user_id = (select auth.uid())); $$;
+create or replace function public.my_email() returns text
+  language sql stable set search_path = '' as $$ select lower(coalesce((select auth.jwt()) ->> 'email', '')); $$;
+alter table public.households enable row level security;
+alter table public.household_members enable row level security;
+alter table public.household_invites enable row level security;
+alter table public.shared_items enable row level security;
+create policy "hh read" on public.households for select to authenticated using (public.is_household_member(id) or created_by = (select auth.uid()));
+create policy "hh create" on public.households for insert to authenticated with check (created_by = (select auth.uid()));
+create policy "hh delete" on public.households for delete to authenticated using (created_by = (select auth.uid()));
+create policy "mem read" on public.household_members for select to authenticated using (public.is_household_member(household_id));
+create policy "mem join" on public.household_members for insert to authenticated with check (user_id = (select auth.uid()) and (
+  exists (select 1 from public.households h where h.id = household_id and h.created_by = (select auth.uid()))
+  or exists (select 1 from public.household_invites i where i.household_id = household_members.household_id and i.email = public.my_email())));
+create policy "mem edit self" on public.household_members for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy "mem leave" on public.household_members for delete to authenticated using (user_id = (select auth.uid())
+  or exists (select 1 from public.households h where h.id = household_id and h.created_by = (select auth.uid())));
+create policy "inv read" on public.household_invites for select to authenticated using (public.is_household_member(household_id) or email = public.my_email());
+create policy "inv create" on public.household_invites for insert to authenticated with check (public.is_household_member(household_id) and invited_by = (select auth.uid()));
+create policy "inv accept" on public.household_invites for update to authenticated using (email = public.my_email() or public.is_household_member(household_id)) with check (email = public.my_email() or public.is_household_member(household_id));
+create policy "inv delete" on public.household_invites for delete to authenticated using (public.is_household_member(household_id) or email = public.my_email());
+create policy "shared rw" on public.shared_items for all to authenticated using (public.is_household_member(household_id)) with check (public.is_household_member(household_id));
+alter publication supabase_realtime add table public.shared_items;

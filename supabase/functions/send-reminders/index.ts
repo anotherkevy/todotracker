@@ -54,7 +54,14 @@ function summarize(items: any[], date: string) {
 // deno-lint-ignore no-explicit-any
 async function sendToUser(userId: string, subs: any[], force = false) {
   const { data: rows } = await sb.from("items").select("data").eq("user_id", userId);
-  const items = (rows || []).map((r) => r.data);
+  const items = (rows || []).map((r) => r.data).filter((d) => !d.movedTo);
+  // shared Household tasks: include ones assigned to this person or to no one
+  const { data: mem } = await sb.from("household_members").select("household_id").eq("user_id", userId);
+  const hids = (mem || []).map((m) => m.household_id);
+  if (hids.length) {
+    const { data: shared } = await sb.from("shared_items").select("data").in("household_id", hids);
+    for (const r of shared || []) if (!r.data.assignee || r.data.assignee === userId) items.push(r.data);
+  }
   let sent = 0;
   for (const s of subs) {
     const msg = summarize(items, local(s.tz).date) ||

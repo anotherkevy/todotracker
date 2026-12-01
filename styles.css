@@ -372,3 +372,23 @@ html, body { overscroll-behavior-y: none; }
 .ptr.spin svg { animation: ptrspin .8s linear infinite; }
 @keyframes ptrspin { to { transform: rotate(360deg); } }
 @media (min-width: 900px) { .ptr { left: calc(50% + var(--side) / 2); } }
+
+/* v1.14: shared Household list */
+.share-card { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; text-align: left; border: 0;
+  background: var(--card); border-radius: var(--radius); padding: 12px 14px; margin: 2px 0 12px; font-size: 15px; color: var(--text); }
+.share-card > span:first-child { display: flex; flex-direction: column; gap: 2px; }
+.share-card small { color: var(--muted); font-size: 13px; }
+.share-card.on > span:first-child { flex-direction: row; align-items: center; gap: 10px; }
+.share-card .chev { color: var(--muted); font-size: 20px; }
+.muted-card { color: var(--muted); }
+.faces { display: inline-flex; }
+.face { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-style: normal; font-size: 12px; font-weight: 700;
+  box-shadow: 0 0 0 2px var(--card); margin-left: -6px; vertical-align: middle; }
+.faces .face:first-child { margin-left: 0; }
+.log-row .face { margin: 0 6px 0 0; }
+.chip.assignee { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.chip.assignee.me { background: var(--accent); color: #fff; }
+.m .by { font-size: 12px; color: var(--muted); }
+.setup-banner.invite { border-left-color: var(--ok); }
+.invite-msg { margin: 0; } .invite-msg p { margin: 6px 0; }
+.panel > .list { margin: 0; }

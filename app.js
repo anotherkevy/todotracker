@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -145,6 +145,7 @@ function complete(id) {
   if (n.cat === 'daily') {
     n.history = [...new Set([...(n.history || []), today()])].sort().slice(-180);
   } else if (n.recur) {
+    if (n.hh && user) n.historyBy = { ...(n.historyBy || {}), [today()]: user.id };
     if (n.due && n.due < today()) { // keep the late days so the penalty stays on record after the due date moves on
       const late = []; for (let d = addDays(n.due, 1); d < today() && late.length < 90; d = addDays(d, 1)) late.push(d);
       n.missed = [...(n.missed || []), ...late].slice(-180);
@@ -156,6 +157,7 @@ function complete(id) {
     n.history = [...(n.history || []), today()].slice(-60);
   } else {
     n.done = true; n.doneAt = new Date().toISOString();
+    if (n.hh && user) n.doneBy = user.id;
   }
   const ptsBefore = dayPoints(today());
   upsertItem(n);
@@ -178,8 +180,9 @@ function completionsByDay() {
   const add = (d, it) => (map[d] ||= []).push({ id: it.id, title: it.title, cat: it.cat, pts: taskPoints(it) });
   for (const it of items) {
     if (!CATS[it.cat]) continue;
-    if (it.cat === 'daily' || it.recur) (it.history || []).forEach(d => add(d, it));
-    else if (it.done && it.doneAt) add(ymd(new Date(it.doneAt)), it);
+    const me = user?.id;
+    if (it.cat === 'daily' || it.recur) (it.history || []).forEach(d => { if (!it.hh || !it.historyBy?.[d] || it.historyBy[d] === me) add(d, it); });
+    else if (it.done && it.doneAt && (!it.hh || !it.doneBy || it.doneBy === me)) add(ymd(new Date(it.doneAt)), it);
   }
   return map;
 }
@@ -189,6 +192,7 @@ function penaltiesByDay() {
   const range = (from, to, it) => { for (let d = from > floor ? from : floor; d <= to; d = addDays(d, 1)) add(d, it); };
   for (const it of items) {
     if (!CATS[it.cat] || it.cat === 'daily') continue;
+    if (it.hh && it.assignee && it.assignee !== user?.id) continue;   // shared task: only the assignee loses points
     (it.missed || []).forEach(d => add(d, it));                       // recurring tasks finished late
     if (it.deleted && !it.done) continue;
     if (isOpen(it) && it.due && it.due < t) range(addDays(it.due, 1), t, it);   // still overdue: today counts
@@ -223,7 +227,7 @@ function scoreStats() {
 }
 const dayPoints = d => scoreStats().net(d);
 function attention() {
-  const open = items.filter(i => isOpen(i) && CATS[i.cat]);
+  const open = items.filter(i => isOpen(i) && CATS[i.cat] && !(i.hh && i.assignee && i.assignee !== user?.id));
   const overdue = open.filter(i => i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) < 0);
   const high = open.filter(i => i.priority === 'high' && !overdue.includes(i));
   return { overdue, high, all: [...overdue.sort(cmp), ...high.sort(cmp)] };
@@ -265,6 +269,10 @@ function dueChip(du, time) {
 }
 function row(it, { showCat = false } = {}) {
   const open = isOpen(it), du = daysUntil(it), m = [];
+  if (it.hh) {
+    if (it.assignee) m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''}">👤 ${esc(memberName(it.assignee))}</span>`);
+    if (it.createdBy) m.push(`<span class="by">by ${esc(memberName(it.createdBy))}</span>`);
+  }
   if (showCat) m.push(`<span>${CATS[it.cat].icon} ${CATS[it.cat].label}</span>`);
   if (it.cat === 'daily') { const s = streak(it); if (s) m.push(`<span>🔥 ${s} day${s > 1 ? 's' : ''}</span>`); }
   else if (open || it.recur) m.push(dueChip(du, it.dueTime));
@@ -320,11 +328,11 @@ function render() {
   try { const n = attention().all.length; n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
   const v = $('#view');
   const banner = setupBanner();
-  if (ui.tab === 'now') { $('#title').textContent = greeting(); v.innerHTML = banner + viewNow(); }
+  if (ui.tab === 'now') { $('#title').textContent = greeting(); v.innerHTML = inviteBanner() + banner + viewNow(); }
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
   else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = banner + viewScore(); }
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = banner + viewPinned(); }
-  else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = banner + viewCat(ui.tab); }
+  else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = (ui.tab === 'household' ? inviteBanner() : '') + banner + viewCat(ui.tab); }
 }
 
 // ── Pinned ──────────────────────────────────────────────────────────────────
@@ -393,10 +401,10 @@ function viewScore() {
 
 // ── Category views ──────────────────────────────────────────────────────────
 function viewCat(cat) {
-  const all = items.filter(i => i.cat === cat && !i.deleted);
+  const all = items.filter(i => i.cat === cat && !i.deleted && (cat !== 'household' || !i.hh || i.hh === hh?.id));
   const open = all.filter(isOpen).sort(cmp);
   const closed = all.filter(i => !isOpen(i));
-  let h = '';
+  let h = cat === 'household' ? shareCard() : '';
 
   if (cat === 'daily') {
     const done = closed.length, total = all.length;
@@ -517,6 +525,7 @@ function openSheet(it, isNew) {
     <label>List<select name="cat">${Object.entries(CATS).map(([k, c]) => `<option value="${k}" ${it.cat === k ? 'selected' : ''}>${c.icon} ${c.label}</option>`).join('')}</select></label>
     <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund</label>
     <div><div class="label">Priority</div><div class="seg">${PRIORITIES.map(([k, l]) => `<label class="seg-${k || 'none'}"><input type="radio" name="priority" value="${k}" ${(it.priority || '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
+    ${hh && user ? `<label data-show="household">Assign to<select name="assignee"><option value="">Anyone</option>${hh.members.map(m => `<option value="${m.user_id}" ${it.assignee === m.user_id ? 'selected' : ''}>${m.user_id === user.id ? 'Me' : esc(m.name || m.email)}</option>`).join('')}</select></label>` : ''}
     <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
     <div class="more-opts">
       <div class="two" data-show="shopping"><label>Store<select name="store">${storesInUse().map(st => `<option ${(it.store || 'Groceries') === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}<option value="__new">＋ Add new store…</option></select></label>
@@ -548,13 +557,14 @@ function openSheet(it, isNew) {
   // ── Smart entry: read list, store, refund, dates, times, priority… from the name (new items only).
   // Anything you change by hand is left alone; everything else follows what you type.
   const touched = new Set();
-  const FIELDS = ['cat', 'store', 'refund', 'priority', 'due', 'time', 'recur', 'qty', 'amount', 'mins'];
+  const FIELDS = ['cat', 'store', 'refund', 'priority', 'due', 'time', 'recur', 'qty', 'amount', 'mins', 'assignee'];
   FIELDS.forEach(k => f.querySelectorAll(`[name=${k}]`).forEach(el => el.addEventListener('change', () => touched.add(k))));
   f.querySelectorAll('input[name=ctx]').forEach(el => el.addEventListener('change', () => touched.add('ctx')));
   const setField = (k, v) => {
     if (k === 'refund') f.refund.checked = !!v;
     else if (k === 'priority') f.querySelectorAll('input[name=priority]').forEach(r => r.checked = r.value === (v || ''));
     else if (k === 'ctx') f.querySelectorAll('input[name=ctx]').forEach(x => x.checked = (v || []).includes(x.value));
+    else if (k === 'assignee') { if (f.elements.assignee) f.elements.assignee.value = v || ''; }
     else if (k === 'store') {
       if (v && ![...f.store.options].some(o => o.value === v)) f.store.insertBefore(new Option(v, v), f.store.querySelector('option[value=__new]'));
       f.store.value = v || 'Groceries';
@@ -564,12 +574,12 @@ function openSheet(it, isNew) {
   const baseStore = it.store || 'Groceries';
   const sync = () => {
     if (isNew) {
-      parsed = f.title.value.trim() ? parseEntry(f.title.value, { stores: storesInUse() }) : {};
+      parsed = f.title.value.trim() ? parseEntry(f.title.value, { stores: storesInUse(), members: hh && user ? hh.members.map(m => ({ id: m.user_id, name: m.name || '' })) : [] }) : {};
       const cat = touched.has('cat') ? f.cat.value : (parsed.cat || it.cat);
       const d = newItem(cat, '');
       const want = { cat, store: parsed.store || baseStore, refund: parsed.refund, priority: parsed.priority || '',
         due: parsed.due || d.due || '', time: parsed.time || '', recur: recurToCode(parsed.recur || d.recur),
-        qty: parsed.qty || '', amount: parsed.amount ?? '', mins: d.mins || '', ctx: parsed.ctx || d.ctx };
+        qty: parsed.qty || '', amount: parsed.amount ?? '', mins: d.mins || '', ctx: parsed.ctx || d.ctx, assignee: parsed.assignee || '' };
       for (const k of [...FIELDS, 'ctx']) if (!touched.has(k)) setField(k, want[k]);
       renderDetected();
     }
@@ -588,6 +598,7 @@ function openSheet(it, isNew) {
     if (p.qty) chips.push(`×${esc(p.qty)}`);
     if (p.amount != null) chips.push(money(p.amount));
     if (p.ctx?.includes('phone')) chips.push('📱 Phone');
+    if (p.assignee) chips.push(`👤 ${esc(memberName(p.assignee))}`);
     const box = f.querySelector('.nlp');
     box.classList.toggle('hidden', !chips.length && !p.changed);
     box.innerHTML = `${chips.map(c => `<span class="nlp-chip">${c}</span>`).join('')}${p.changed && p.title ? `<span class="nlp-save">Saves as “${esc(p.title)}”</span>` : ''}`;
@@ -609,6 +620,12 @@ function openSheet(it, isNew) {
       mins: parseInt(f.mins.value) || null, priority: f.priority.value || null,
       amount: f.amount.value ? Number(f.amount.value) : null,
       ctx: [...f.querySelectorAll('input[name=ctx]:checked')].map(x => x.value) };
+    n.assignee = n.cat === 'household' && f.elements.assignee ? (f.elements.assignee.value || null) : (n.cat === 'household' ? it.assignee : null);
+    if (it.hh && n.cat !== 'household') {          // moved out of the shared list → remove it there, keep it as your own
+      upsertItem({ ...it, deleted: true }, { silent: true }); n.id = uid(); delete n.hh; delete n.createdBy; n.assignee = null;
+    } else if (n.cat === 'household' && hh && user && !n.hh) {
+      n.hh = hh.id; n.createdBy = n.createdBy || user.id; if (!isNew) n.movedFromPersonal = true;
+    }
     if (n.cat === 'daily') { n.recur = null; n.due = null; n.dueTime = null; }
     if (n.cat === 'shopping') n.recur = null;
     if (n.recur && !n.due) n.due = today();
@@ -654,6 +671,7 @@ async function saveName(name) {
     const { data, error } = await sb.auth.updateUser({ data: { name } });
     if (error) { toast('Saved on this device — couldn\'t update your account: ' + error.message); render(); return; }
     user = data.user;
+    if (hh) sb.from('household_members').update({ name }).eq('household_id', hh.id).eq('user_id', user.id).then(() => loadHousehold().then(render));
   }
   toast(name ? `Nice to meet you, ${name.split(/\s+/)[0]} 👋` : 'Name cleared'); render();
 }
@@ -727,14 +745,37 @@ async function pull() {
   if (error) { setSync('error', error.message); return; }
   const map = new Map(items.map(i => [i.id, i])), remote = new Set();
   for (const r of data) {
-    remote.add(r.id); const ri = migrateItem(r.data), li = map.get(r.id);
+    remote.add(r.id);
+    if (r.data.movedTo) { const li = map.get(r.id); if (li && !li.hh) map.delete(r.id); continue; }  // moved into the shared Household list
+    const ri = migrateItem(r.data), li = map.get(r.id);
+    if (li?.hh) continue;
     if (!li || (ri.updatedAt || '') > (li.updatedAt || '')) { map.set(r.id, ri); dirty.delete(r.id); }
     else if ((li.updatedAt || '') > (ri.updatedAt || '')) dirty.add(r.id);
   }
-  for (const i of map.values()) if (!remote.has(i.id)) dirty.add(i.id);
-  items = [...map.values()]; persist(); render();
+  for (const i of map.values()) if (!i.hh && !remote.has(i.id)) dirty.add(i.id);
+  items = [...map.values()];
+  await loadHousehold();
+  await pullShared();
+  persist(); render();
   if (fromDemo) { const n = items.filter(i => !i.deleted && CATS[i.cat]).length; ui.tab = 'now'; render(); toast(n ? `Signed in — loaded your ${n} task${n === 1 ? '' : 's'}` : 'Signed in — demo cleared. Tap + to add your first task'); }
   await push();
+}
+async function pullShared() {
+  // drop shared tasks from a household you're no longer in
+  items = items.filter(i => !i.hh || i.hh === hh?.id);
+  if (!hh) return;
+  const { data, error } = await sb.from('shared_items').select('id,data').eq('household_id', hh.id);
+  if (error) { setSync('error', error.message); return; }
+  const map = new Map(items.map(i => [i.id, i])), remote = new Set();
+  for (const r of data) { remote.add(r.id); mergeShared(map, r.data); }
+  for (const i of map.values()) if (i.hh === hh.id && !remote.has(i.id)) dirty.add(i.id);
+  items = [...map.values()];
+}
+function mergeShared(map, d) {
+  const ri = migrateItem({ ...d, hh: hh.id }), li = map.get(ri.id);
+  if (!li || (ri.updatedAt || '') > (li.updatedAt || '')) { map.set(ri.id, ri); dirty.delete(ri.id); return true; }
+  if ((li.updatedAt || '') > (ri.updatedAt || '')) dirty.add(ri.id);
+  return false;
 }
 let pushing = false, pushTimer;
 function scheduleSync() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 800); }
@@ -744,13 +785,134 @@ async function push() {
   if (pushing) return scheduleSync();
   pushing = true; setSync('syncing');
   [...dirty].forEach(id => { if (byId(id)?.demo) dirty.delete(id); });
-  if (!dirty.size) { setSync('ok'); pushing = false; return; }
-  const rows = [...dirty].map(byId).filter(i => i && !i.demo).map(i => ({ id: i.id, user_id: user.id, data: i, updated_at: i.updatedAt }));
-  const { error } = await sb.from('items').upsert(rows, { onConflict: 'user_id,id' });
+  const all = [...dirty].map(byId).filter(i => i && !i.demo);
+  const mine = all.filter(i => !i.hh), shared = all.filter(i => i.hh && i.hh === hh?.id);
+  const prow = mine.map(i => ({ id: i.id, user_id: user.id, data: i, updated_at: i.updatedAt }));
+  // a task moved into the shared list leaves a marker in your personal table so other devices drop their copy
+  shared.filter(i => i.movedFromPersonal).forEach(i => prow.push({ id: i.id, user_id: user.id, updated_at: i.updatedAt,
+    data: { id: i.id, cat: i.cat, movedTo: i.hh, deleted: true, updatedAt: i.updatedAt } }));
+  const srow = shared.map(i => { const d = { ...i }; delete d.hh; delete d.movedFromPersonal; return { household_id: i.hh, id: i.id, data: d, updated_at: i.updatedAt }; });
+  const results = await Promise.all([
+    prow.length ? sb.from('items').upsert(prow, { onConflict: 'user_id,id' }) : { error: null },
+    srow.length ? sb.from('shared_items').upsert(srow, { onConflict: 'household_id,id' }) : { error: null }]);
   pushing = false;
-  if (error) { setSync('error', error.message); return; }
-  rows.forEach(r => { if (byId(r.id)?.updatedAt === r.updated_at) dirty.delete(r.id); });
+  const err = results.find(r => r.error)?.error;
+  if (err) { setSync('error', err.message); return; }
+  [...mine, ...shared].forEach(i => { const cur = byId(i.id); if (cur?.updatedAt === i.updatedAt) { dirty.delete(i.id); if (cur.movedFromPersonal) delete cur.movedFromPersonal; } });
   persist(); setSync('ok'); if (dirty.size) scheduleSync();
+}
+
+const confirmLeave = () => { try { return confirm('Leave the shared Household list? You\'ll keep a copy of its tasks.'); } catch { return true; } };
+// ── Shared Household list ───────────────────────────────────────────────────
+// One household per person. Household tasks live in shared_items and sync between members.
+let hh = meta.hh || null, myInvites = [], hhChannel = null;
+const memberName = uid => uid === user?.id ? 'You' : (hh?.members.find(m => m.user_id === uid)?.name || 'Someone');
+const memberFirst = m => (m.name || m.email || '').split(/[\s@]/)[0];
+async function loadHousehold() {
+  if (!sb || !user) return;
+  const { data: mem, error } = await sb.from('household_members').select('household_id').eq('user_id', user.id).limit(1);
+  if (error) return;
+  const hid = mem?.[0]?.household_id;
+  if (hid) {
+    const [{ data: members }, { data: invites }] = await Promise.all([
+      sb.from('household_members').select('user_id,name,email').eq('household_id', hid).order('joined_at'),
+      sb.from('household_invites').select('id,email,created_at').eq('household_id', hid).is('accepted_at', null)]);
+    hh = { id: hid, members: members || [], invites: invites || [] };
+    const me = hh.members.find(m => m.user_id === user.id), nm = profileName();
+    if (me && nm && me.name !== nm) { me.name = nm; sb.from('household_members').update({ name: nm }).eq('household_id', hid).eq('user_id', user.id).then(() => {}); }
+    subscribeShared();
+  } else { hh = null; unsubscribeShared(); }
+  const { data: inv } = await sb.from('household_invites').select('id,household_id,inviter_name').is('accepted_at', null).eq('email', (user.email || '').toLowerCase());
+  myInvites = (inv || []).filter(i => i.household_id !== hh?.id);
+  meta.hh = hh; persist();
+}
+function subscribeShared() {
+  if (!hh || hhChannel?.hid === hh.id) return;
+  unsubscribeShared();
+  hhChannel = sb.channel('hh-' + hh.id).on('postgres_changes', { event: '*', schema: 'public', table: 'shared_items', filter: `household_id=eq.${hh.id}` }, p => {
+    if (!p.new?.data) return;
+    const map = new Map(items.map(i => [i.id, i]));
+    if (mergeShared(map, p.new.data)) { items = [...map.values()]; persist(); render(); }
+  }).subscribe();
+  hhChannel.hid = hh.id;
+}
+function unsubscribeShared() { if (hhChannel) { sb.removeChannel(hhChannel); hhChannel = null; } }
+// move your existing Household tasks into the shared list
+function shareMyHouseholdTasks() {
+  items.filter(i => i.cat === 'household' && !i.hh && !i.demo && !i.deleted).forEach(i =>
+    upsertItem({ ...i, hh: hh.id, createdBy: i.createdBy || user.id, movedFromPersonal: true }, { silent: true }));
+}
+async function createHousehold() {
+  const id = crypto.randomUUID();
+  let { error } = await sb.from('households').insert({ id });
+  if (!error) ({ error } = await sb.from('household_members').insert({ household_id: id, name: profileName() || null, email: (user.email || '').toLowerCase() }));
+  if (error) { toast('Couldn\'t set up sharing: ' + error.message); return false; }
+  await loadHousehold(); shareMyHouseholdTasks(); return true;
+}
+async function inviteMember(email) {
+  email = email.trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) { toast('Enter a valid email'); return; }
+  if (!hh && !(await createHousehold())) return;
+  const { error } = await sb.from('household_invites').insert({ household_id: hh.id, email, inviter_name: profileName() || user.email });
+  if (error && !/duplicate/i.test(error.message)) { toast('Invite failed: ' + error.message); return; }
+  await loadHousehold(); render(); openShareSheet(email);
+}
+async function acceptInvite(inv) {
+  if (hh) {
+    if (hh.members.length > 1) { toast('Leave your current shared Household list first (Household → Manage)'); return; }
+    await sb.from('household_members').delete().eq('household_id', hh.id).eq('user_id', user.id);
+    hh = null;
+  }
+  const { error } = await sb.from('household_members').insert({ household_id: inv.household_id, name: profileName() || null, email: (user.email || '').toLowerCase() });
+  if (error) { toast('Couldn\'t join: ' + error.message); return; }
+  await sb.from('household_invites').update({ accepted_at: new Date().toISOString() }).eq('id', inv.id);
+  await loadHousehold(); shareMyHouseholdTasks(); await pullShared(); persist(); render(); push();
+  toast(`You're now sharing the Household list with ${inv.inviter_name || 'them'}`);
+}
+async function declineInvite(inv) { await sb.from('household_invites').delete().eq('id', inv.id); myInvites = myInvites.filter(i => i.id !== inv.id); render(); }
+async function cancelInvite(id) { await sb.from('household_invites').delete().eq('id', id); await loadHousehold(); render(); openShareSheet(); }
+async function leaveHousehold() {
+  if (!hh) return;
+  // keep a personal copy of the shared tasks
+  items.filter(i => i.hh === hh.id && !i.deleted).forEach(i => { const n = { ...i, id: uid() }; delete n.hh; delete n.assignee; delete n.movedFromPersonal; upsertItem(n, { silent: true }); });
+  items = items.filter(i => i.hh !== hh.id);
+  await sb.from('household_members').delete().eq('household_id', hh.id).eq('user_id', user.id);
+  unsubscribeShared(); hh = null; meta.hh = null; persist(); closeSheet(); render(); toast('You left the shared Household list — you kept a copy of its tasks');
+}
+function shareCard() {
+  if (!user) return `<div class="share-card muted-card"><span>👥 Sign in to share this list with someone</span><button class="link" data-act="setup">Sign in</button></div>`;
+  const others = hh ? hh.members.filter(m => m.user_id !== user.id) : [];
+  if (!others.length && !hh?.invites?.length) return `<button class="share-card" data-act="share"><span>👥 <b>Share this list</b><small>Invite someone to see and add Household tasks with you</small></span><span class="chev">›</span></button>`;
+  const who = others.length ? `Shared with ${others.map(memberFirst).join(', ')}` : `Invite sent to ${hh.invites[0].email}`;
+  return `<button class="share-card on" data-act="share"><span><span class="faces">${[...hh.members].map(m => face(m)).join('')}</span><b>${esc(who)}</b></span><span class="link">Manage</span></button>`;
+}
+function face(m) {
+  const n = memberFirst(m) || '?'; let h = 0; for (const ch of (m.name || m.email || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `<i class="face" style="background:${AVATAR_COLORS[h % AVATAR_COLORS.length]}" title="${esc(m.name || m.email || '')}">${esc(n[0].toUpperCase())}</i>`;
+}
+function inviteBanner() {
+  if (!myInvites.length) return '';
+  return myInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🏠 ${esc(i.inviter_name || 'Someone')} invited you to share their Household list</b><span>You'll both see and add Household tasks, and can assign them to each other.</span></div>
+    <div class="sb-btns"><button class="primary" data-act="inv-accept" data-id="${i.id}">Accept</button><button data-act="inv-decline" data-id="${i.id}">Decline</button></div></div>`).join('');
+}
+function openShareSheet(justInvited) {
+  const s = $('#sheet'), url = location.origin + location.pathname;
+  const members = hh?.members || [], invites = hh?.invites || [];
+  const msg = `Join my shared Household list on Life Todo: ${url} — create an account (or sign in) with ${justInvited || 'the email I invited'} and accept the invite.`;
+  s.innerHTML = `<div class="backdrop" data-act="close"></div>
+  <div class="panel">
+    <div class="panel-h"><span></span><b>Share Household</b><button class="link strong" data-act="close">Done</button></div>
+    <p class="muted small">Everyone here sees, adds and completes Household tasks together. Assign a task by starting it with a name, e.g. “Lara cleans the carpet stains”.</p>
+    ${members.length ? `<div class="label">Members</div><div class="list">${members.map(m => `<div class="log-row"><span>${face(m)} ${esc(m.name || m.email)}${m.user_id === user.id ? ' <i class="muted">(you)</i>' : ''}</span><span class="muted small">${esc(m.email || '')}</span></div>`).join('')}</div>` : ''}
+    ${invites.length ? `<div class="label">Waiting to accept</div><div class="list">${invites.map(i => `<div class="log-row"><span>✉️ ${esc(i.email)}</span><button class="link" data-act="inv-cancel" data-id="${i.id}">Cancel</button></div>`).join('')}</div>` : ''}
+    <form data-act="invite" class="stack"><div class="label">Invite by email</div>
+      <input name="email" type="email" placeholder="their@email.com" autocapitalize="off" autocomplete="off">
+      <button class="primary">Send invite</button></form>
+    ${justInvited ? `<div class="card invite-msg"><b>Invite created for ${esc(justInvited)}</b><p class="muted small">Send them this message so they know where to go:</p><p class="small">${esc(msg)}</p>
+      <button class="primary" data-act="copy-invite" data-msg="${esc(msg)}">Copy message</button></div>` : ''}
+    ${hh && members.length > 1 ? '<button class="danger" data-act="leave-hh">Leave shared list</button>' : ''}
+  </div>`;
+  s.classList.remove('hidden');
 }
 
 // ── Reminders (Web Push via Supabase Edge Function) ─────────────────────────
@@ -920,6 +1082,12 @@ document.addEventListener('click', async e => {
   else if (act === 'setup') { ui.tab = 'settings'; render(); window.scrollTo(0, 0); }
   else if (act === 'cleardemo') { clearDemo(); meta.demoCleared = true; persist(); render(); toast('Demo tasks cleared — tap + to add your own'); }
   else if (act === 'hidebanner') { ui.bannerHidden = true; render(); }
+  else if (act === 'share') openShareSheet();
+  else if (act === 'inv-accept') acceptInvite(myInvites.find(i => i.id === a.dataset.id));
+  else if (act === 'inv-decline') declineInvite(myInvites.find(i => i.id === a.dataset.id));
+  else if (act === 'inv-cancel') cancelInvite(a.dataset.id);
+  else if (act === 'leave-hh') { if (confirmLeave()) leaveHousehold(); }
+  else if (act === 'copy-invite') { navigator.clipboard?.writeText(a.dataset.msg).then(() => toast('Invite message copied'), () => toast('Couldn\'t copy — select the text instead')); }
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
   else if (act === 'goal') { upsertItem({ ...prefs(), goal: Number(a.dataset.v) }); }
   else if (act === 'remind-on') enableReminders();
@@ -939,7 +1107,7 @@ document.addEventListener('click', async e => {
   else if (act === 'clearcart') { items.filter(i => i.cat === 'shopping' && i.done && !i.deleted).forEach(i => upsertItem({ ...i, deleted: true }, { silent: true })); render(); }
   else if (act === 'export') exportBackup();
   else if (act === 'syncnow') pull();
-  else if (act === 'signout') { await push(); await sb.auth.signOut(); stashPersonal(); ui.tab = 'now'; render(); toast('Signed out — your tasks are safe in your account'); }
+  else if (act === 'signout') { await push(); await sb.auth.signOut(); unsubscribeShared(); hh = null; meta.hh = null; myInvites = []; stashPersonal(); ui.tab = 'now'; render(); toast('Signed out — your tasks are safe in your account'); }
   else if (act === 'forgetcfg') { delete meta.sbUrl; delete meta.sbKey; persist(); location.reload(); }
   else if (act === 'signup') {
     const f = a.closest('form'); const { error, data } = await sb.auth.signUp({ email: f.email.value, password: f.pw.value, options: { data: { name: (meta.name || '').trim() } } });
@@ -948,6 +1116,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('submit', async e => {
   const f = e.target; e.preventDefault();
+  if (f.dataset.act === 'invite') { await inviteMember(f.email.value); return; }
   if (f.dataset.act === 'savename') { await saveName(f.elements.namedItem('name').value); return; }
   if (f.dataset.act === 'savecfg') {
     meta.sbUrl = f.url.value.trim(); meta.sbKey = f.key.value.trim(); persist(); await initSync(); render();
