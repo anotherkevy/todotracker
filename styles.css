@@ -333,3 +333,14 @@ main { padding-bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 110px); 
 #fab.fab { box-shadow: 0 1px 3px rgba(0,0,0,.18), 0 6px 16px 2px rgba(0,0,0,.12); }
 #fab.fab:active { box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 3px 8px rgba(0,0,0,.12); }
 @media (prefers-color-scheme: dark) { #fab.fab { box-shadow: 0 1px 3px rgba(0,0,0,.5), 0 6px 16px 2px rgba(0,0,0,.4); } }
+
+/* v1.10: profile circle (initials) replaces the settings gear */
+.avatar-btn { position: relative; border: 0; background: none; padding: 0; width: 48px; height: 48px; border-radius: 50%; flex: none;
+  display: grid; place-items: center; box-shadow: 0 0 0 3px var(--accent), 0 0 0 1px transparent; }
+.avatar-btn { box-shadow: 0 0 0 2.5px var(--accent); }
+.avatar { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600;
+  font-size: 18px; letter-spacing: .02em; box-shadow: 0 0 0 2.5px var(--bg); user-select: none; }
+.avatar.empty { background: var(--card); color: var(--muted); }
+.avatar-btn:active .avatar { transform: scale(.95); }
+.avatar-btn .sync-dot { position: absolute; right: -1px; bottom: -1px; width: 13px; height: 13px; border: 2.5px solid var(--bg); box-sizing: border-box; }
+.top-right { gap: 0; }

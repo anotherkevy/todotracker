@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.9.1';
+const APP_VERSION = '1.10.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -315,6 +315,7 @@ function render() {
   // List pin toggle in the app bar
   const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
   if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin list' : 'Pin list'); }
+  renderAvatar();
   try { const n = attention().all.length; n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
   const v = $('#view');
   if (ui.tab === 'now') { $('#title').textContent = greeting(); v.innerHTML = viewNow(); }
@@ -622,6 +623,22 @@ const closeSheet = () => { $('#sheet').classList.add('hidden'); $('#sheet').inne
 // Name lives in the account (Supabase user metadata) so it follows you across devices;
 // a local copy keeps the greeting working offline or without an account.
 const profileName = () => (user?.user_metadata?.name || meta.name || '').trim();
+// Profile circle: initials on a color picked from the name (stable per name)
+const AVATAR_COLORS = ['#e2602f', '#3a86c8', '#2e9d63', '#8e5bd0', '#d0457a', '#c98a12', '#13867f', '#5b6bd8'];
+function renderAvatar() {
+  const name = profileName(), el = $('#avatar'); if (!el) return;
+  const words = name.split(/\s+/).filter(Boolean);
+  const initials = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || '').slice(0, 1);
+  const seed = name || user?.email || '';
+  if (initials) {
+    let h = 0; for (const ch of seed.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    el.textContent = initials.toUpperCase(); el.style.background = AVATAR_COLORS[h % AVATAR_COLORS.length]; el.classList.remove('empty');
+  } else {
+    el.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z"/></svg>';
+    el.style.background = ''; el.classList.add('empty');
+  }
+  $('#settingsBtn').classList.toggle('on', ui.tab === 'settings');
+}
 function greeting() {
   const h = new Date().getHours(), name = profileName().split(/\s+/)[0];
   const part = h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
