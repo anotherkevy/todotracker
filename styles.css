@@ -299,3 +299,8 @@ main { padding: 4px 16px calc(var(--tabh) + env(safe-area-inset-bottom) + 24px);
 .tabs .fab { margin-top: -18px; margin-left: 8px; }
 
 @media (min-width: 600px) { .cal .cell:not(.cal-key .cell) { aspect-ratio: auto; height: 44px; } }
+
+.svg-ic { width: 22px; height: 22px; display: inline-block; vertical-align: middle; }
+#drawerNav .svg-ic { width: 20px; height: 20px; }
+.tabs button .ic .svg-ic { color: var(--muted); }
+.tabs button.on .ic .svg-ic, #drawerNav button.on .svg-ic { color: var(--accent); }

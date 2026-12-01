@@ -7,7 +7,7 @@
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -24,6 +24,11 @@ const CATS = {
   finance:   { label: 'Finance',   icon: '💵', ctx: ['laptop'], mins: 15, add: 'Add a bill or money task…' },
   desk:      { label: 'Desk',      icon: '💻', ctx: ['laptop'], mins: 30, add: 'Add a desk / laptop task…' },
 };
+// Activity icon: concentric progress rings (matches the score ring on the page)
+const ACTIVITY_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.2">
+  <circle cx="12" cy="12" r="10" opacity=".25"/><path d="M12 2a10 10 0 1 1-9.6 12.8"/>
+  <circle cx="12" cy="12" r="6" opacity=".25"/><path d="M12 6a6 6 0 1 1-5.2 9"/>
+  <circle cx="12" cy="12" r="2" opacity=".25"/><path d="M12 10a2 2 0 1 1-2 2"/></svg>`;
 const CTX = {
   home:   { icon: '🏠', label: 'Home' },
   laptop: { icon: '💻', label: 'Desk' },   // key stays 'laptop' so saved tasks keep working
@@ -275,7 +280,7 @@ const storesInUse = () => {
 
 // ── App state ───────────────────────────────────────────────────────────────
 const ui = { tab: meta.tab || 'now', place: null, mins: 9999 /* time filter hidden for now */, showDone: {}, drawer: false };
-const TABS = [['now', '⚡', 'Now'], ['pinned', '★', 'Pinned'], ['score', '📊', 'Productivity'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
+const TABS = [['now', '⚡', 'Now'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
 const badgeCount = k => !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
 function render() {
@@ -288,7 +293,7 @@ function render() {
   // Bottom bar: Now (home) + add button
   $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">⚡</span><span>Now</span></button>
     <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Pinned</span></button>
-    <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">📊</span><span>Productivity</span></button>
+    <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">${ACTIVITY_ICON}</span><span>Activity</span></button>
     <button class="fab" data-act="new" aria-label="Add">+</button>`;
   // List pin toggle in the app bar
   const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
@@ -297,7 +302,7 @@ function render() {
   const v = $('#view');
   if (ui.tab === 'now') { $('#title').textContent = 'What can I knock out?'; v.innerHTML = viewNow(); }
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
-  else if (ui.tab === 'score') { $('#title').textContent = 'Productivity'; v.innerHTML = viewScore(); }
+  else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = viewScore(); }
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = viewPinned(); }
   else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = viewCat(ui.tab); }
 }
@@ -326,7 +331,7 @@ function viewPinned() {
   return h;
 }
 
-// ── Score page ──────────────────────────────────────────────────────────────
+// ── Activity page ──────────────────────────────────────────────────────────────
 function viewScore() {
   const s = scoreStats(), t = today(), pct = Math.max(0, Math.min(100, Math.round(100 * s.today / s.goal)));
   const RR = 52, C = 2 * Math.PI * RR;
@@ -349,7 +354,7 @@ function viewScore() {
   // 5-week calendar, Monday-first, colored by daily rating
   const offset = (parseD(t).getDay() + 6) % 7, start = addDays(t, -(28 + offset));
   const cells = [...Array(35)].map((_, i) => addDays(start, i));
-  h += `<div class="sec-h"><span>Daily productivity</span></div><div class="card cal">
+  h += `<div class="sec-h"><span>Daily activity</span></div><div class="card cal">
     ${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<div class="cal-dow">${x}</div>`).join('')}
     ${cells.map(d => { if (d > t) return `<div class="cell future">${parseD(d).getDate()}</div>`;
       const p = s.net(d), r = rating(p, s.goal);
