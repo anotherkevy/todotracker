@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.11.3';
+const APP_VERSION = '1.12.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -930,6 +930,55 @@ document.addEventListener('submit', async e => {
     syncMsg = error ? error.message : ''; render();
   }
 });
+// ── Pull to refresh: sync with the cloud + check for an app update ─────────
+const PTR_MAX = 110, PTR_TRIGGER = 64, PTR_HOLD = 56;
+let ptr = null, refreshing = false;
+const ptrEl = () => $('#ptr'), viewEl = () => $('#view');
+function setPtr(px, { animate = false } = {}) {
+  const el = ptrEl(), v = viewEl(), ready = px >= PTR_TRIGGER;
+  [el, v].forEach(x => x.style.transition = animate ? 'transform .25s ease, opacity .25s ease' : 'none');
+  v.style.transform = px ? `translateY(${px}px)` : '';
+  el.style.opacity = Math.min(1, px / PTR_TRIGGER);
+  el.style.transform = `translate(-50%, ${px - 44}px) rotate(${refreshing ? 0 : px * 3}deg)`;
+  el.classList.toggle('ready', ready && !refreshing);
+}
+async function doRefresh() {
+  refreshing = true; ptrEl().classList.add('spin'); setPtr(PTR_HOLD, { animate: true });
+  const started = Date.now();
+  const jobs = [];
+  if (sb && user) jobs.push(pull());
+  if ('serviceWorker' in navigator) jobs.push(navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {}));
+  await Promise.all(jobs);
+  await new Promise(r => setTimeout(r, Math.max(0, 700 - (Date.now() - started))));   // let the spinner be seen
+  refreshing = false; ptrEl().classList.remove('spin', 'ready'); setPtr(0, { animate: true });
+  render();
+  if (!cfg().url) toast('Refreshed');
+  else if (!user) toast('Refreshed — sign in to sync with the cloud');
+  else toast(syncState === 'error' ? `Sync failed: ${syncMsg}` : `Synced ✓  ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
+}
+document.addEventListener('touchstart', e => {
+  if (refreshing || e.touches.length > 1 || window.scrollY > 0 || ui.drawer || !$('#sheet').classList.contains('hidden')) { ptr = null; return; }
+  ptr = { x: e.touches[0].clientX, y: e.touches[0].clientY, px: 0, active: false };
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!ptr) return;
+  const dx = e.touches[0].clientX - ptr.x, dy = e.touches[0].clientY - ptr.y;
+  if (!ptr.active) {
+    if (dy > 8 && dy > Math.abs(dx) * 1.2 && window.scrollY <= 0) ptr.active = true;
+    else if (Math.abs(dx) > 8 || dy < -4) { ptr = null; return; }
+    else return;
+  }
+  ptr.px = Math.min(PTR_MAX, Math.max(0, dy - 8) * 0.55);   // resistance
+  setPtr(ptr.px);
+}, { passive: true });
+document.addEventListener('touchend', () => {
+  if (!ptr) return; const p = ptr; ptr = null;
+  if (!p.active) return;
+  if (p.px >= PTR_TRIGGER) { suppressClick = true; setTimeout(() => suppressClick = false, 300); doRefresh(); }
+  else setPtr(0, { animate: true });
+});
+document.addEventListener('touchcancel', () => { if (ptr?.active) setPtr(0, { animate: true }); ptr = null; });
+
 // ── Swipe left to delete (touch or mouse) ───────────────────────────────────
 let swipe = null, suppressClick = false;
 const SWIPE_DELETE = 90;

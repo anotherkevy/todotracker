@@ -55,6 +55,7 @@ Open the app on your phone; it picks up the new version (close and reopen it if 
   - *When:* today, tonight, tomorrow, Monday / next Friday, this weekend, end of week/month, in 2 weeks, Dec 12, 4/15, the 1st; times like 3p, 3:30pm, noon, morning.
   - *Repeats:* every week / month / Monday / 3 days, biweekly, quarterly. *Priority:* urgent / asap / important / "!" → High, "low priority" / someday → Low. *Amount:* "$120". *Qty:* "2 milk", "eggs x2".
   - The saved name drops the parsed bits ("buy toothbrush at grocery store" → "Toothbrush").
+- **Pull down** at the top of any page to sync with the cloud and check for an app update.
 - **Swipe left** on any task to delete it (Undo appears briefly).
 - **Home** (start page): greets you by name (set it in ⚙︎ Settings → Account; saved to your account so it syncs). a *Needs attention* box (overdue + high priority), today's productivity score, and "Where are you?" suggestions based on each task's **Where** tags.
 - **Activity** (bottom bar): each day's net score = points earned (10 per task, +5/+10/+15 for low/medium/high priority, 3 per shopping item) minus 5 pts per overdue task per day. Days are rated and color-coded on a 5-week calendar; hit your daily goal for a productive day and build a streak.

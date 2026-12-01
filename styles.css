@@ -361,3 +361,14 @@ main { padding-bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 110px); 
 .avatar svg { display: block; }
 .avatar.anon { letter-spacing: 0; line-height: 0; }
 #avatar { display: flex; align-items: center; justify-content: center; height: 42px; min-height: 0; align-self: center; }
+
+/* v1.12: pull to refresh */
+html, body { overscroll-behavior-y: none; }
+.ptr { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 72px); z-index: 4; width: 40px; height: 40px; border-radius: 50%;
+  background: var(--card); color: var(--muted); display: grid; place-items: center; opacity: 0; pointer-events: none;
+  transform: translate(-50%, -44px); box-shadow: 0 1px 3px rgba(0,0,0,.15), 0 4px 12px rgba(0,0,0,.1); }
+.ptr.ready { color: var(--accent); }
+.ptr.spin { color: var(--accent); }
+.ptr.spin svg { animation: ptrspin .8s linear infinite; }
+@keyframes ptrspin { to { transform: rotate(360deg); } }
+@media (min-width: 900px) { .ptr { left: calc(50% + var(--side) / 2); } }
