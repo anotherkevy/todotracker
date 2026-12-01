@@ -328,3 +328,8 @@ main { padding-bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 110px); 
 
 .field-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .field-label input { font-weight: 400; color: var(--text); }
+
+/* v1.9.1: natural, neutral FAB shadow (Material-style elevation: tight key shadow + soft ambient) */
+#fab.fab { box-shadow: 0 1px 3px rgba(0,0,0,.18), 0 6px 16px 2px rgba(0,0,0,.12); }
+#fab.fab:active { box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 3px 8px rgba(0,0,0,.12); }
+@media (prefers-color-scheme: dark) { #fab.fab { box-shadow: 0 1px 3px rgba(0,0,0,.5), 0 6px 16px 2px rgba(0,0,0,.4); } }
