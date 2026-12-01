@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -22,8 +22,10 @@ const CATS = {
   shopping:  { label: 'Shopping',  icon: '🛒', ctx: ['store'],  mins: 0,  add: 'Add item (e.g. milk @costco)…' },
   household: { label: 'Home',      icon: '🏠', ctx: ['home'],   mins: 15, add: 'Add a household task…' },
   daily:     { label: 'Daily',     icon: '☀️', ctx: ['home'],   mins: 30, add: 'Add a daily habit…' },
+  gym:       { label: 'Gym',       icon: '🏋️', ctx: ['gym'],    mins: 60, add: 'Add a workout or class…' },
   finance:   { label: 'Finance',   icon: '💵', ctx: ['laptop'], mins: 15, add: 'Add a bill or money task…' },
   desk:      { label: 'Desk',      icon: '💻', ctx: ['laptop'], mins: 30, add: 'Add a desk / laptop task…' },
+  general:   { label: 'General',   icon: '📋', ctx: ['home', 'laptop'], mins: 15, add: 'Add anything…' },
 };
 // Activity icon: concentric progress rings (matches the score ring on the page)
 const ACTIVITY_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.2">
@@ -36,12 +38,14 @@ const CTX = {
   phone:  { icon: '📱', label: 'Phone' },
   out:    { icon: '🚗', label: 'Out & about' },
   store:  { icon: '🛒', label: 'Store' },
+  gym:    { icon: '🏋️', label: 'Gym' },
 };
 const PLACES = [
   { id: 'home',    label: '🏠 Home',          ctx: ['home', 'laptop', 'phone'], words: ['home', 'house', 'apartment', 'couch', 'apt'] },
   { id: 'coffee',  label: '☕ Coffee shop',    ctx: ['laptop', 'phone'],         words: ['coffee', 'cafe', 'café', 'starbucks', 'library', 'office', 'work', 'desk', 'laptop'] },
   { id: 'out',     label: '🚗 Out & about',    ctx: ['out', 'store', 'phone'],   words: ['out', 'car', 'driving', 'errand', 'town', 'downtown', 'around'] },
   { id: 'store',   label: '🛒 At a store',     ctx: ['store', 'phone'],          words: ['store', 'costco', 'target', 'grocery', 'trader', 'safeway', 'walmart', 'mall', 'shop', 'market'] },
+  { id: 'gym',     label: '🏋️ Gym',            ctx: ['gym', 'phone'],           words: ['gym', 'muok', 'climbing', 'muay thai', 'studio', 'workout'] },
   { id: 'waiting', label: '⏳ Just my phone',  ctx: ['phone'],                   words: ['waiting', 'line', 'phone', 'commute', 'train', 'bus', 'doctor', 'appointment'] },
 ];
 const TIMES = [{ m: 15, l: '15 min' }, { m: 30, l: '30 min' }, { m: 60, l: '1 hr' }, { m: 9999, l: '2 hr+' }];
@@ -809,7 +813,7 @@ document.addEventListener('click', async e => {
   else if (act === 'remind-test') testReminder();
   else if (act === 'remind-hour') toggleReminderHour(Number(a.dataset.v));
   else if (act === 'new') {
-    const cat = a.dataset.cat || (CATS[ui.tab] ? ui.tab : meta.lastCat || 'errands');
+    const cat = a.dataset.cat || (CATS[ui.tab] ? ui.tab : 'general'); // from Now/Pinned/Activity, unmatched tasks land in General
     ui.drawer = false; render();
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }

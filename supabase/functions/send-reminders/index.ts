@@ -1,0 +1,109 @@
+// Life Todo reminder sender — deployed to Supabase as Edge Function "send-reminders" (verify_jwt: false).
+// GET  ?action=key   -> { publicKey } (VAPID public key for the app to subscribe)
+// POST ?action=test  -> sends a summary to the signed-in user's devices (Bearer user JWT)
+// POST ?action=cron  -> hourly job (x-cron-secret header); sends to devices whose local hour matches
+import { createClient } from "npm:@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
+
+const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+async function config() {
+  const { data, error } = await sb.from("push_config").select("*").eq("id", 1).single();
+  if (error) throw error;
+  if (data.vapid_public && data.vapid_private) return data;
+  const k = webpush.generateVAPIDKeys();
+  await sb.from("push_config").update({ vapid_public: k.publicKey, vapid_private: k.privateKey }).eq("id", 1).is("vapid_public", null);
+  const { data: d2 } = await sb.from("push_config").select("*").eq("id", 1).single();
+  return d2;
+}
+
+function local(tz: string) {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+  const p = Object.fromEntries(f.formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) % 24 };
+}
+
+// Any list counts as tasks except internal records (cat starting with "_", e.g. _prefs),
+// so new lists added in the app (like Gym) are included automatically.
+// deno-lint-ignore no-explicit-any
+const isTask = (i: any) => typeof i.cat === "string" && !i.cat.startsWith("_");
+// deno-lint-ignore no-explicit-any
+function summarize(items: any[], date: string) {
+  const open = items.filter((i) => !i.deleted && isTask(i) &&
+    (i.cat === "daily" ? !(i.history || []).includes(date) : i.recur ? true : !i.done));
+  const overdue = open.filter((i) => i.cat !== "daily" && i.due && i.due < date);
+  const dueToday = open.filter((i) => i.cat !== "daily" && i.due === date);
+  const high = open.filter((i) => i.priority === "high" && !overdue.includes(i) && !dueToday.includes(i));
+  const parts = [
+    overdue.length && `${overdue.length} overdue`,
+    dueToday.length && `${dueToday.length} due today`,
+    high.length && `${high.length} high priority`,
+  ].filter(Boolean);
+  if (!parts.length) return null;
+  const fmtT = (t: string) => { const [h, m] = t.split(":").map(Number); return ` ${h % 12 || 12}${m ? ":" + String(m).padStart(2, "0") : ""}${h < 12 ? "am" : "pm"}`; };
+  const top = [...overdue, ...dueToday, ...high].slice(0, 3).map((i) => `• ${i.title}${i.due === date && i.dueTime ? fmtT(i.dueTime) : ""}`).join("\n");
+  return { title: `Life Todo: ${parts.join(" · ")}`, body: top, badge: overdue.length + high.length, url: "./" };
+}
+
+// deno-lint-ignore no-explicit-any
+async function sendToUser(userId: string, subs: any[], force = false) {
+  const { data: rows } = await sb.from("items").select("data").eq("user_id", userId);
+  const items = (rows || []).map((r) => r.data);
+  let sent = 0;
+  for (const s of subs) {
+    const msg = summarize(items, local(s.tz).date) ||
+      (force ? { title: "Life Todo", body: "You're all caught up 🎉 Reminders are working.", badge: 0, url: "./" } : null);
+    if (!msg) continue;
+    try {
+      await webpush.sendNotification(s.subscription, JSON.stringify(msg), { TTL: 3600 });
+      sent++;
+    } catch (e) {
+      // deno-lint-ignore no-explicit-any
+      const code = (e as any)?.statusCode;
+      if (code === 404 || code === 410) await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint);
+      else console.error("push failed", code, String(e));
+    }
+  }
+  return sent;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  const action = new URL(req.url).searchParams.get("action");
+  try {
+    const cfg = await config();
+    webpush.setVapidDetails("mailto:reminders@lifetodo.app", cfg.vapid_public, cfg.vapid_private);
+
+    if (action === "key") return json({ publicKey: cfg.vapid_public });
+
+    if (action === "test") {
+      const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+      const { data: u, error } = await sb.auth.getUser(token);
+      if (error || !u.user) return json({ error: "Not signed in" }, 401);
+      const { data: subs } = await sb.from("push_subscriptions").select("*").eq("user_id", u.user.id);
+      if (!subs?.length) return json({ sent: 0, error: "No devices subscribed" });
+      return json({ sent: await sendToUser(u.user.id, subs, true) });
+    }
+
+    if (action === "cron") {
+      if (req.headers.get("x-cron-secret") !== cfg.cron_secret) return json({ error: "forbidden" }, 403);
+      const { data: subs } = await sb.from("push_subscriptions").select("*");
+      const due = (subs || []).filter((s) => (s.hours || []).includes(local(s.tz).hour));
+      const byUser = new Map<string, typeof due>();
+      for (const s of due) byUser.set(s.user_id, [...(byUser.get(s.user_id) || []), s]);
+      let sent = 0;
+      for (const [uid, list] of byUser) sent += await sendToUser(uid, list);
+      return json({ checked: subs?.length || 0, due: due.length, sent });
+    }
+    return json({ error: "unknown action" }, 400);
+  } catch (e) {
+    console.error(e);
+    return json({ error: String(e) }, 500);
+  }
+});

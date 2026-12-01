@@ -44,12 +44,12 @@ Open the app on your phone; it picks up the new version (close and reopen it if 
 
 ## Using the app
 - **+** (bottom bar, or "New item" in the side menu) opens the add pop-up: name, list, priority, and list-specific fields.
-- **☰** opens the side menu with all lists (Errands, Shopping, Home, Daily, Finance, Desk). On a computer it stays open as a sidebar.
+- **☰** opens the side menu with all lists (Errands, Shopping, Home, Daily, Gym, Finance, Desk, General). On a computer it stays open as a sidebar.
 - **★ Pinned** (bottom bar; + is on the right) shows pinned lists and tasks. Tap ☆ on a task, or ☆ in the top bar of a list, to pin it.
 - **Priority:** None (no highlight), Low (blue), Medium (orange), High (red).
 - **Shopping:** sections for Costco / Bulk, Groceries, plus any store you add from the Store dropdown. Refunds/returns are highlighted purple.
 - **Smart entry:** type naturally and the add pop-up fills in the details (shown as blue chips under the name; anything you change by hand wins):
-  - *List:* "pay rent" → Finance, "vacuum" → Home, "email landlord" → Desk, "call dentist" → Errands (📱), "milk" / "buy …" → Shopping, "… every day" → Daily, or say "#desk" / "to my errands list".
+  - *List:* "pay rent" → Finance, "vacuum" → Home, "email landlord" → Desk, "call dentist" → Errands (📱), "milk" / "buy …" → Shopping, "… every day" → Daily, Muay Thai / climbing / yoga / Muok → Gym, anything unmatched (added from Now) → General, or say "#desk" / "to my errands list".
   - *Store & refund:* "refund box on Amazon" → Shopping · Amazon · Refund; "toothbrush at grocery store" → Groceries; "paper towels" → Costco / Bulk. Knows ~40 common stores plus any you've added.
   - *When:* today, tonight, tomorrow, Monday / next Friday, this weekend, end of week/month, in 2 weeks, Dec 12, 4/15, the 1st; times like 3p, 3:30pm, noon, morning.
   - *Repeats:* every week / month / Monday / 3 days, biweekly, quarterly. *Priority:* urgent / asap / important / "!" → High, "low priority" / someday → Low. *Amount:* "$120". *Qty:* "2 milk", "eggs x2".

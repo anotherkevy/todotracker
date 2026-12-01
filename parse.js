@@ -9,7 +9,7 @@ const WD = '(sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rs
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MON = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const LISTS = { errands: 'errands', errand: 'errands', shopping: 'shopping', shop: 'shopping', home: 'household', household: 'household',
-  chores: 'household', daily: 'daily', habits: 'daily', finance: 'finance', finances: 'finance', money: 'finance', desk: 'desk', laptop: 'desk', work: 'desk' };
+  chores: 'household', daily: 'daily', habits: 'daily', finance: 'finance', finances: 'finance', money: 'finance', desk: 'desk', laptop: 'desk', work: 'desk', gym: 'gym', fitness: 'gym', workouts: 'gym', training: 'gym', general: 'general', misc: 'general', other: 'general' };
 
 // Store name patterns → store section. Order matters (first match wins).
 const STORES = [
@@ -26,8 +26,11 @@ const STORES = [
 const BULK_ITEMS = /\b(toilet paper|tp|paper towels?|water bottles|sparkling water|la ?croix|trash bags|garbage bags|laundry detergent|detergent|diapers|wipes|dishwasher pods|kirkland)\b/i;
 const GROCERY_ITEMS = /\b(milk|eggs?|bread|butter|cheese|yogurt|cream|bananas?|apples?|oranges?|berries|strawberries|grapes|lemons?|limes?|fruit|veggies|vegetables|lettuce|spinach|kale|tomato(es)?|onions?|garlic|potato(es)?|avocados?|carrots?|broccoli|peppers?|cucumbers?|chicken|beef|pork|steak|bacon|turkey|ham|fish|salmon|tuna|shrimp|tofu|rice|pasta|noodles|cereal|oatmeal|oats|granola|coffee( beans)?|tea|juice|soda|snacks?|chips|crackers|cookies|chocolate|ice cream|flour|sugar|salt|pepper|olive oil|cooking oil|vinegar|ketchup|mustard|mayo|sauce|salsa|hummus|peanut butter|jam|honey|toothpaste|toothbrush(es)?|floss|mouthwash|shampoo|conditioner|body wash|soap|hand soap|deodorant|razors?|lotion|sunscreen|tissues|kleenex|toilet paper|paper towels?|dish soap|sponges?|detergent|trash bags|diapers|wipes|batteries|light ?bulbs?|groceries|dog food|cat food|cat litter|vitamins|medicine|advil|tylenol)\b/i;
 
+// Personal places: Muok = Kevin's Muay Thai gym.
 // Category keyword rules. "start" rules only match the first word(s); "any" match anywhere.
 const RULES = [
+  { cat: 'gym', start: /^(muok|gym|work ?out|lift(ing)?|run(?! errands?)\b|jog|swim|climb(ing)?|boulder(ing)?|yoga|pilates|spin|box(ing)?|kickbox(ing)?|muay ?thai|bjj|jiu.?jitsu|judo|karate|taekwondo|mma|wrestling|crossfit|barre|hiit|cardio|leg day|stretch(ing)?|train(ing)?|sparring|hike|cycling|bike ride|row(ing)?|tennis|pickleball|basketball|soccer|volleyball|badminton|squash|golf)\b/i,
+    any: /\b(muok|gym|work ?out|muay ?thai|climbing|bouldering|rock climbing|yoga|pilates|spin class|boxing|kickboxing|bjj|jiu.?jitsu|judo|karate|mma|sparring|crossfit|lifting|weights|leg day|cardio|hiit|barre|swim(ming)?|running|jog(ging)?|5k|10k|marathon|tennis|pickleball|basketball|soccer|volleyball|climbing gym|dojo|personal trainer|pt session|fitness class)\b/i },
   { cat: 'finance', start: /^(pay|transfer|deposit|invest|rebalance|budget|file|reimburse|venmo|zelle|refinance|contribute|cancel subscription)\b/i,
     any: /\b(bills?|rent|mortgage|tax(es)?|401\s?k|ira|roth|hsa|fsa|invest(ment)?s?|rebalance|stocks?|portfolio|brokerage|budget|expenses?|reimburse(ment)?|venmo|zelle|paypal|credit card|bank|insurance|premium|invoice|paycheck|payroll|savings|loan|statement|subscription)\b/i },
   { cat: 'household', start: /^(clean|vacuum|wash|mop|dust|sweep|tidy|organize|declutter|fold|iron|mow|water|weed|fix|repair|replace|change|take out|empty|unload|load|scrub|wipe|make the bed|cook|meal prep|defrost|descale|hang)\b/i,
@@ -53,7 +56,7 @@ export function parseEntry(input, { now = new Date(), stores = [] } = {}) {
 
   // 1. Explicit list: "#desk", "to my shopping list", "(finance)"
   take(/(?:^|\s)#(\w+)/i, (m, w) => LISTS[w.toLowerCase()] ? (out.cat = LISTS[w.toLowerCase()], true) : false);
-  take(/\b(?:to|on|in|for) (?:the |my )?(errands?|shopping|home|household|chores|daily|habits|finances?|money|desk|laptop|work) list\b/i, (m, w) => { out.cat = LISTS[w.toLowerCase()]; });
+  take(/\b(?:to|on|in|for) (?:the |my )?(errands?|shopping|home|household|chores|daily|habits|finances?|money|desk|laptop|work|gym|fitness|workouts|training|general|misc|other) list\b/i, (m, w) => { out.cat = LISTS[w.toLowerCase()]; });
 
   // 2. Priority
   take(/\s(!{1,3})\s*$/, () => { out.priority = 'high'; });
