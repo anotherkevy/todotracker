@@ -7,7 +7,7 @@
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -125,6 +125,10 @@ function complete(id) {
   if (n.cat === 'daily') {
     n.history = [...new Set([...(n.history || []), today()])].sort().slice(-180);
   } else if (n.recur) {
+    if (n.due && n.due < today()) { // keep the late days so the penalty stays on record after the due date moves on
+      const late = []; for (let d = addDays(n.due, 1); d < today() && late.length < 90; d = addDays(d, 1)) late.push(d);
+      n.missed = [...(n.missed || []), ...late].slice(-180);
+    }
     const anchor = n.cat === 'finance' && n.due ? n.due : today();
     let nx = addRecur(anchor, n.recur);
     while (nx <= today()) nx = addRecur(nx, n.recur);
@@ -133,8 +137,76 @@ function complete(id) {
   } else {
     n.done = true; n.doneAt = new Date().toISOString();
   }
+  const ptsBefore = dayPoints(today());
   upsertItem(n);
-  toast(n.recur && n.cat !== 'daily' ? `✓ ${n.title} — next ${fmtDate(n.due)}` : `✓ ${n.title}`, () => upsertItem(before));
+  const ptsAfter = dayPoints(today()), gained = ptsAfter - ptsBefore, goal = dailyGoal();
+  let msg = n.recur && n.cat !== 'daily' ? `✓ ${n.title} — next ${fmtDate(n.due)}` : `✓ ${n.title}`;
+  msg += `  +${gained} pts`;
+  if (ptsBefore < goal && ptsAfter >= goal) msg = `🎉 Productive day! ${ptsAfter} pts — goal reached`;
+  toast(msg, () => upsertItem(before));
+}
+
+// ── Scoring ──────────────────────────────────────────────────────────────────
+// Net daily score = points earned for completions − penalties for missed deadlines.
+// Everything is derived from data stored on each task, so it syncs across devices.
+const PRIORITY_BONUS = { high: 15, medium: 10, low: 5 };
+const LATE_PENALTY = 5; // per overdue task, per day it stays incomplete
+const taskPoints = it => it.cat === 'shopping' ? 3 : 10 + (PRIORITY_BONUS[it.priority] || 0);
+const dailyGoal = () => prefs().goal || 50;
+function completionsByDay() {
+  const map = {};
+  const add = (d, it) => (map[d] ||= []).push({ id: it.id, title: it.title, cat: it.cat, pts: taskPoints(it) });
+  for (const it of items) {
+    if (!CATS[it.cat]) continue;
+    if (it.cat === 'daily' || it.recur) (it.history || []).forEach(d => add(d, it));
+    else if (it.done && it.doneAt) add(ymd(new Date(it.doneAt)), it);
+  }
+  return map;
+}
+function penaltiesByDay() {
+  const map = {}, t = today(), floor = addDays(t, -120);
+  const add = (d, it) => { if (d >= floor) (map[d] ||= []).push({ id: it.id, title: it.title, cat: it.cat, pts: -LATE_PENALTY }); };
+  const range = (from, to, it) => { for (let d = from > floor ? from : floor; d <= to; d = addDays(d, 1)) add(d, it); };
+  for (const it of items) {
+    if (!CATS[it.cat] || it.cat === 'daily') continue;
+    (it.missed || []).forEach(d => add(d, it));                       // recurring tasks finished late
+    if (it.deleted && !it.done) continue;
+    if (isOpen(it) && it.due && it.due < t) range(addDays(it.due, 1), t, it);   // still overdue: today counts
+    else if (!it.recur && it.done && it.doneAt && it.due) {             // one-off finished late
+      const doneDay = ymd(new Date(it.doneAt));
+      if (doneDay > it.due) range(addDays(it.due, 1), addDays(doneDay, -1), it);
+    }
+  }
+  return map;
+}
+function rating(net, goal) {
+  if (net < 0) return { k: 'neg', label: 'Off track' };
+  if (net === 0) return { k: 'none', label: 'No activity' };
+  if (net >= goal * 1.5) return { k: 'great', label: 'Great day' };
+  if (net >= goal) return { k: 'goal', label: 'Productive' };
+  if (net >= goal / 2) return { k: 'half', label: 'Getting there' };
+  return { k: 'low', label: 'Light day' };
+}
+function scoreStats() {
+  const earned = completionsByDay(), lost = penaltiesByDay(), goal = dailyGoal(), t = today();
+  const sum = l => (l || []).reduce((s, c) => s + c.pts, 0);
+  const net = d => sum(earned[d]) + sum(lost[d]);
+  let streak = 0, d = net(t) >= goal ? t : addDays(t, -1);
+  while (net(d) >= goal) { streak++; d = addDays(d, -1); }
+  const days = [...new Set([...Object.keys(earned), ...Object.keys(lost)])];
+  const best = days.reduce((m, k) => Math.max(m, net(k)), 0);
+  const productive = days.filter(k => net(k) >= goal).length;
+  const week = [...Array(7)].map((_, i) => net(addDays(t, i - 6)));
+  return { earned, lost, goal, net, today: net(t), todayEarned: sum(earned[t]), todayLost: -sum(lost[t]),
+    todayCount: (earned[t] || []).length, streak, best, productive, weekAvg: Math.round(week.reduce((s, x) => s + x, 0) / 7),
+    weekProductive: week.filter(x => x >= goal).length, rating: rating(net(t), goal) };
+}
+const dayPoints = d => scoreStats().net(d);
+function attention() {
+  const open = items.filter(i => isOpen(i) && CATS[i.cat]);
+  const overdue = open.filter(i => i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) < 0);
+  const high = open.filter(i => i.priority === 'high' && !overdue.includes(i));
+  return { overdue, high, all: [...overdue.sort(cmp), ...high.sort(cmp)] };
 }
 function uncomplete(id) {
   const it = byId(id); if (!it) return; const n = { ...it };
@@ -176,7 +248,7 @@ function row(it, { showCat = false } = {}) {
   if (it.amount) m.push(`<span>${money(it.amount)}</span>`);
   if (it.qty) m.push(`<span>×${esc(it.qty)}</span>`);
   if (it.mins && it.cat !== 'shopping') m.push(`<span>${it.mins >= 60 ? (it.mins / 60) + 'h' : it.mins + 'm'}</span>`);
-  if (it.cat !== 'shopping' && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
+  if (it.cat !== 'shopping' && !showCat && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
   if (it.priority) m.unshift(`<span class="chip pchip-${it.priority}">${PRIORITIES.find(p => p[0] === it.priority)[1]}</span>`);
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
   const meta = m.filter(Boolean).join('');
@@ -202,8 +274,8 @@ const storesInUse = () => {
 };
 
 // ── App state ───────────────────────────────────────────────────────────────
-const ui = { tab: meta.tab || 'now', place: null, mins: 60, showDone: {}, drawer: false };
-const TABS = [['now', '⚡', 'Now'], ['pinned', '★', 'Pinned'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
+const ui = { tab: meta.tab || 'now', place: null, mins: 9999 /* time filter hidden for now */, showDone: {}, drawer: false };
+const TABS = [['now', '⚡', 'Now'], ['pinned', '★', 'Pinned'], ['score', '📊', 'Productivity'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
 const badgeCount = k => !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
 function render() {
@@ -215,14 +287,17 @@ function render() {
   document.body.classList.toggle('drawer-open', ui.drawer);
   // Bottom bar: Now (home) + add button
   $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">⚡</span><span>Now</span></button>
-    <button class="fab" data-act="new" aria-label="Add">+</button>
-    <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Pinned</span></button>`;
+    <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Pinned</span></button>
+    <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">📊</span><span>Productivity</span></button>
+    <button class="fab" data-act="new" aria-label="Add">+</button>`;
   // List pin toggle in the app bar
   const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
   if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin list' : 'Pin list'); }
+  try { const n = attention().all.length; n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
   const v = $('#view');
   if (ui.tab === 'now') { $('#title').textContent = 'What can I knock out?'; v.innerHTML = viewNow(); }
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
+  else if (ui.tab === 'score') { $('#title').textContent = 'Productivity'; v.innerHTML = viewScore(); }
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = viewPinned(); }
   else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = viewCat(ui.tab); }
 }
@@ -248,6 +323,46 @@ function viewPinned() {
   }
   if (open.length || closed.length) h += `<div class="sec-h"><span>Tasks</span></div><div class="list">${open.concat(closed).map(i => row(i, { showCat: true })).join('')}</div>`;
   if (!h) h = `<p class="empty">Nothing pinned yet.<br><span class="small">Tap ☆ on any task, or ☆ at the top of a list, to pin it here.</span></p>`;
+  return h;
+}
+
+// ── Score page ──────────────────────────────────────────────────────────────
+function viewScore() {
+  const s = scoreStats(), t = today(), pct = Math.max(0, Math.min(100, Math.round(100 * s.today / s.goal)));
+  const RR = 52, C = 2 * Math.PI * RR;
+  let h = `<div class="score-hero card">
+    <svg viewBox="0 0 120 120" class="ring"><circle cx="60" cy="60" r="${RR}" class="ring-bg"/><circle cx="60" cy="60" r="${RR}" class="ring-fg rf-${s.rating.k}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"/></svg>
+    <div class="ring-txt"><b class="${s.today < 0 ? 'neg' : ''}">${s.today}</b><span>of ${s.goal} pts</span></div>
+    <div class="hero-rate rate rate-${s.rating.k}">${s.rating.label}</div>
+    <div class="hero-sub">+${s.todayEarned} earned${s.todayLost ? ` · <span class="neg">−${s.todayLost} missed deadlines</span>` : ''}</div></div>
+  <div class="stat-row">
+    <div class="stat"><b>🔥 ${s.streak}</b><span>day streak</span></div>
+    <div class="stat"><b>${s.weekAvg}</b><span>avg pts / day (7d)</span></div>
+    <div class="stat"><b>${s.weekProductive}/7</b><span>productive days this week</span></div>
+  </div>`;
+  // last 7 days
+  const days7 = [...Array(7)].map((_, i) => addDays(t, i - 6));
+  const max = Math.max(s.goal * 1.25, ...days7.map(s.net));
+  h += `<div class="sec-h"><span>Last 7 days</span></div><div class="card week">
+    <div class="goal-line" style="bottom:calc((100% - 52px) * ${0.8 * s.goal / max} + 28px)"><span>goal</span></div>
+    ${days7.map(d => { const p = s.net(d), r = rating(p, s.goal); return `<div class="wcol"><span class="wv ${p < 0 ? 'neg' : ''}">${p || ''}</span><div class="wbar c-${r.k} ${d === t ? 'today' : ''}" style="height:${p > 0 ? 80 * p / max : 3}%"></div><span class="wd">${parseD(d).toLocaleDateString(undefined, { weekday: 'narrow' })}</span></div>`; }).join('')}</div>`;
+  // 5-week calendar, Monday-first, colored by daily rating
+  const offset = (parseD(t).getDay() + 6) % 7, start = addDays(t, -(28 + offset));
+  const cells = [...Array(35)].map((_, i) => addDays(start, i));
+  h += `<div class="sec-h"><span>Daily productivity</span></div><div class="card cal">
+    ${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<div class="cal-dow">${x}</div>`).join('')}
+    ${cells.map(d => { if (d > t) return `<div class="cell future">${parseD(d).getDate()}</div>`;
+      const p = s.net(d), r = rating(p, s.goal);
+      return `<div class="cell c-${r.k} ${d === t ? 'today' : ''}" title="${fmtDate(d)}: ${p} pts · ${r.label}">${parseD(d).getDate()}</div>`; }).join('')}
+    <div class="cal-key">${[['neg', 'Off track'], ['none', 'None'], ['low', 'Light'], ['half', 'Half'], ['goal', 'Goal'], ['great', 'Great']].map(([k, l]) => `<span class="cell c-${k}"></span>${l}`).join('')}</div></div>`;
+  // today's breakdown
+  const done = s.earned[t] || [], lost = s.lost[t] || [];
+  h += `<div class="sec-h"><span>Today</span></div>` + (done.length || lost.length
+    ? `<div class="list">${done.map(c => `<div class="log-row"><span>${CATS[c.cat]?.icon || ''} ${esc(c.title)}</span><b>+${c.pts}</b></div>`).join('')}
+       ${lost.map(c => `<div class="log-row late"><span>⏰ ${esc(c.title)} <i>overdue</i></span><b>${c.pts}</b></div>`).join('')}</div>`
+    : `<p class="empty small">Check something off to start scoring.</p>`);
+  h += `<div class="sec-h"><span>Daily goal</span></div><div class="chips">${[30, 50, 80, 100, 150].map(g => `<button class="pill ${s.goal === g ? 'on' : ''}" data-act="goal" data-v="${g}">${g} pts</button>`).join('')}</div>
+    <p class="muted small how">Each completed task is worth 10 pts, plus +5 for low, +10 for medium, or +15 for high priority. Shopping items are worth 3 pts. Every overdue task costs ${LATE_PENALTY} pts for each day it stays incomplete. Hit your daily goal for a productive day.</p>`;
   return h;
 }
 
@@ -320,19 +435,35 @@ function suggestions(placeId, mins) {
   for (const c of cands) { const m = c.mins || 15; if (used + m <= mins) { plan.push(c); used += m; } else rest.push(c); }
   return { plan, rest, used, avail };
 }
+function scoreMini() {
+  const s = scoreStats(), pct = Math.max(0, Math.min(100, Math.round(100 * s.today / s.goal)));
+  return `<button class="score-mini" data-tab="score">
+    <div class="sm-top"><span class="sm-pts"><b class="${s.today < 0 ? 'neg' : ''}">${s.today}</b> / ${s.goal} pts today</span><span class="rate rate-${s.rating.k}">${s.rating.label}</span></div>
+    <div class="bar ${pct >= 100 ? 'done' : ''}"><i style="width:${pct}%"></i></div>
+    <div class="sm-sub">+${s.todayEarned} earned${s.todayLost ? ` · <span class="neg">−${s.todayLost} missed deadlines</span>` : ''}${s.streak ? ` · 🔥 ${s.streak}-day streak` : ''}</div></button>`;
+}
+function alertArea() {
+  const a = attention(); if (!a.all.length) return '';
+  const showAll = ui.showAlerts, list = showAll ? a.all : a.all.slice(0, 4);
+  const parts = [a.overdue.length && `${a.overdue.length} overdue`, a.high.length && `${a.high.length} high priority`].filter(Boolean).join(' · ');
+  return `<div class="alert-area"><div class="alert-h"><span>⚠️ Needs attention</span><span class="alert-count">${parts}</span></div>
+    <div class="list">${list.map(i => row(i, { showCat: true })).join('')}</div>
+    ${a.overdue.length ? `<div class="alert-note">Overdue tasks cost ${LATE_PENALTY} pts a day each — you're losing ${a.overdue.length * LATE_PENALTY} pts today.</div>` : ''}
+    ${a.all.length > 4 ? `<button class="link alert-more" data-act="alertsall">${showAll ? 'Show less' : `Show all ${a.all.length}`}</button>` : ''}</div>`;
+}
 function viewNow() {
-  let h = `<div class="label">Where are you?</div>
+  let h = alertArea() + scoreMini() + `<div class="label">Where are you?</div>
     <div class="chips">${PLACES.map(p => `<button class="pill ${ui.place === p.id ? 'on' : ''}" data-act="place" data-v="${p.id}">${p.label}</button>`).join('')}</div>
-    <div class="label">How much time?</div>
-    <div class="chips">${TIMES.map(t => `<button class="pill ${ui.mins === t.m ? 'on' : ''}" data-act="mins" data-v="${t.m}">${t.l}</button>`).join('')}</div>`;
+`;
 
   if (!ui.place) {
     const open = items.filter(isOpen);
-    const overdue = open.filter(i => i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) < 0).sort(cmp);
+    const overdue = []; // shown in the alert area above
     const todayL = open.filter(i => i.cat !== 'daily' && daysUntil(i) === 0);
     const daily = open.filter(i => i.cat === 'daily');
     h += `<div class="sec-h"><span>Today at a glance</span></div>`;
-    if (!overdue.length && !todayL.length && !daily.length) h += `<p class="empty">You're all caught up 🎉</p>`;
+    if (!todayL.length && !daily.length && !attention().all.length) h += `<p class="empty">You're all caught up 🎉</p>`;
+    else if (!todayL.length && !daily.length) h += `<p class="empty small">Nothing else due today.</p>`;
     if (overdue.length) h += `<div class="sec-h small"><span>Overdue</span></div><div class="list">${overdue.map(i => row(i, { showCat: true })).join('')}</div>`;
     if (todayL.length) h += `<div class="sec-h small"><span>Due today</span></div><div class="list">${todayL.map(i => row(i, { showCat: true })).join('')}</div>`;
     if (daily.length) h += `<div class="sec-h small"><span>Daily habits left</span></div><div class="list">${daily.map(i => row(i, { showCat: true })).join('')}</div>`;
@@ -345,9 +476,8 @@ function viewNow() {
     h += `<button class="card-link" data-act="goto" data-v="shopping">🛒 <b>${shop.length} thing${shop.length > 1 ? 's' : ''} on your shopping list</b>${stores.length ? `<span>${esc(stores.join(', '))}</span>` : ''}</button>`;
   }
   if (!plan.length && !rest.length) return h + `<p class="empty">Nothing fits here right now. Enjoy the free time ☕</p>`;
-  const tl = ui.mins >= 9999 ? '' : ` of ${ui.mins} min`;
-  h += `<div class="sec-h"><span>Your plan · ~${used} min${tl}</span></div><div class="list">${plan.map(i => row(i, { showCat: true })).join('')}</div>`;
-  if (rest.length) h += `<div class="sec-h"><span>If you have more time</span></div><div class="list">${rest.slice(0, 10).map(i => row(i, { showCat: true })).join('')}</div>`;
+  const all = plan.concat(rest);
+  h += `<div class="sec-h"><span>You can knock out · ${all.length}</span></div><div class="list">${all.map(i => row(i, { showCat: true })).join('')}</div>`;
   return h;
 }
 
@@ -436,6 +566,7 @@ function viewSettings() {
     ${configured && meta.sbUrl ? '<button class="link" data-act="forgetcfg">Disconnect Supabase project</button>' : ''}
     ${syncMsg ? `<p class="muted small">${esc(syncMsg)}</p>` : ''}
   </div>
+  ${remindersCard()}
   <div class="card"><h3>Backup</h3>
     <p class="muted">Download a copy of everything, or restore from a backup file. Restoring merges with what's here; it never wipes anything.</p>
     <div class="row-btns"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json" data-act="import" hidden></label></div></div>
@@ -492,6 +623,72 @@ async function push() {
   persist(); setSync('ok'); if (dirty.size) scheduleSync();
 }
 
+// ── Reminders (Web Push via Supabase Edge Function) ─────────────────────────
+const REMIND_HOURS = [[7, '7 AM'], [9, '9 AM'], [12, 'Noon'], [15, '3 PM'], [18, '6 PM'], [21, '9 PM']];
+const reminderHours = () => meta.reminderHours || [9, 18];
+const fnUrl = () => cfg().url + '/functions/v1/send-reminders';
+let pushOn = false, pushMsg = '';
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+function remindersCard() {
+  let body;
+  if (!pushSupported()) body = isIOS && !standalone
+    ? `<p class="muted">On iPhone, reminders work once the app is on your Home Screen: Safari → Share → <b>Add to Home Screen</b>, then open it from there.</p>`
+    : `<p class="muted">This browser doesn't support notifications.</p>`;
+  else if (!sb || !user) body = `<p class="muted">Sign in to cloud sync above first — reminders are sent from your synced tasks.</p>`;
+  else if (!pushOn) body = `<p class="muted">Get a notification on this device when tasks are overdue, due today, or high priority.</p>
+      <div class="row-btns"><button class="primary" data-act="remind-on">Turn on reminders</button></div>`;
+  else body = `<p class="muted">You'll get a summary at these times (only when something needs attention):</p>
+      <div class="chips">${REMIND_HOURS.map(([h, l]) => `<button class="pill ${reminderHours().includes(h) ? 'on' : ''}" data-act="remind-hour" data-v="${h}">${l}</button>`).join('')}</div>
+      <div class="row-btns" style="margin-top:10px"><button data-act="remind-test">Send a test</button><button data-act="remind-off">Turn off</button></div>`;
+  return `<div class="card"><h3>Reminders ${pushOn ? '<span class="chip ok">On</span>' : ''}</h3>${body}${pushMsg ? `<p class="muted small">${esc(pushMsg)}</p>` : ''}</div>`;
+}
+const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+async function saveSubscription(sub) {
+  const j = sub.toJSON();
+  const { error } = await sb.from('push_subscriptions').upsert({ endpoint: j.endpoint, user_id: user.id, subscription: j,
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone, hours: reminderHours() }, { onConflict: 'endpoint' });
+  if (error) throw error;
+}
+async function enableReminders() {
+  try {
+    pushMsg = 'Turning on…'; render();
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications are blocked. Allow them in Settings → Notifications → Life Todo.');
+    const reg = await navigator.serviceWorker.ready;
+    const r = await fetch(fnUrl() + '?action=key', { headers: { apikey: cfg().key } });
+    const { publicKey } = await r.json();
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(publicKey) });
+    await saveSubscription(sub);
+    pushOn = true; pushMsg = '';
+  } catch (e) { pushMsg = e.message || String(e); }
+  render();
+}
+async function disableReminders() {
+  const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+  if (sub) { await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe(); }
+  pushOn = false; pushMsg = 'Reminders turned off.'; render();
+}
+async function toggleReminderHour(h) {
+  const s = new Set(reminderHours()); s.has(h) ? s.delete(h) : s.add(h);
+  meta.reminderHours = [...s].sort((a, b) => a - b); persist(); render();
+  const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  if (sub) try { await saveSubscription(sub); } catch (e) { pushMsg = e.message; render(); }
+}
+async function testReminder() {
+  pushMsg = 'Sending…'; render();
+  try {
+    const { data } = await sb.auth.getSession();
+    const r = await fetch(fnUrl() + '?action=test', { method: 'POST', headers: { apikey: cfg().key, Authorization: 'Bearer ' + data.session.access_token } });
+    const j = await r.json(); pushMsg = j.sent ? 'Test sent — check your notifications.' : (j.error || 'Nothing was sent.');
+  } catch (e) { pushMsg = e.message; }
+  render();
+}
+async function checkPush() {
+  if (!pushSupported()) return;
+  try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); pushOn = !!sub && Notification.permission === 'granted'; } catch {}
+}
+
 // ── Backup ──────────────────────────────────────────────────────────────────
 function exportBackup() {
   const blob = new Blob([JSON.stringify({ app: 'lifetodo', schema: ITEM_SCHEMA, exportedAt: new Date().toISOString(), items }, null, 1)], { type: 'application/json' });
@@ -540,6 +737,12 @@ document.addEventListener('click', async e => {
   else if (act === 'menu') { ui.drawer = true; render(); }
   else if (act === 'pin') { const it = byId(a.closest('.item').dataset.id); upsertItem({ ...it, pinned: !it.pinned }); }
   else if (act === 'pinlist') togglePinList(ui.tab);
+  else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
+  else if (act === 'goal') { upsertItem({ ...prefs(), goal: Number(a.dataset.v) }); }
+  else if (act === 'remind-on') enableReminders();
+  else if (act === 'remind-off') disableReminders();
+  else if (act === 'remind-test') testReminder();
+  else if (act === 'remind-hour') toggleReminderHour(Number(a.dataset.v));
   else if (act === 'new') {
     const cat = a.dataset.cat || (CATS[ui.tab] ? ui.tab : meta.lastCat || 'errands');
     ui.drawer = false; render();
@@ -613,3 +816,4 @@ navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
 render();
 initSync();
+checkPush();

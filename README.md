@@ -45,9 +45,11 @@ Open the app on your phone; it picks up the new version (close and reopen it if 
 ## Using the app
 - **+** (bottom bar, or "New item" in the side menu) opens the add pop-up: name, list, priority, and list-specific fields.
 - **☰** opens the side menu with all lists (Errands, Shopping, Home, Daily, Finance, Desk). On a computer it stays open as a sidebar.
-- **★ Pinned** (bottom bar) shows pinned lists and tasks. Tap ☆ on a task, or ☆ in the top bar of a list, to pin it.
+- **★ Pinned** (bottom bar; + is on the right) shows pinned lists and tasks. Tap ☆ on a task, or ☆ in the top bar of a list, to pin it.
 - **Priority:** None (no highlight), Low (blue), Medium (orange), High (red).
 - **Shopping:** sections for Costco / Bulk, Groceries, plus any store you add from the Store dropdown. Refunds/returns are highlighted purple.
 - **Swipe left** on any task to delete it (Undo appears briefly).
-- **Now:** pick where you are and how long you have; it plans tasks whose "Where can I do this?" tags fit.
+- **Now:** a *Needs attention* box (overdue + high priority), today's productivity score, and "Where are you?" suggestions based on each task's **Where** tags.
+- **Productivity** (bottom bar): each day's net score = points earned (10 per task, +5/+10/+15 for low/medium/high priority, 3 per shopping item) minus 5 pts per overdue task per day. Days are rated and color-coded on a 5-week calendar; hit your daily goal for a productive day and build a streak.
+- **Reminders** (Settings): push notifications at chosen times when tasks are overdue, due today, or high priority. iPhone needs iOS 16.4+ and the app opened from the Home Screen. Powered by the `send-reminders` Supabase Edge Function + an hourly pg_cron job (see `supabase.sql`).
 - Recurring chores and bills roll forward to the next due date when checked off. Daily habits reset each day and track a streak.

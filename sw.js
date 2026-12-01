@@ -2,7 +2,7 @@
 // show up as soon as you're online. Bump CACHE when you ship an update.
 // NOTE: this only caches app CODE. Your tasks live in localStorage + Supabase,
 // which a code update never touches.
-const CACHE = 'lifetodo-1.4.0';
+const CACHE = 'lifetodo-1.5.0';
 const ASSETS = ['./', './index.html', './app.js', './styles.css', './config.js',
   './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
@@ -24,4 +24,20 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => caches.match(e.request).then(r => r || caches.match('./index.html')))
   );
+});
+
+// ── Reminder notifications ──────────────────────────────────────────────────
+self.addEventListener('push', e => {
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
+  const jobs = [self.registration.showNotification(d.title || 'Life Todo', {
+    body: d.body || 'Check your outstanding tasks.', icon: 'icon-192.png', badge: 'icon-192.png', tag: 'lifetodo-reminder', data: { url: d.url || './' } })];
+  if (typeof d.badge === 'number' && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(d.badge).catch(() => {}));
+  e.waitUntil(Promise.all(jobs));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    for (const c of cs) if ('focus' in c) return c.focus();
+    return clients.openWindow(e.notification.data?.url || './');
+  }));
 });
