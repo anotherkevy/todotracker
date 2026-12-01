@@ -44,18 +44,18 @@ Open the app on your phone; it picks up the new version (close and reopen it if 
 
 ## Using the app
 - **+** (bottom bar, or "New item" in the side menu) opens the add pop-up: name, list, priority, and list-specific fields.
-- **☰** opens the side menu with all lists (Errands, Shopping, Home, Daily, Gym, Finance, Desk, General). On a computer it stays open as a sidebar.
+- **☰** opens the side menu with all lists (Errands, Shopping, Household, Daily, Gym, Finance, Desk, General). On a computer it stays open as a sidebar.
 - **★ Pinned** (bottom bar; + is on the right) shows pinned lists and tasks. Tap ☆ on a task, or ☆ in the top bar of a list, to pin it.
 - **Priority:** None (no highlight), Low (blue), Medium (orange), High (red).
 - **Shopping:** sections for Costco / Bulk, Groceries, plus any store you add from the Store dropdown. Refunds/returns are highlighted purple.
 - **Smart entry:** type naturally and the add pop-up fills in the details (shown as blue chips under the name; anything you change by hand wins):
-  - *List:* "pay rent" → Finance, "vacuum" → Home, "email landlord" → Desk, "call dentist" → Errands (📱), "milk" / "buy …" → Shopping, "… every day" → Daily, Muay Thai / climbing / yoga / Muok → Gym, anything unmatched (added from Now) → General, or say "#desk" / "to my errands list".
+  - *List:* "pay rent" → Finance, "vacuum" → Household, "email landlord" → Desk, "call dentist" → Errands (📱), "milk" / "buy …" → Shopping, "… every day" → Daily, Muay Thai / climbing / yoga / Muok → Gym, anything unmatched (added from Now) → General, or say "#desk" / "to my errands list".
   - *Store & refund:* "refund box on Amazon" → Shopping · Amazon · Refund; "toothbrush at grocery store" → Groceries; "paper towels" → Costco / Bulk. Knows ~40 common stores plus any you've added.
   - *When:* today, tonight, tomorrow, Monday / next Friday, this weekend, end of week/month, in 2 weeks, Dec 12, 4/15, the 1st; times like 3p, 3:30pm, noon, morning.
   - *Repeats:* every week / month / Monday / 3 days, biweekly, quarterly. *Priority:* urgent / asap / important / "!" → High, "low priority" / someday → Low. *Amount:* "$120". *Qty:* "2 milk", "eggs x2".
   - The saved name drops the parsed bits ("buy toothbrush at grocery store" → "Toothbrush").
 - **Swipe left** on any task to delete it (Undo appears briefly).
-- **Now:** a *Needs attention* box (overdue + high priority), today's productivity score, and "Where are you?" suggestions based on each task's **Where** tags.
+- **Home** (start page): a *Needs attention* box (overdue + high priority), today's productivity score, and "Where are you?" suggestions based on each task's **Where** tags.
 - **Activity** (bottom bar): each day's net score = points earned (10 per task, +5/+10/+15 for low/medium/high priority, 3 per shopping item) minus 5 pts per overdue task per day. Days are rated and color-coded on a 5-week calendar; hit your daily goal for a productive day and build a streak.
 - **Reminders** (Settings): push notifications at chosen times when tasks are overdue, due today, or high priority. iPhone needs iOS 16.4+ and the app opened from the Home Screen. Powered by the `send-reminders` Supabase Edge Function + an hourly pg_cron job (see `supabase.sql`).
 - Recurring chores and bills roll forward to the next due date when checked off. Daily habits reset each day and track a streak.

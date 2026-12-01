@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -20,13 +20,16 @@ const LS_DIRTY = 'lifetodo.dirty';
 const CATS = {
   errands:   { label: 'Errands',   icon: '🚗', ctx: ['out'],    mins: 30, add: 'Add an errand…' },
   shopping:  { label: 'Shopping',  icon: '🛒', ctx: ['store'],  mins: 0,  add: 'Add item (e.g. milk @costco)…' },
-  household: { label: 'Home',      icon: '🏠', ctx: ['home'],   mins: 15, add: 'Add a household task…' },
+  household: { label: 'Household', icon: '🧹', ctx: ['home'],   mins: 15, add: 'Add a household task…' },
   daily:     { label: 'Daily',     icon: '☀️', ctx: ['home'],   mins: 30, add: 'Add a daily habit…' },
   gym:       { label: 'Gym',       icon: '🏋️', ctx: ['gym'],    mins: 60, add: 'Add a workout or class…' },
   finance:   { label: 'Finance',   icon: '💵', ctx: ['laptop'], mins: 15, add: 'Add a bill or money task…' },
   desk:      { label: 'Desk',      icon: '💻', ctx: ['laptop'], mins: 30, add: 'Add a desk / laptop task…' },
   general:   { label: 'General',   icon: '📋', ctx: ['home', 'laptop'], mins: 15, add: 'Add anything…' },
 };
+// Home icon (the start page)
+const HOME_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>`;
 // Activity icon: concentric progress rings (matches the score ring on the page)
 const ACTIVITY_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.2">
   <circle cx="12" cy="12" r="10" opacity=".25"/><path d="M12 2a10 10 0 1 1-9.6 12.8"/>
@@ -295,7 +298,7 @@ const storesInUse = () => {
 
 // ── App state ───────────────────────────────────────────────────────────────
 const ui = { tab: meta.tab || 'now', place: null, mins: 9999 /* time filter hidden for now */, showDone: {}, drawer: false };
-const TABS = [['now', '⚡', 'Now'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
+const TABS = [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
 const badgeCount = k => !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
 function render() {
@@ -306,7 +309,7 @@ function render() {
   }).join('') + `<button data-tab="settings" class="${ui.tab === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span><span>Settings</span></button>`;
   document.body.classList.toggle('drawer-open', ui.drawer);
   // Bottom bar: Now (home) + add button
-  $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">⚡</span><span>Now</span></button>
+  $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">${HOME_ICON}</span><span>Home</span></button>
     <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Pinned</span></button>
     <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">${ACTIVITY_ICON}</span><span>Activity</span></button>`;
   // List pin toggle in the app bar
@@ -314,7 +317,7 @@ function render() {
   if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin list' : 'Pin list'); }
   try { const n = attention().all.length; n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
   const v = $('#view');
-  if (ui.tab === 'now') { $('#title').textContent = 'What can I knock out?'; v.innerHTML = viewNow(); }
+  if (ui.tab === 'now') { $('#title').textContent = 'Home'; v.innerHTML = viewNow(); }
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
   else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = viewScore(); }
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = viewPinned(); }
