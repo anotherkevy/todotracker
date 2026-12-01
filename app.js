@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -88,7 +88,7 @@ function upsertItem(it, { silent } = {}) {
   it.updatedAt = new Date().toISOString();
   const idx = items.findIndex(i => i.id === it.id);
   if (idx >= 0) items[idx] = it; else items.push(it);
-  dirty.add(it.id);
+  if (!it.demo) dirty.add(it.id);
   persist(); scheduleSync();
   if (!silent) render();
 }
@@ -318,11 +318,12 @@ function render() {
   renderAvatar();
   try { const n = attention().all.length; n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
   const v = $('#view');
-  if (ui.tab === 'now') { $('#title').textContent = greeting(); v.innerHTML = viewNow(); }
+  const banner = setupBanner();
+  if (ui.tab === 'now') { $('#title').textContent = greeting(); v.innerHTML = banner + viewNow(); }
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
-  else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = viewScore(); }
-  else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = viewPinned(); }
-  else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = viewCat(ui.tab); }
+  else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = banner + viewScore(); }
+  else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = banner + viewPinned(); }
+  else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = banner + viewCat(ui.tab); }
 }
 
 // ── Pinned ──────────────────────────────────────────────────────────────────
@@ -600,7 +601,7 @@ function openSheet(it, isNew) {
     if (f.cat.value === 'shopping' && !store) { f.classList.add('expanded'); f.newstore.focus(); return; }
     // use the cleaned-up name unless you overrode the list it was cleaned for (e.g. kept "order printer ink" on Desk)
     const title = isNew && parsed.changed && parsed.title && (!parsed.cat || parsed.cat === f.cat.value) ? parsed.title : f.title.value.trim();
-    const n = { ...it, title, cat: f.cat.value, notes: f.notes.value.trim(),
+    const n = { ...it, demo: undefined, title, cat: f.cat.value, notes: f.notes.value.trim(),
       store: f.cat.value === 'shopping' ? store : (it.store || null), qty: f.qty.value.trim() || null,
       refund: f.cat.value === 'shopping' ? (f.refund.checked || undefined) : it.refund,
       due: f.due.value || null, dueTime: f.time.value || null, recur: recurFromCode(f.recur.value),
@@ -712,6 +713,7 @@ async function initSync() {
   if (user) await pull(); else setSync('signedout');
 }
 async function pull() {
+  if (sb && user && items.some(i => i.demo)) { clearDemo(); render(); }
   if (!sb || !user) return; setSync('syncing');
   const { data, error } = await sb.from('items').select('id,data');
   if (error) { setSync('error', error.message); return; }
@@ -731,7 +733,9 @@ async function push() {
   if (!dirty.size) { setSync('ok'); return; }
   if (pushing) return scheduleSync();
   pushing = true; setSync('syncing');
-  const rows = [...dirty].map(byId).filter(Boolean).map(i => ({ id: i.id, user_id: user.id, data: i, updated_at: i.updatedAt }));
+  [...dirty].forEach(id => { if (byId(id)?.demo) dirty.delete(id); });
+  if (!dirty.size) { setSync('ok'); pushing = false; return; }
+  const rows = [...dirty].map(byId).filter(i => i && !i.demo).map(i => ({ id: i.id, user_id: user.id, data: i, updated_at: i.updatedAt }));
   const { error } = await sb.from('items').upsert(rows, { onConflict: 'user_id,id' });
   pushing = false;
   if (error) { setSync('error', error.message); return; }
@@ -819,24 +823,52 @@ async function importBackup(file) {
   } catch { toast('That file is not a valid backup'); }
 }
 
-// ── First-run examples (fixed ids + old timestamp so they never clash across devices) ──
-function seed() {
-  const t = today(), old = '2000-01-01T00:00:00.000Z';
-  const S = (id, cat, title, x = {}) => ({ ...newItem(cat, title, x), id: 'seed-' + id, updatedAt: old, createdAt: old });
-  [S('refund', 'errands', 'Return package & get refund', { mins: 20, ctx: ['out'], due: addDays(t, 3) }),
-   S('car', 'errands', 'Car service – oil change', { mins: 90, ctx: ['out'], notes: 'Call to book first', due: addDays(t, 10) }),
-   S('carcall', 'errands', 'Book car service appointment', { mins: 5, ctx: ['phone'], priority: 'high' }),
-   S('milk', 'shopping', 'Milk'), S('eggs', 'shopping', 'Eggs', { qty: '2 dozen' }),
-   S('towels', 'shopping', 'Paper towels', { store: 'Costco / Bulk' }),
-   S('vacuum', 'household', 'Vacuum', { mins: 30, recur: { n: 1, unit: 'week' }, due: t }),
-   S('counters', 'household', 'Clean countertops', { mins: 10, recur: { n: 3, unit: 'day' }, due: t }),
-   S('laundry', 'household', 'Laundry', { mins: 20, recur: { n: 1, unit: 'week' }, due: addDays(t, 2) }),
-   S('workout', 'daily', 'Workout', { mins: 45 }), S('music', 'daily', 'Play music', { mins: 30 }),
-   S('bills', 'finance', 'Pay credit card bill', { mins: 5, ctx: ['laptop', 'phone'], recur: { n: 1, unit: 'month' }, due: addDays(t, 5), amount: null }),
-   S('rebalance', 'finance', 'Rebalance stock investments', { mins: 30, recur: { n: 3, unit: 'month' }, due: addDays(t, 14) }),
-   S('401k', 'finance', 'Review 401k contributions', { mins: 20, recur: { n: 6, unit: 'month' }, due: addDays(t, 30) }),
-   S('trip', 'finance', 'Log & split trip expenses', { mins: 20, ctx: ['laptop'] }),
-  ].forEach(i => { items.push(i); dirty.add(i.id); });
+// ── Demo tasks for new visitors (not signed in) ─────────────────────────────
+// Flagged demo:true: they never sync, and they're cleared when you sign in.
+// Editing a demo task in the pop-up turns it into a real task of yours.
+function seedDemo() {
+  const t = today(), now = new Date().toISOString();
+  const D = (id, cat, title, x = {}) => ({ ...newItem(cat, title, x), id: 'demo-' + id, demo: true, createdAt: now });
+  const past = n => [...Array(n)].map((_, k) => addDays(t, -(k + 1)));
+  [D('return', 'errands', 'Return package to UPS', { mins: 15, due: addDays(t, -1) }),
+   D('oil', 'errands', 'Oil change', { mins: 60, due: addDays(t, 6) }),
+   D('dentist', 'errands', 'Call dentist to book cleaning', { mins: 5, ctx: ['phone'], priority: 'high' }),
+   D('milk', 'shopping', 'Milk', { store: 'Groceries' }), D('eggs', 'shopping', 'Eggs', { store: 'Groceries', qty: '2 dozen' }),
+   D('towels', 'shopping', 'Paper towels', { store: 'Costco / Bulk' }),
+   D('headphones', 'shopping', 'Refund headphones', { store: 'Amazon', refund: true }),
+   D('vacuum', 'household', 'Vacuum', { mins: 30, recur: { n: 1, unit: 'week' }, due: t }),
+   D('counters', 'household', 'Clean countertops', { mins: 10, recur: { n: 3, unit: 'day' }, due: addDays(t, 1) }),
+   D('laundry', 'household', 'Laundry', { mins: 20, recur: { n: 1, unit: 'week' }, due: addDays(t, 3) }),
+   D('workout', 'daily', 'Workout', { mins: 45, history: [t, ...past(4)] }), D('read', 'daily', 'Read 20 minutes', { mins: 20, history: [t, ...past(2)] }),
+   D('music', 'daily', 'Practice music', { mins: 30, history: [addDays(t, -1), addDays(t, -3)] }),
+   D('muaythai', 'gym', 'Muay Thai class', { due: addDays(t, 1), dueTime: '18:00', recur: { n: 1, unit: 'week' } }),
+   D('climb', 'gym', 'Climbing session', { due: addDays(t, (6 - new Date().getDay() + 7) % 7 || 7), mins: 90 }),
+   D('card', 'finance', 'Pay credit card bill', { mins: 5, ctx: ['laptop', 'phone'], recur: { n: 1, unit: 'month' }, due: addDays(t, 4), amount: 240 }),
+   D('rebalance', 'finance', 'Rebalance investments', { mins: 30, recur: { n: 3, unit: 'month' }, due: addDays(t, 14) }),
+   D('401k', 'finance', 'Review 401k contributions', { mins: 20, priority: 'low' }),
+   D('resume', 'desk', 'Update resume', { mins: 45, priority: 'medium', pinned: true }),
+   D('inbox', 'desk', 'Reply to emails', { mins: 15, due: t }),
+   D('trip', 'general', 'Plan weekend trip', { mins: 30, pinned: true }),
+   D('book', 'general', 'Pick the next book club book', { mins: 10 }),
+  ].forEach(i => items.push(i));
+  // a little past activity so the Activity page isn't empty
+  items.push({ ...newItem('desk', 'Set up budget spreadsheet', { priority: 'high' }), id: 'demo-done1', demo: true, done: true, doneAt: new Date(Date.now() - 86400000).toISOString() });
+  items.push({ ...newItem('errands', 'Drop off dry cleaning'), id: 'demo-done2', demo: true, done: true, doneAt: new Date(Date.now() - 2 * 86400000).toISOString() });
+}
+const hasDemo = () => items.some(i => i.demo && !i.deleted);
+function clearDemo() { items = items.filter(i => !i.demo); dirty = new Set([...dirty].filter(id => !id.startsWith('demo-'))); persist(); }
+
+// Setup banner: shown until you're signed in and have a name (dismissible per visit)
+function setupBanner() {
+  if (ui.bannerHidden || ui.tab !== 'now') return '';
+  const needAcct = !user, needName = !profileName();
+  if (!needAcct && !needName && !hasDemo()) return '';
+  const msg = hasDemo() ? 'These are demo tasks to show you around.' : 'Almost set up!';
+  const asks = [needAcct && 'connect an account to save & sync your tasks', needName && 'add your name'].filter(Boolean);
+  if (!asks.length && !hasDemo()) return '';
+  return `<div class="setup-banner"><div class="sb-txt"><b>👋 ${msg}</b>${asks.length ? `<span>${asks.join(' and ').replace(/^./, c => c.toUpperCase())}.</span>` : ''}</div>
+    <div class="sb-btns">${asks.length ? '<button class="primary" data-act="setup">Set up</button>' : ''}${hasDemo() ? '<button data-act="cleardemo">Clear demo tasks</button>' : ''}</div>
+    <button class="sb-x" data-act="hidebanner" aria-label="Dismiss">✕</button></div>`;
 }
 
 // ── Events ──────────────────────────────────────────────────────────────────
@@ -853,6 +885,9 @@ document.addEventListener('click', async e => {
   else if (act === 'menu') { ui.drawer = true; render(); }
   else if (act === 'pin') { const it = byId(a.closest('.item').dataset.id); upsertItem({ ...it, pinned: !it.pinned }); }
   else if (act === 'pinlist') togglePinList(ui.tab);
+  else if (act === 'setup') { ui.tab = 'settings'; render(); window.scrollTo(0, 0); }
+  else if (act === 'cleardemo') { clearDemo(); render(); toast('Demo tasks cleared — tap + to add your own'); }
+  else if (act === 'hidebanner') { ui.bannerHidden = true; render(); }
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
   else if (act === 'goal') { upsertItem({ ...prefs(), goal: Number(a.dataset.v) }); }
   else if (act === 'remind-on') enableReminders();
@@ -928,7 +963,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { re
 setInterval(() => { if (!document.hidden) pull(); }, 120000);
 
 // ── Boot ────────────────────────────────────────────────────────────────────
-if (!meta.seeded && !items.length) { seed(); meta.seeded = true; persist(); }
+if (!meta.seeded && !items.length) { seedDemo(); meta.seeded = true; persist(); }
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
 render();
