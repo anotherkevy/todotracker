@@ -304,3 +304,18 @@ main { padding: 4px 16px calc(var(--tabh) + env(safe-area-inset-bottom) + 24px);
 #drawerNav .svg-ic { width: 20px; height: 20px; }
 .tabs button .ic .svg-ic { color: var(--muted); }
 .tabs button.on .ic .svg-ic, #drawerNav button.on .svg-ic { color: var(--accent); }
+
+/* v1.6: floating + button above the bottom bar, 3-tab bar, larger menu button */
+.tabs { grid-template-columns: 1fr 1fr 1fr; padding-right: 4px; }
+#fab.fab { position: fixed; z-index: 7; right: 20px; bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 18px);
+  width: 66px; height: 66px; border-radius: 50%; border: 0; background: var(--accent); color: #fff;
+  font-size: 38px; font-weight: 300; line-height: 1; display: grid; place-items: center; padding-bottom: 3px;
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 40%, transparent), 0 3px 8px rgba(0,0,0,.15); transition: transform .15s; }
+#fab.fab:active { transform: scale(.92); }
+.drawer-open #fab, body:has(#sheet:not(.hidden)) #fab { display: none; }
+main { padding-bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 110px); }
+.toast { bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 100px); }
+.menu-btn { width: 48px; height: 48px; margin-left: -8px; border: 0; background: none; color: var(--text); display: grid; place-items: center; border-radius: 12px; font-size: 0; }
+.menu-btn:active { background: var(--card); }
+.auto-hint { font-size: 12px; color: var(--muted); font-weight: 400; }
+@media (min-width: 900px) { #fab.fab { display: none; } main { padding-bottom: 48px; } .toast { bottom: 24px; } }

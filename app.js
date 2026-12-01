@@ -7,9 +7,10 @@
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
+const REFUND_RE = /\b(refunds?|refunded|returns?|returning|exchange|send(ing)? back|rma)\b/i;
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
 const DEFAULT_STORES = ['Costco / Bulk', 'Groceries'];
 const LS_ITEMS = 'lifetodo.items.v1';
@@ -293,8 +294,7 @@ function render() {
   // Bottom bar: Now (home) + add button
   $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">⚡</span><span>Now</span></button>
     <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Pinned</span></button>
-    <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">${ACTIVITY_ICON}</span><span>Activity</span></button>
-    <button class="fab" data-act="new" aria-label="Add">+</button>`;
+    <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">${ACTIVITY_ICON}</span><span>Activity</span></button>`;
   // List pin toggle in the app bar
   const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
   if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin list' : 'Pin list'); }
@@ -494,7 +494,7 @@ function openSheet(it, isNew) {
     <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${isNew ? 'New item' : 'Edit'}</b><button class="link strong">${isNew ? 'Add' : 'Save'}</button></div>
     <label>Name<input name="title" required value="${esc(it.title)}" autocomplete="off" enterkeyhint="done"></label>
     <label>List<select name="cat">${Object.entries(CATS).map(([k, c]) => `<option value="${k}" ${it.cat === k ? 'selected' : ''}>${c.icon} ${c.label}</option>`).join('')}</select></label>
-    <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund</label>
+    <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund<span class="auto-hint hidden">· detected from name</span></label>
     <div><div class="label">Priority</div><div class="seg">${PRIORITIES.map(([k, l]) => `<label class="seg-${k || 'none'}"><input type="radio" name="priority" value="${k}" ${(it.priority || '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
     <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
     <div class="more-opts">
@@ -520,7 +520,7 @@ function openSheet(it, isNew) {
     f.querySelectorAll('[data-show-inline]').forEach(e => e.style.visibility = e.dataset.showInline.split(' ').includes(cat) ? '' : 'hidden');
   };
   f.querySelector('[data-act=moreopts]').onclick = () => f.classList.toggle('expanded');
-  f.cat.onchange = () => {
+  const applyCat = () => {
     if (isNew) { // fresh item: apply the new list's defaults
       const d = newItem(f.cat.value, '');
       f.querySelectorAll('input[name=ctx]').forEach(x => x.checked = d.ctx.includes(x.value));
@@ -528,7 +528,24 @@ function openSheet(it, isNew) {
     }
     vis();
   };
-  vis();
+  let catTouched = false, refundTouched = false, auto = null;
+  f.cat.onchange = () => { catTouched = true; applyCat(); };
+  f.refund.onchange = () => { refundTouched = true; };
+  // Typing a refund/return-style name files it as a Shopping refund (until you change those fields yourself)
+  if (isNew) f.title.oninput = () => {
+    const hit = REFUND_RE.test(f.title.value);
+    if (hit && !auto) {
+      auto = { cat: f.cat.value, refund: f.refund.checked };
+      if (!catTouched && f.cat.value !== 'shopping') { f.cat.value = 'shopping'; applyCat(); }
+      if (!refundTouched) f.refund.checked = true;
+      f.querySelector('.auto-hint')?.classList.remove('hidden');
+    } else if (!hit && auto) {
+      if (!catTouched && f.cat.value !== auto.cat) { f.cat.value = auto.cat; applyCat(); }
+      if (!refundTouched) f.refund.checked = auto.refund;
+      auto = null; f.querySelector('.auto-hint')?.classList.add('hidden');
+    }
+  };
+  applyCat();
   const nsWrap = f.querySelector('.newstore');
   f.store.onchange = () => { const on = f.store.value === '__new'; nsWrap.classList.toggle('hidden', !on); if (on) f.newstore.focus(); };
   f.onsubmit = e => {
@@ -545,6 +562,7 @@ function openSheet(it, isNew) {
     if (n.cat === 'daily') { n.recur = null; n.due = null; }
     if (n.recur && !n.due) n.due = today();
     closeSheet(); upsertItem(n);
+    if (isNew && CATS[ui.tab] && n.cat !== ui.tab) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.refund ? ' as a refund' : ''}`);
   };
   f.querySelector('[data-act=delete]')?.addEventListener('click', () => { closeSheet(); removeItem(it.id); });
   if (isNew) setTimeout(() => f.title.focus(), 50);

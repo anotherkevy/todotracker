@@ -48,6 +48,7 @@ Open the app on your phone; it picks up the new version (close and reopen it if 
 - **★ Pinned** (bottom bar; + is on the right) shows pinned lists and tasks. Tap ☆ on a task, or ☆ in the top bar of a list, to pin it.
 - **Priority:** None (no highlight), Low (blue), Medium (orange), High (red).
 - **Shopping:** sections for Costco / Bulk, Groceries, plus any store you add from the Store dropdown. Refunds/returns are highlighted purple.
+- Names like "return switch" or "refund electronics" are automatically filed as a Shopping refund (you can change it before saving).
 - **Swipe left** on any task to delete it (Undo appears briefly).
 - **Now:** a *Needs attention* box (overdue + high priority), today's productivity score, and "Where are you?" suggestions based on each task's **Where** tags.
 - **Activity** (bottom bar): each day's net score = points earned (10 per task, +5/+10/+15 for low/medium/high priority, 3 per shopping item) minus 5 pts per overdue task per day. Days are rated and color-coded on a 5-week calendar; hit your daily goal for a productive day and build a streak.
