@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.11.1';
+const APP_VERSION = '1.11.2';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -627,16 +627,18 @@ const profileName = () => (user?.user_metadata?.name || meta.name || '').trim();
 // Profile circle: initials on a color picked from the name (stable per name)
 const AVATAR_COLORS = ['#e2602f', '#3a86c8', '#2e9d63', '#8e5bd0', '#d0457a', '#c98a12', '#13867f', '#5b6bd8'];
 function renderAvatar() {
-  const name = profileName(), el = $('#avatar'); if (!el) return;
+  const el = $('#avatar'); if (!el) return;
+  // Signed out → generic person icon. Signed in → initials from your name (or email if no name yet).
+  const name = user ? (profileName() || (user.email || '').split('@')[0]) : '';
   const words = name.split(/\s+/).filter(Boolean);
   const initials = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || '').slice(0, 1);
   const seed = name || user?.email || '';
   if (initials) {
     let h = 0; for (const ch of seed.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    el.textContent = initials.toUpperCase(); el.style.background = AVATAR_COLORS[h % AVATAR_COLORS.length]; el.classList.remove('empty');
+    el.textContent = initials.toUpperCase(); el.style.background = AVATAR_COLORS[h % AVATAR_COLORS.length]; el.classList.remove('anon');
   } else {
-    el.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z"/></svg>';
-    el.style.background = ''; el.classList.add('empty');
+    el.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><circle cx="12" cy="8.2" r="4.2"/><path d="M4.2 20.2c0-4.1 3.5-6.6 7.8-6.6s7.8 2.5 7.8 6.6z"/></svg>';
+    el.style.background = ''; el.classList.add('anon');
   }
   $('#settingsBtn').classList.toggle('on', ui.tab === 'settings');
 }

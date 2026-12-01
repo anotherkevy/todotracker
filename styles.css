@@ -340,7 +340,7 @@ main { padding-bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 110px); 
 .avatar-btn { box-shadow: 0 0 0 2.5px var(--accent); }
 .avatar { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600;
   font-size: 18px; letter-spacing: .02em; box-shadow: 0 0 0 2.5px var(--bg); user-select: none; }
-.avatar.empty { background: var(--card); color: var(--muted); }
+.avatar.anon { background: var(--card); color: var(--muted); }
 .avatar-btn:active .avatar { transform: scale(.95); }
 .avatar-btn .sync-dot { position: absolute; right: -1px; bottom: -1px; width: 13px; height: 13px; border: 2.5px solid var(--bg); box-sizing: border-box; }
 .top-right { gap: 0; }
@@ -357,3 +357,7 @@ main { padding-bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 110px); 
 .sb-x { position: absolute; top: 8px; right: 8px; border: 0; background: none; color: var(--muted); font-size: 15px; width: 28px; height: 28px; border-radius: 50%; }
 .demo-chip { background: transparent; border: 1px dashed var(--line); color: var(--muted); font-size: 11px; }
 @keyframes drop { from { opacity: 0; transform: translateY(-12px); } }
+
+.avatar svg { display: block; }
+.avatar.anon { letter-spacing: 0; line-height: 0; }
+#avatar { display: flex; align-items: center; justify-content: center; height: 42px; min-height: 0; align-self: center; }
