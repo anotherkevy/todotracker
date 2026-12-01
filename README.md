@@ -44,6 +44,7 @@ Open the app on your phone; it picks up the new version (close and reopen it if 
 
 ## Using the app
 - **First run:** new visitors who aren't signed in see demo tasks in every list plus a banner to connect an account and add a name. Demo tasks never sync and are removed on sign-in (or tap *Clear demo tasks*); editing one turns it into a real task.
+- **Signed out = generic:** signing out (or opening the app without a session) sets your own tasks and name aside on the device and shows only demo tasks. Signing in restores them and uploads anything that hadn't synced.
 - **+** (bottom bar, or "New item" in the side menu) opens the add pop-up: name, list, priority, and list-specific fields.
 - **☰** opens the side menu with all lists (Errands, Shopping, Household, Daily, Gym, Finance, Desk, General). On a computer it stays open as a sidebar.
 - **★ Pinned** (bottom bar; + is on the right) shows pinned lists and tasks. Tap ☆ on a task, or ☆ in the top bar of a list, to pin it.

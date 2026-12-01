@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -16,6 +16,7 @@ const DEFAULT_STORES = ['Costco / Bulk', 'Groceries'];
 const LS_ITEMS = 'lifetodo.items.v1';
 const LS_META = 'lifetodo.meta';
 const LS_DIRTY = 'lifetodo.dirty';
+const LS_STASH = 'lifetodo.stash'; // your tasks, set aside on this device while signed out (restored on sign-in)
 
 const CATS = {
   errands:   { label: 'Errands',   icon: '🚗', ctx: ['out'],    mins: 30, add: 'Add an errand…' },
@@ -706,18 +707,21 @@ async function initSync() {
   const { data } = await sb.auth.getSession(); user = data.session?.user || null;
   sb.auth.onAuthStateChange((_e, s) => {
     const was = user?.id; user = s?.user || null;
+    if (user && !meta.name && meta.stashedName) { meta.name = meta.stashedName; delete meta.stashedName; persist(); }
     if (user && !user.user_metadata?.name && meta.name) sb.auth.updateUser({ data: { name: meta.name } }).then(r => { if (r.data?.user) { user = r.data.user; render(); } });
     else if (user?.user_metadata?.name && user.user_metadata.name !== meta.name) { meta.name = user.user_metadata.name; persist(); render(); }
     if (user && user.id !== was) pull();
-    if (!user) setSync('signedout');
+    if (user) { meta.lastUserId = user.id; persist(); }
+    if (!user) { setSync('signedout'); if (was) { stashPersonal(); render(); } }
     if (ui.tab === 'settings') render();
   });
-  if (user) await pull(); else setSync('signedout');
+  if (user) { meta.lastUserId = user.id; persist(); await pull(); }
+  else { setSync('signedout'); if (items.some(i => !i.demo)) { stashPersonal(); render(); } }
 }
 async function pull() {
   // Signing in replaces the demo tasks with the tasks saved to your account
   let fromDemo = false;
-  if (sb && user && items.some(i => i.demo)) { clearDemo(); fromDemo = true; render(); }
+  if (sb && user && (items.some(i => i.demo) || load(LS_STASH, []).length)) { clearDemo(); restoreStash(); fromDemo = true; render(); }
   if (!sb || !user) return; setSync('syncing');
   const { data, error } = await sb.from('items').select('id,data');
   if (error) { setSync('error', error.message); return; }
@@ -846,9 +850,9 @@ function seedDemo() {
    D('counters', 'household', 'Clean countertops', { mins: 10, recur: { n: 3, unit: 'day' }, due: addDays(t, 1) }),
    D('laundry', 'household', 'Laundry', { mins: 20, recur: { n: 1, unit: 'week' }, due: addDays(t, 3) }),
    D('workout', 'daily', 'Workout', { mins: 45, history: [t, ...past(4)] }), D('read', 'daily', 'Read 20 minutes', { mins: 20, history: [t, ...past(2)] }),
-   D('music', 'daily', 'Practice music', { mins: 30, history: [addDays(t, -1), addDays(t, -3)] }),
-   D('muaythai', 'gym', 'Muay Thai class', { due: addDays(t, 1), dueTime: '18:00', recur: { n: 1, unit: 'week' } }),
-   D('climb', 'gym', 'Climbing session', { due: addDays(t, (6 - new Date().getDay() + 7) % 7 || 7), mins: 90 }),
+   D('stretch', 'daily', 'Stretch 10 minutes', { mins: 30, history: [addDays(t, -1), addDays(t, -3)] }),
+   D('yoga', 'gym', 'Yoga class', { due: addDays(t, 1), dueTime: '18:00', recur: { n: 1, unit: 'week' } }),
+   D('run', 'gym', 'Evening run', { due: addDays(t, (6 - new Date().getDay() + 7) % 7 || 7), mins: 90 }),
    D('card', 'finance', 'Pay credit card bill', { mins: 5, ctx: ['laptop', 'phone'], recur: { n: 1, unit: 'month' }, due: addDays(t, 4), amount: 240 }),
    D('rebalance', 'finance', 'Rebalance investments', { mins: 30, recur: { n: 3, unit: 'month' }, due: addDays(t, 14) }),
    D('401k', 'finance', 'Review 401k contributions', { mins: 20, priority: 'low' }),
@@ -863,6 +867,28 @@ function seedDemo() {
 }
 const hasDemo = () => items.some(i => i.demo && !i.deleted);
 function clearDemo() { items = items.filter(i => !i.demo); dirty = new Set([...dirty].filter(id => !id.startsWith('demo-'))); persist(); }
+
+// Signed-out mode is generic: your own tasks (and name) are set aside on this device and only demo
+// tasks are shown. Signing in brings them back and uploads anything that hadn't synced yet.
+function stashPersonal() {
+  const personal = items.filter(i => !i.demo);
+  if (personal.length) {
+    const m = new Map(load(LS_STASH, []).map(i => [i.id, i]));
+    personal.forEach(i => { const o = m.get(i.id); if (!o || (i.updatedAt || '') >= (o.updatedAt || '')) m.set(i.id, i); });
+    localStorage.setItem(LS_STASH, JSON.stringify([...m.values()]));
+  }
+  items = items.filter(i => i.demo); dirty = new Set();
+  if (meta.name) { meta.stashedName = meta.name; meta.name = ''; }
+  meta.demoCleared = false;
+  if (!hasDemo()) seedDemo();
+  meta.seeded = true; persist();
+}
+function restoreStash() {
+  const stash = load(LS_STASH, []); if (!stash.length) return;
+  const m = new Map(items.map(i => [i.id, i]));
+  stash.map(migrateItem).forEach(i => { const o = m.get(i.id); if (!o || (i.updatedAt || '') > (o.updatedAt || '')) m.set(i.id, i); });
+  items = [...m.values()]; localStorage.removeItem(LS_STASH); persist();
+}
 
 // Setup banner: shown until you're signed in and have a name (dismissible per visit)
 function setupBanner() {
@@ -892,7 +918,7 @@ document.addEventListener('click', async e => {
   else if (act === 'pin') { const it = byId(a.closest('.item').dataset.id); upsertItem({ ...it, pinned: !it.pinned }); }
   else if (act === 'pinlist') togglePinList(ui.tab);
   else if (act === 'setup') { ui.tab = 'settings'; render(); window.scrollTo(0, 0); }
-  else if (act === 'cleardemo') { clearDemo(); render(); toast('Demo tasks cleared — tap + to add your own'); }
+  else if (act === 'cleardemo') { clearDemo(); meta.demoCleared = true; persist(); render(); toast('Demo tasks cleared — tap + to add your own'); }
   else if (act === 'hidebanner') { ui.bannerHidden = true; render(); }
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
   else if (act === 'goal') { upsertItem({ ...prefs(), goal: Number(a.dataset.v) }); }
@@ -913,7 +939,7 @@ document.addEventListener('click', async e => {
   else if (act === 'clearcart') { items.filter(i => i.cat === 'shopping' && i.done && !i.deleted).forEach(i => upsertItem({ ...i, deleted: true }, { silent: true })); render(); }
   else if (act === 'export') exportBackup();
   else if (act === 'syncnow') pull();
-  else if (act === 'signout') { await sb.auth.signOut(); render(); }
+  else if (act === 'signout') { await push(); await sb.auth.signOut(); stashPersonal(); ui.tab = 'now'; render(); toast('Signed out — your tasks are safe in your account'); }
   else if (act === 'forgetcfg') { delete meta.sbUrl; delete meta.sbKey; persist(); location.reload(); }
   else if (act === 'signup') {
     const f = a.closest('form'); const { error, data } = await sb.auth.signUp({ email: f.email.value, password: f.pw.value, options: { data: { name: (meta.name || '').trim() } } });
@@ -1018,7 +1044,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { re
 setInterval(() => { if (!document.hidden) pull(); }, 120000);
 
 // ── Boot ────────────────────────────────────────────────────────────────────
-if (!meta.seeded && !items.length) { seedDemo(); meta.seeded = true; persist(); }
+{
+  const hasSession = Object.keys(localStorage).some(k => /^sb-.+-auth-token$/.test(k));
+  if (!hasSession && items.some(i => !i.demo)) stashPersonal();          // signed out → generic demo view
+  else if (!hasSession && !items.length && !meta.demoCleared) { seedDemo(); meta.seeded = true; persist(); }
+}
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // Always check for a new version (bypassing the browser cache), and reload once when it takes over.
