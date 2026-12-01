@@ -205,3 +205,13 @@ main { padding: 4px 16px calc(var(--tabh) + env(safe-area-inset-bottom) + 24px);
 .pin-card { border: 0; background: var(--card); border-radius: var(--radius); padding: 14px; text-align: left; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
 .pin-card .ic { font-size: 24px; margin-bottom: 4px; }
 .pin-card span:last-child { color: var(--muted); font-size: 13px; }
+
+/* ── Add / edit dialog: quick add + expandable details ───────────────────── */
+.mini-check { flex-direction: row !important; align-items: center; gap: 8px !important; margin-top: -4px;
+  color: var(--text) !important; font-weight: 500 !important; font-size: 15px !important; width: fit-content; }
+.mini-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--refund); }
+.more-toggle { border: 0; background: none; color: var(--accent); font-size: 15px; font-weight: 600; padding: 4px 0; text-align: left; display: flex; align-items: center; gap: 6px; }
+.more-toggle .chev { display: inline-block; transition: transform .2s; font-size: 18px; }
+.panel.expanded .more-toggle .chev { transform: rotate(90deg); }
+.more-opts { display: none; flex-direction: column; gap: 12px; }
+.panel.expanded .more-opts { display: flex; }

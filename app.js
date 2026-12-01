@@ -7,7 +7,7 @@
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -25,11 +25,11 @@ const CATS = {
   desk:      { label: 'Desk',      icon: '💻', ctx: ['laptop'], mins: 30, add: 'Add a desk / laptop task…' },
 };
 const CTX = {
-  home:   { icon: '🏠', label: 'At home' },
-  laptop: { icon: '💻', label: 'Laptop' },
-  phone:  { icon: '📱', label: 'Phone only' },
+  home:   { icon: '🏠', label: 'Home' },
+  laptop: { icon: '💻', label: 'Desk' },   // key stays 'laptop' so saved tasks keep working
+  phone:  { icon: '📱', label: 'Phone' },
   out:    { icon: '🚗', label: 'Out & about' },
-  store:  { icon: '🛒', label: 'At a store' },
+  store:  { icon: '🛒', label: 'Store' },
 };
 const PLACES = [
   { id: 'home',    label: '🏠 Home',          ctx: ['home', 'laptop', 'phone'], words: ['home', 'house', 'apartment', 'couch', 'apt'] },
@@ -359,18 +359,21 @@ function openSheet(it, isNew) {
     <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${isNew ? 'New item' : 'Edit'}</b><button class="link strong">${isNew ? 'Add' : 'Save'}</button></div>
     <label>Name<input name="title" required value="${esc(it.title)}" autocomplete="off" enterkeyhint="done"></label>
     <label>List<select name="cat">${Object.entries(CATS).map(([k, c]) => `<option value="${k}" ${it.cat === k ? 'selected' : ''}>${c.icon} ${c.label}</option>`).join('')}</select></label>
-    <div class="two" data-show="shopping"><label>Store<select name="store">${storesInUse().map(st => `<option ${(it.store || 'Groceries') === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}<option value="__new">＋ Add new store…</option></select></label>
-      <label>Qty<input name="qty" value="${esc(it.qty || '')}" placeholder="1"></label></div>
-    <label data-show="shopping" class="newstore hidden">New store name<input name="newstore" placeholder="e.g. Target" autocomplete="off"></label>
-    <label data-show="shopping errands" class="check-row"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}><span>↩︎ This is a refund / return</span></label>
-    <div class="two" data-hide="daily shopping"><label>Due<input type="date" name="due" value="${it.due || ''}"></label>
-      <label>Repeats<select name="recur">${RECURS.map(([c, l]) => `<option value="${c}" ${recurToCode(it.recur) === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+    <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund</label>
     <div><div class="label">Priority</div><div class="seg">${PRIORITIES.map(([k, l]) => `<label class="seg-${k || 'none'}"><input type="radio" name="priority" value="${k}" ${(it.priority || '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
-    <label data-hide="shopping">Takes (min)<input type="number" inputmode="numeric" name="mins" value="${it.mins || ''}" placeholder="15"></label>
-    <label data-show="finance errands">Amount ($)<input type="number" step="0.01" inputmode="decimal" name="amount" value="${it.amount || ''}"></label>
-    <div data-hide="shopping"><div class="label">Where can I do this?</div>
-      <div class="chips">${Object.entries(CTX).map(([k, c]) => `<label class="pill check-pill"><input type="checkbox" name="ctx" value="${k}" ${(it.ctx || []).includes(k) ? 'checked' : ''}>${c.icon} ${c.label}</label>`).join('')}</div></div>
-    <label>Notes<textarea name="notes" rows="3">${esc(it.notes || '')}</textarea></label>
+    <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
+    <div class="more-opts">
+      <div class="two" data-show="shopping"><label>Store<select name="store">${storesInUse().map(st => `<option ${(it.store || 'Groceries') === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}<option value="__new">＋ Add new store…</option></select></label>
+        <label>Qty<input name="qty" value="${esc(it.qty || '')}" placeholder="1"></label></div>
+      <label data-show="shopping" class="newstore hidden">New store name<input name="newstore" placeholder="e.g. Target" autocomplete="off"></label>
+      <div class="two" data-hide="daily shopping"><label>Due<input type="date" name="due" value="${it.due || ''}"></label>
+        <label>Repeats<select name="recur">${RECURS.map(([c, l]) => `<option value="${c}" ${recurToCode(it.recur) === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <div class="two" data-hide="shopping"><label>Takes (min)<input type="number" inputmode="numeric" name="mins" value="${it.mins || ''}" placeholder="15"></label>
+        <label data-show-inline="finance errands">Amount ($)<input type="number" step="0.01" inputmode="decimal" name="amount" value="${it.amount || ''}"></label></div>
+      <div data-hide="shopping"><div class="label">Where</div>
+        <div class="chips">${Object.entries(CTX).map(([k, c]) => `<label class="pill check-pill"><input type="checkbox" name="ctx" value="${k}" ${(it.ctx || []).includes(k) ? 'checked' : ''}>${c.icon} ${c.label}</label>`).join('')}</div></div>
+      <label>Notes<textarea name="notes" rows="3">${esc(it.notes || '')}</textarea></label>
+    </div>
     ${isNew ? '' : '<button type="button" class="danger" data-act="delete">Delete</button>'}
   </form>`;
   s.classList.remove('hidden');
@@ -379,7 +382,9 @@ function openSheet(it, isNew) {
     const cat = f.cat.value;
     f.querySelectorAll('[data-show]').forEach(e => e.style.display = e.dataset.show.split(' ').includes(cat) ? '' : 'none');
     f.querySelectorAll('[data-hide]').forEach(e => e.style.display = e.dataset.hide.split(' ').includes(cat) ? 'none' : '');
+    f.querySelectorAll('[data-show-inline]').forEach(e => e.style.visibility = e.dataset.showInline.split(' ').includes(cat) ? '' : 'hidden');
   };
+  f.querySelector('[data-act=moreopts]').onclick = () => f.classList.toggle('expanded');
   f.cat.onchange = () => {
     if (isNew) { // fresh item: apply the new list's defaults
       const d = newItem(f.cat.value, '');
