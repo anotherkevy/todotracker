@@ -2,7 +2,7 @@
 // show up as soon as you're online. Bump CACHE when you ship an update.
 // NOTE: this only caches app CODE. Your tasks live in localStorage + Supabase,
 // which a code update never touches.
-const CACHE = 'lifetodo-1.11.2';
+const CACHE = 'lifetodo-1.11.3';
 const ASSETS = ['./', './index.html', './app.js', './parse.js', './styles.css', './config.js',
   './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
@@ -18,7 +18,9 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request).then(res => {
+    // cache: 'no-cache' revalidates with the server, so a new deploy is picked up right away
+    // instead of waiting out GitHub Pages' 10-minute browser cache.
+    fetch(e.request, { cache: 'no-cache' }).then(res => {
       const copy = res.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return res;
