@@ -1,0 +1,49 @@
+# Life Todo — setup guide
+
+An installable iPhone web app (PWA) for errands, shopping, household chores, daily habits, finances,
+and a proactive "What can I knock out?" tab.
+
+## Services (both free)
+
+| Need | Service | Why |
+|---|---|---|
+| Hosting | **GitHub Pages** (or Netlify / Cloudflare Pages) | Free HTTPS, which iOS needs to install a web app. Updating = replacing files. |
+| Database + login | **Supabase** (free tier) | Postgres database + email/password login. Keeps your tasks safe in the cloud and synced between devices. |
+
+## 1. Host the app (GitHub Pages, ~5 min)
+1. Create a GitHub account → **New repository** → name it `lifetodo` → **Private** is fine on paid plans; on free plans use Public (no task data lives in the repo, only code).
+2. **Add file → Upload files** → drag in every file from this folder → Commit.
+3. **Settings → Pages** → Source: *Deploy from a branch*, Branch: `main` / root → Save.
+4. After ~1 min your app is at `https://<username>.github.io/lifetodo/`.
+
+## 2. Install on iPhone
+Open that URL in **Safari** → Share button → **Add to Home Screen**. It now opens full-screen like a native app and works offline.
+
+## 3. Turn on cloud sync (Supabase, ~5 min) — strongly recommended
+1. Sign up at supabase.com → **New project** (any name/region, save the DB password).
+2. **SQL Editor → New query** → paste the contents of `supabase.sql` → **Run**.
+3. **Project Settings → API**: copy the **Project URL** and the **anon / publishable key**.
+4. Either paste them into `config.js` (then re-upload it), or enter them in the app under ⚙︎ Settings.
+5. In the app: ⚙︎ → **Create account** with your email + password → confirm via the email → **Sign in**.
+   (Optional: Supabase → Authentication → Sign In / Providers → Email → turn off "Confirm email" to skip that step.)
+
+The dot next to ⚙︎ shows sync status: grey = local only, green = synced, orange = signed out, red = error.
+
+## How your data survives app updates
+- App **code** (these files) and your **tasks** are stored separately. Updates only replace code.
+- Tasks are saved on the device (localStorage) *and* in Supabase. Any edit syncs within a second.
+- Each task has a schema version; new versions of the app upgrade old tasks in place (`migrateItem` in `app.js`) rather than discarding them.
+- ⚙︎ → **Export backup** gives you a JSON file anytime. Import merges, never wipes.
+
+> iOS note: an app added to the Home Screen has its own storage, separate from Safari tabs.
+> Without Supabase, tasks live only in that one installed app. Turn on sync to be safe.
+
+## Shipping an update
+Replace the changed files in the GitHub repo (or `git push`). Bump `CACHE` in `sw.js` and `APP_VERSION` in `app.js`.
+Open the app on your phone; it picks up the new version (close and reopen it if you still see the old one).
+
+## Tips
+- Quick add: end with `!` for high priority. In Shopping, `milk @costco` files it under Costco.
+- Tap a task to set a due date, repeat schedule, time estimate, amount, and **where you can do it**
+  (home / laptop / phone / out / store). The **Now** tab uses those to plan your free time.
+- Recurring chores and bills roll forward to the next due date when you check them off. Daily habits reset each day and track a streak.
