@@ -7,7 +7,7 @@
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const ITEM_SCHEMA = 1;
 const LS_ITEMS = 'lifetodo.items.v1';
 const LS_META = 'lifetodo.meta';

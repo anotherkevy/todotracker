@@ -111,3 +111,27 @@ main { padding: 4px 16px calc(var(--tabh) + env(safe-area-inset-bottom) + 24px);
 .toast button { border: 0; background: none; color: #64d2ff; font-weight: 600; }
 @keyframes up { from { transform: translateY(100%); } }
 @keyframes fade { from { opacity: 0; } }
+
+/* ── Web / desktop layout: sidebar instead of bottom tab bar ─────────────── */
+@media (min-width: 900px) {
+  :root { --side: 220px; }
+  .tabs { top: 0; bottom: 0; right: auto; width: var(--side); flex-direction: column; justify-content: flex-start;
+    gap: 2px; padding: 24px 12px; border-top: 0; border-right: .5px solid var(--line); }
+  .tabs::before { content: "Life Todo"; font-weight: 700; font-size: 20px; padding: 0 12px 18px; letter-spacing: -.02em; }
+  .tabs button { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 10px 12px;
+    font-size: 15px; border-radius: 10px; color: var(--text); }
+  .tabs button .ic { font-size: 20px; }
+  .tabs button:hover { background: var(--bg); }
+  .tabs button.on { background: var(--accent-soft); color: var(--accent); }
+  .badge { position: static; margin-left: auto; }
+  .top, main { margin-left: var(--side); }
+  .top { padding: 22px 32px 12px; }
+  .top h1 { font-size: 30px; max-width: 680px; }
+  main { padding: 4px 32px 48px; margin-right: 0; }
+  main { max-width: calc(680px + 64px); }
+  .toast { bottom: 24px; left: calc(50% + var(--side) / 2); }
+  /* Edit sheet becomes a centered dialog */
+  .panel { top: 50%; bottom: auto; left: 50%; right: auto; width: 520px; max-height: 85vh; transform: translate(-50%, -50%);
+    border-radius: 16px; padding-bottom: 20px; animation: fade .2s; box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+  .item:hover { background: color-mix(in srgb, var(--bg) 50%, transparent); }
+}
