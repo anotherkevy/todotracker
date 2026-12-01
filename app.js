@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.9.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -317,7 +317,7 @@ function render() {
   if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin list' : 'Pin list'); }
   try { const n = attention().all.length; n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
   const v = $('#view');
-  if (ui.tab === 'now') { $('#title').textContent = 'Home'; v.innerHTML = viewNow(); }
+  if (ui.tab === 'now') { $('#title').textContent = greeting(); v.innerHTML = viewNow(); }
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
   else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = viewScore(); }
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = viewPinned(); }
@@ -618,11 +618,36 @@ function openSheet(it, isNew) {
 }
 const closeSheet = () => { $('#sheet').classList.add('hidden'); $('#sheet').innerHTML = ''; };
 
+// ── Profile / greeting ──────────────────────────────────────────────────────
+// Name lives in the account (Supabase user metadata) so it follows you across devices;
+// a local copy keeps the greeting working offline or without an account.
+const profileName = () => (user?.user_metadata?.name || meta.name || '').trim();
+function greeting() {
+  const h = new Date().getHours(), name = profileName().split(/\s+/)[0];
+  const part = h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  return name ? `${part}, ${name}` : part;
+}
+async function saveName(name) {
+  name = name.trim(); meta.name = name; persist();
+  if (sb && user) {
+    const { data, error } = await sb.auth.updateUser({ data: { name } });
+    if (error) { toast('Saved on this device — couldn\'t update your account: ' + error.message); render(); return; }
+    user = data.user;
+  }
+  toast(name ? `Nice to meet you, ${name.split(/\s+/)[0]} 👋` : 'Name cleared'); render();
+}
+
 // ── Settings / sync UI ──────────────────────────────────────────────────────
 function viewSettings() {
   const c = cfg(); const configured = c.url && c.key;
   const n = items.filter(i => !i.deleted && CATS[i.cat]).length;
-  return `<div class="card">
+  return `<div class="card"><h3>Account</h3>
+    <form data-act="savename" class="stack">
+      <label class="field-label">Your name<input name="name" value="${esc(profileName())}" placeholder="e.g. Kevin" autocomplete="given-name" autocapitalize="words"></label>
+      <div class="row-btns"><button class="primary">Save name</button></div></form>
+    <p class="muted small">Used for the greeting on your Home page${user ? ' and saved to your account' : ''}.</p>
+  </div>
+  <div class="card">
     <h3>Cloud sync ${syncLabel()}</h3>
     <p class="muted">Your ${n} tasks are saved on this device. Turn on sync to back them up and share them between your iPhone and computer.</p>
     ${!configured ? `<form data-act="savecfg" class="stack">
@@ -661,6 +686,8 @@ async function initSync() {
   const { data } = await sb.auth.getSession(); user = data.session?.user || null;
   sb.auth.onAuthStateChange((_e, s) => {
     const was = user?.id; user = s?.user || null;
+    if (user && !user.user_metadata?.name && meta.name) sb.auth.updateUser({ data: { name: meta.name } }).then(r => { if (r.data?.user) { user = r.data.user; render(); } });
+    else if (user?.user_metadata?.name && user.user_metadata.name !== meta.name) { meta.name = user.user_metadata.name; persist(); render(); }
     if (user && user.id !== was) pull();
     if (!user) setSync('signedout');
     if (ui.tab === 'settings') render();
@@ -831,12 +858,13 @@ document.addEventListener('click', async e => {
   else if (act === 'signout') { await sb.auth.signOut(); render(); }
   else if (act === 'forgetcfg') { delete meta.sbUrl; delete meta.sbKey; persist(); location.reload(); }
   else if (act === 'signup') {
-    const f = a.closest('form'); const { error, data } = await sb.auth.signUp({ email: f.email.value, password: f.pw.value });
+    const f = a.closest('form'); const { error, data } = await sb.auth.signUp({ email: f.email.value, password: f.pw.value, options: { data: { name: (meta.name || '').trim() } } });
     syncMsg = error ? error.message : (data.session ? '' : 'Check your email to confirm, then sign in here.'); render();
   }
 });
 document.addEventListener('submit', async e => {
   const f = e.target; e.preventDefault();
+  if (f.dataset.act === 'savename') { await saveName(f.elements.namedItem('name').value); return; }
   if (f.dataset.act === 'savecfg') {
     meta.sbUrl = f.url.value.trim(); meta.sbKey = f.key.value.trim(); persist(); await initSync(); render();
   } else if (f.dataset.act === 'signin') {

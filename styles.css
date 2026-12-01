@@ -325,3 +325,6 @@ main { padding-bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 110px); 
 .nlp-chip { font-size: 13px; padding: 4px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 .nlp-chip .pchip-high, .nlp-chip .pchip-medium, .nlp-chip .pchip-low { background: none; color: inherit; }
 .nlp-save { font-size: 12.5px; color: var(--muted); width: 100%; margin-top: 2px; }
+
+.field-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.field-label input { font-weight: 400; color: var(--text); }
