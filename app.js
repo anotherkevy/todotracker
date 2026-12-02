@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.21.0';
+const APP_VERSION = '1.21.1';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -456,8 +456,15 @@ function addListItem(listId, itemId) {
 }
 function removeListItem(listId, itemId) {
   const l = listById(listId); if (!l) return;
-  if (l.shared) { const it = byId(itemId); if (it) upsertItem({ ...it, deleted: true }); }
-  else { const def = items.find(i => i.id === listId && i.cat === '_list'); if (def) upsertItem({ ...def, itemIds: (def.itemIds || []).filter(x => x !== itemId) }); }
+  if (l.shared) {
+    const it = byId(itemId); if (!it) return;
+    // drop it from the shared list for everyone (tombstone), but keep it as a personal to-do
+    const stamp = new Date(Date.now() - 3000).toISOString();
+    if (sb && user) sb.from('list_items').upsert({ list_id: listId, id: itemId, updated_at: stamp, data: { id: itemId, cat: 'shopping', title: it.title, deleted: true, updatedAt: stamp } }, { onConflict: 'list_id,id' }).then(() => {});
+    upsertItem({ ...it, sl: null });
+  } else {
+    const def = items.find(i => i.id === listId && i.cat === '_list'); if (def) upsertItem({ ...def, itemIds: (def.itemIds || []).filter(x => x !== itemId) });
+  }
 }
 function newShoppingList(name, stores, itemIds) {
   const l = { id: 'sl-' + uid(), cat: '_list', name: name.trim() || 'Shopping list', stores: stores || [], itemIds: itemIds || [], createdAt: new Date().toISOString() };
