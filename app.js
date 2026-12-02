@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.22.8';
+const APP_VERSION = '1.22.9';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -261,7 +261,8 @@ function toast(msg, undo, opts = {}) {
   void t.offsetWidth;                 // reflow so the fade-in transition runs
   t.classList.add('show');
   if (undo) t.querySelector('button').onclick = e => { e.stopPropagation(); undo(); hideToast(); };
-  t.onclick = e => { if (!e.target.closest('button')) hideToast(); };   // tap anywhere else to dismiss
+  t.classList.toggle('tappable', !!opts.tapTo);
+  t.onclick = e => { if (e.target.closest('button')) return; if (opts.tapTo) opts.tapTo(); hideToast(); };   // tap: run action (if any), then dismiss
   toastTimer = setTimeout(hideToast, opts.center ? 2400 : 4000);
 }
 function hideToast() {
@@ -726,7 +727,7 @@ function storeSuggestions() {
   }
   if (other.length) h += `<div class="sec-h"><span>Also while you're out</span></div><div class="list">${other.map(i => row(i, { showCat: true })).join('')}</div>`;
   const lists = shoppingLists().filter(l => listProgress(l).total > listProgress(l).done);
-  if (lists.length) h += `<div class="sec-h"><span>Your lists</span><button class="link" data-act="goto" data-v="shopping">Open</button></div><div class="list-cards">${lists.map(listCard).join('')}</div>`;
+  if (lists.length) h += `<div class="sec-h"><span>Your lists</span></div><div class="list-cards">${lists.map(listCard).join('')}</div>`;
   return h;
 }
 
@@ -849,12 +850,19 @@ function openSheet(it, isNew) {
     if (n.cat === 'shopping') n.recur = null;
     if (n.dueTime && !n.due) n.due = today();
     closeSheet(); upsertItem(n);
-    if (isNew && n.cat !== ui.tab) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`);
+    if (isNew && n.cat !== ui.tab) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`, null, { tapTo: () => gotoItem(n.id) });
   };
   f.querySelector('[data-act=delete]')?.addEventListener('click', () => { closeSheet(); removeItem(it.id); });
   if (isNew) setTimeout(() => f.title.focus(), 50);
 }
 const closeSheet = () => { $('#sheet').classList.add('hidden'); $('#sheet').innerHTML = ''; };
+// Jump to a todo (from the "Added to…" toast) and open it for editing
+function gotoItem(id) {
+  const cur = byId(id); if (!cur || !CATS[cur.cat]) return;
+  ui.tab = cur.cat; ui.openList = null; ui.drawer = false; meta.tab = ui.tab; persist();
+  render(); window.scrollTo(0, 0);
+  openSheet({ ...cur }, false);
+}
 
 // ── Profile / greeting ──────────────────────────────────────────────────────
 // Name lives in the account (Supabase user metadata) so it follows you across devices;
@@ -1528,7 +1536,7 @@ document.addEventListener('click', async e => {
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }
   else if (act === 'newlist') openListSheet(null);
-  else if (act === 'openlist') { ui.openList = a.dataset.id; render(); window.scrollTo(0, 0); }
+  else if (act === 'openlist') { ui.tab = 'shopping'; ui.openList = a.dataset.id; meta.tab = 'shopping'; meta.lastCat = 'shopping'; persist(); render(); window.scrollTo(0, 0); }
   else if (act === 'backlist') { ui.openList = null; render(); }
   else if (act === 'editlist') openListSheet(listById(a.dataset.id));
   else if (act === 'deletelist') { const l = listById(a.dataset.id); closeSheet(); if (l) { upsertItem({ ...l, deleted: true }); ui.openList = null; render(); toast(`Deleted list “${l.name}”`, () => upsertItem({ ...l, deleted: false })); } }

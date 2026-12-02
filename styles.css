@@ -110,6 +110,7 @@ main { padding: 4px 16px calc(var(--tabh) + env(safe-area-inset-bottom) + 24px);
   align-items: center; font-size: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); max-width: 92vw;
   opacity: 0; transition: opacity .24s ease, transform .24s ease; }
 .toast.show { opacity: 1; }
+.toast.tappable { cursor: pointer; }
 .toast button { border: 0; background: none; color: #64d2ff; font-weight: 600; }
 /* Completion feedback: a larger, squarer, translucent card centered on screen that fades in/out */
 .toast.center { bottom: auto; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(.9);
