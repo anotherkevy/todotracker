@@ -101,3 +101,59 @@ create policy "inv accept" on public.household_invites for update to authenticat
 create policy "inv delete" on public.household_invites for delete to authenticated using (private.is_household_member(household_id) or email = public.my_email());
 create policy "shared rw" on public.shared_items for all to authenticated using (private.is_household_member(household_id)) with check (private.is_household_member(household_id));
 alter publication supabase_realtime add table public.shared_items;
+
+-- ── Independent shared shopping lists (v1.20) ─────────────────────────────
+create table if not exists public.lists (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text not null, stores jsonb not null default '[]',
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+create table if not exists public.list_members (
+  list_id uuid not null references public.lists on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text, email text, joined_at timestamptz not null default now(),
+  primary key (list_id, user_id));
+create table if not exists public.list_invites (
+  id uuid primary key default gen_random_uuid(),
+  list_id uuid not null references public.lists on delete cascade,
+  email text not null check (email = lower(email)),
+  invited_by uuid not null default auth.uid() references auth.users on delete cascade,
+  inviter_name text, list_name text,
+  created_at timestamptz not null default now(), accepted_at timestamptz,
+  unique (list_id, email));
+create table if not exists public.list_items (
+  list_id uuid not null references public.lists on delete cascade,
+  id text not null, data jsonb not null,
+  updated_at timestamptz not null default now(), updated_by uuid default auth.uid(),
+  primary key (list_id, id));
+create or replace function private.is_list_member(lid uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.list_members m where m.list_id = lid and m.user_id = (select auth.uid())); $$;
+-- Known collaborator = someone you already share a household or list with (lets owners add them directly).
+create or replace function private.shares_space(target uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.household_members a join public.household_members b on a.household_id = b.household_id where a.user_id = (select auth.uid()) and b.user_id = target)
+      or exists (select 1 from public.list_members a join public.list_members b on a.list_id = b.list_id where a.user_id = (select auth.uid()) and b.user_id = target); $$;
+revoke all on function private.is_list_member(uuid), private.shares_space(uuid) from public, anon;
+grant execute on function private.is_list_member(uuid), private.shares_space(uuid) to authenticated;
+alter table public.lists enable row level security;
+alter table public.list_members enable row level security;
+alter table public.list_invites enable row level security;
+alter table public.list_items enable row level security;
+create policy "list read" on public.lists for select to authenticated using (private.is_list_member(id) or owner_id = (select auth.uid()));
+create policy "list create" on public.lists for insert to authenticated with check (owner_id = (select auth.uid()));
+create policy "list edit" on public.lists for update to authenticated using (private.is_list_member(id)) with check (private.is_list_member(id));
+create policy "list delete" on public.lists for delete to authenticated using (owner_id = (select auth.uid()));
+create policy "lm read" on public.list_members for select to authenticated using (private.is_list_member(list_id));
+create policy "lm join" on public.list_members for insert to authenticated with check (
+  (user_id = (select auth.uid()) and (exists (select 1 from public.lists l where l.id = list_id and l.owner_id = (select auth.uid()))
+     or exists (select 1 from public.list_invites i where i.list_id = list_members.list_id and i.email = public.my_email())))
+  or (exists (select 1 from public.lists l where l.id = list_id and l.owner_id = (select auth.uid())) and private.shares_space(user_id)));
+create policy "lm edit" on public.list_members for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy "lm leave" on public.list_members for delete to authenticated using (user_id = (select auth.uid()) or exists (select 1 from public.lists l where l.id = list_id and l.owner_id = (select auth.uid())));
+create policy "li read" on public.list_invites for select to authenticated using (private.is_list_member(list_id) or email = public.my_email());
+create policy "li create" on public.list_invites for insert to authenticated with check (private.is_list_member(list_id) and invited_by = (select auth.uid()));
+create policy "li accept" on public.list_invites for update to authenticated using (email = public.my_email() or private.is_list_member(list_id)) with check (email = public.my_email() or private.is_list_member(list_id));
+create policy "li delete" on public.list_invites for delete to authenticated using (private.is_list_member(list_id) or email = public.my_email());
+create policy "litems rw" on public.list_items for all to authenticated using (private.is_list_member(list_id)) with check (private.is_list_member(list_id));
+alter publication supabase_realtime add table public.list_items;

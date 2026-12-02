@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.19.0';
+const APP_VERSION = '1.20.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -269,9 +269,9 @@ function dueChip(du, time) {
 function row(it, { showCat = false, inList = null, lists = false } = {}) {
   const open = isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
-  if (it.hh) {
-    if (it.assignee) m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''}">👤 ${esc(memberName(it.assignee))}</span>`);
-    if (it.createdBy) m.push(`<span class="by">by ${esc(memberName(it.createdBy))}</span>`);
+  if (it.hh || it.sl) {
+    if (it.assignee) m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''}">👤 ${esc(memberNameAny(it.assignee))}</span>`);
+    if (it.createdBy && it.createdBy !== user?.id) m.push(`<span class="by">by ${esc(memberNameAny(it.createdBy))}</span>`);
   }
   if (showCat) m.push(`<span>${CATS[it.cat].icon} ${CATS[it.cat].label}</span>`);
   if (it.cat === 'daily') { const s = streak(it); if (s) m.push(`<span>🔥 ${s} day${s > 1 ? 's' : ''}</span>`); }
@@ -333,7 +333,7 @@ function render() {
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
   else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = banner + viewScore(); }
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = banner + viewPinned(); }
-  else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = (ui.tab === 'household' ? inviteBanner() : '') + banner + viewCat(ui.tab); }
+  else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = (ui.tab === 'household' || ui.tab === 'shopping' ? inviteBanner() : '') + banner + viewCat(ui.tab); }
 }
 
 // ── Pinned ──────────────────────────────────────────────────────────────────
@@ -437,14 +437,30 @@ const section = (title, list) => list.length ? `${title ? `<div class="sec-h"><s
 // ── Shopping lists (named collections that reference shopping todos) ─────────
 // A list is a `_list` record holding name, stores and itemIds. Items stay single
 // shopping todos, so an item in several lists is one item — checking it checks all.
-const shoppingLists = () => items.filter(i => i.cat === '_list' && !i.deleted).sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
-const listById = id => items.find(i => i.id === id && i.cat === '_list' && !i.deleted);
-const listItemsOf = l => (l.itemIds || []).map(byId).filter(i => i && i.cat === 'shopping' && !i.deleted);
+const privateListDefs = () => items.filter(i => i.cat === '_list' && !i.deleted);
+function shoppingLists() {
+  const priv = privateListDefs().map(l => ({ ...l, shared: false }));
+  const shared = sharedLists.map(l => ({ id: l.id, name: l.name, stores: l.stores || [], shared: true, ownerId: l.ownerId, members: l.members || [], invites: l.invites || [], createdAt: l.createdAt,
+    itemIds: items.filter(i => i.sl === l.id && i.cat === 'shopping' && !i.deleted).map(i => i.id) }));
+  return [...priv, ...shared].sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
+}
+const listById = id => shoppingLists().find(l => l.id === id);
+const listItemsOf = l => l.shared
+  ? items.filter(i => i.sl === l.id && i.cat === 'shopping' && !i.deleted)
+  : (l.itemIds || []).map(byId).filter(i => i && i.cat === 'shopping' && !i.deleted);
 function listProgress(l) { const its = listItemsOf(l); const done = its.filter(i => !isOpen(i)).length; return { its, done, total: its.length }; }
-function addListItem(listId, itemId) { const l = listById(listId); if (!l || (l.itemIds || []).includes(itemId)) return; upsertItem({ ...l, itemIds: [...(l.itemIds || []), itemId] }, { silent: true }); }
-function removeListItem(listId, itemId) { const l = listById(listId); if (!l) return; upsertItem({ ...l, itemIds: (l.itemIds || []).filter(x => x !== itemId) }); }
-function newShoppingList(name, stores) {
-  const l = { id: 'sl-' + uid(), cat: '_list', name: name.trim() || 'Shopping list', stores: stores || [], itemIds: [], createdAt: new Date().toISOString() };
+function addListItem(listId, itemId) {
+  const l = listById(listId); if (!l) return; const it = byId(itemId); if (!it) return;
+  if (l.shared) { if (it.sl === listId) return; upsertItem({ ...it, sl: listId, createdBy: it.createdBy || user?.id, movedFromPersonal: !it.sl }); }
+  else { const def = items.find(i => i.id === listId && i.cat === '_list'); if (!def || (def.itemIds || []).includes(itemId)) return; upsertItem({ ...def, itemIds: [...(def.itemIds || []), itemId] }, { silent: true }); }
+}
+function removeListItem(listId, itemId) {
+  const l = listById(listId); if (!l) return;
+  if (l.shared) { const it = byId(itemId); if (it) upsertItem({ ...it, deleted: true }); }
+  else { const def = items.find(i => i.id === listId && i.cat === '_list'); if (def) upsertItem({ ...def, itemIds: (def.itemIds || []).filter(x => x !== itemId) }); }
+}
+function newShoppingList(name, stores, itemIds) {
+  const l = { id: 'sl-' + uid(), cat: '_list', name: name.trim() || 'Shopping list', stores: stores || [], itemIds: itemIds || [], createdAt: new Date().toISOString() };
   upsertItem(l); return l;
 }
 
@@ -481,13 +497,38 @@ function listDetailView(l) {
     ${(l.stores || []).length ? `<div class="lc-stores">${esc((l.stores || []).join(' · '))}</div>` : ''}
     <div class="summary"><div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div><span>${done} of ${total} checked off${pct >= 100 && total ? ' · all done 🎉' : ''}</span></div>
     <div class="sec-h"><span>Items</span><button class="link" data-act="addtolist" data-id="${l.id}">+ Add items</button></div>`;
-  if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap “Add items”.</p>`;
+  if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap “Add items”.</p>` + listShareLink(l);
   const open = its.filter(isOpen), closed = its.filter(i => !isOpen(i));
   const groups = {}; open.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
   const keys = Object.keys(groups).sort((a, b) => DEFAULT_STORES.indexOf(a) - DEFAULT_STORES.indexOf(b) || a.localeCompare(b));
   for (const st of keys) h += `<div class="store-h">${esc(st)} · ${groups[st].length}</div><div class="list">${groups[st].map(i => row(i, { inList: l.id })).join('')}</div>`;
   if (closed.length) h += `<div class="store-h">Checked off · ${closed.length}</div><div class="list">${closed.map(i => row(i, { inList: l.id })).join('')}</div>`;
-  return h;
+  return h + listShareLink(l);
+}
+function listShareLink(l) {
+  if (!user) return `<button class="share-link" data-act="list-share" data-id="${l.id}">👥 Sign in to share this list</button>`;
+  if (!l.shared) return `<button class="share-link" data-act="list-share" data-id="${l.id}">👥 Share this list</button>`;
+  const others = (l.members || []).filter(m => m.user_id !== user.id);
+  const who = others.length ? `Shared with ${others.map(memberFirst).join(', ')}` : ((l.invites || []).length ? 'Invite pending' : 'Shared');
+  return `<button class="share-link" data-act="list-share" data-id="${l.id}"><span class="faces">${(l.members || []).map(face).join('')}</span>${esc(who)} · <u>Manage</u></button>`;
+}
+function openListShareSheet(list) {
+  if (!list) return;
+  const known = knownCollaborators();
+  const memberIds = new Set(list.shared ? (list.members || []).map(m => m.user_id) : []);
+  const invites = list.shared ? (list.invites || []) : [];
+  const s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-act="close"></div>
+  <form class="panel" id="listShareForm" data-act="list-share-submit" data-id="${list.id}">
+    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Share “${esc(list.name)}”</b><button class="link strong">${list.shared ? 'Done' : 'Share'}</button></div>
+    <p class="muted small">Everyone added sees and checks off this list together. Open an item to assign it to someone.</p>
+    ${list.shared && list.members.length ? `<div class="label">Members</div><div class="list">${list.members.map(m => `<div class="log-row"><span>${face(m)} ${esc(m.name || m.email)}${m.user_id === user?.id ? ' <i class="muted">(you)</i>' : ''}</span></div>`).join('')}</div>` : ''}
+    ${known.length ? `<div class="label">Share with</div><div class="list">${known.map(c => `<label class="pick-row"><input type="checkbox" name="collab" value="${c.id}" ${memberIds.has(c.id) ? 'checked disabled' : ''}><span>${esc(c.name || c.email)}</span></label>`).join('')}</div>` : (invites.length ? '' : '<p class="muted small">No saved collaborators yet — invite someone by email below.</p>')}
+    <label>Invite by email<input name="email" type="email" placeholder="their@email.com" autocapitalize="off" autocomplete="off"></label>
+    ${invites.length ? `<div class="label">Pending</div><div class="list">${invites.map(i => `<div class="log-row"><span>✉️ ${esc(i.email)}</span><button type="button" class="link" data-act="list-invite-cancel" data-list="${list.id}" data-id="${i.id}">Cancel</button></div>`).join('')}</div>` : ''}
+    ${list.shared ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : ''}
+  </form>`;
+  s.classList.remove('hidden');
 }
 function openListSheet(existing) {
   const l = existing, stores = storesInUse();
@@ -612,6 +653,7 @@ function openSheet(it, isNew) {
     <div class="nlp hidden"></div>
     <label>List<select name="cat">${Object.entries(CATS).map(([k, c]) => `<option value="${k}" ${it.cat === k ? 'selected' : ''}>${c.icon} ${c.label}</option>`).join('')}</select></label>
     <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund</label>
+    ${it.sl && user ? `<label data-show="shopping">Assign to<select name="assignee2"><option value="">Anyone</option>${((sharedLists.find(l => l.id === it.sl) || {}).members || []).map(m => `<option value="${m.user_id}" ${it.assignee === m.user_id ? 'selected' : ''}>${m.user_id === user.id ? 'Me' : esc(m.name || m.email)}</option>`).join('')}</select></label>` : ''}
     <div><div class="label">Priority</div><div class="seg">${PRIORITIES.map(([k, l]) => `<label class="seg-${k || 'none'}"><input type="radio" name="priority" value="${k}" ${(it.priority || '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
     ${hh && user ? `<label data-show="household">Assign to<select name="assignee"><option value="">Anyone</option>${hh.members.map(m => `<option value="${m.user_id}" ${it.assignee === m.user_id ? 'selected' : ''}>${m.user_id === user.id ? 'Me' : esc(m.name || m.email)}</option>`).join('')}</select></label>` : ''}
     <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
@@ -708,7 +750,9 @@ function openSheet(it, isNew) {
       mins: parseInt(f.mins.value) || null, priority: f.priority.value || null,
       amount: f.amount.value ? Number(f.amount.value) : null,
       ctx: [...f.querySelectorAll('input[name=ctx]:checked')].map(x => x.value) };
-    n.assignee = n.cat === 'household' && f.elements.assignee ? (f.elements.assignee.value || null) : (n.cat === 'household' ? it.assignee : null);
+    if (n.sl) n.assignee = (f.elements.assignee2 && f.elements.assignee2.value) || null;
+    else if (n.cat === 'household') n.assignee = f.elements.assignee ? (f.elements.assignee.value || null) : (it.assignee || null);
+    else n.assignee = null;
     if (it.hh && n.cat !== 'household') {          // moved out of the shared list → remove it there, keep it as your own
       upsertItem({ ...it, deleted: true }, { silent: true }); n.id = uid(); delete n.hh; delete n.createdBy; n.assignee = null;
     } else if (n.cat === 'household' && hh && user && !n.hh) {
@@ -831,6 +875,82 @@ function openNewPasswordSheet(fromLink = true) {
   setTimeout(() => s.querySelector('input[name=pw]')?.focus(), 60);
 }
 
+// ── Shared shopping lists ───────────────────────────────────────────────────
+const memberNameAny = uid => {
+  if (uid === user?.id) return 'You';
+  const all = [...(hh?.members || []), ...sharedLists.flatMap(l => l.members || [])];
+  const m = all.find(x => x.user_id === uid);
+  return m ? (m.name || (m.email || '').split('@')[0] || 'Someone') : 'Someone';
+};
+function knownCollaborators() {
+  const m = new Map();
+  (hh?.members || []).forEach(x => { if (x.user_id && x.user_id !== user?.id) m.set(x.user_id, { id: x.user_id, name: x.name, email: x.email }); });
+  sharedLists.forEach(l => (l.members || []).forEach(x => { if (x.user_id && x.user_id !== user?.id) m.set(x.user_id, { id: x.user_id, name: x.name, email: x.email }); }));
+  return [...m.values()];
+}
+async function loadSharedLists() {
+  if (!sb || !user) { sharedLists = []; myListInvites = []; return; }
+  const { data: mem, error } = await sb.from('list_members').select('list_id').eq('user_id', user.id);
+  if (error) return;
+  const ids = [...new Set((mem || []).map(m => m.list_id))];
+  const out = [];
+  for (const id of ids) {
+    const [{ data: l }, { data: members }, { data: invites }] = await Promise.all([
+      sb.from('lists').select('*').eq('id', id).maybeSingle(),
+      sb.from('list_members').select('user_id,name,email').eq('list_id', id).order('joined_at'),
+      sb.from('list_invites').select('id,email').eq('list_id', id).is('accepted_at', null)]);
+    if (l) out.push({ id, name: l.name, stores: l.stores || [], ownerId: l.owner_id, createdAt: l.created_at, members: members || [], invites: invites || [] });
+  }
+  sharedLists = out; meta.sharedLists = out; persist();
+  for (const l of sharedLists) { const me = l.members.find(m => m.user_id === user.id), nm = profileName(); if (me && nm && me.name !== nm) sb.from('list_members').update({ name: nm }).eq('list_id', l.id).eq('user_id', user.id).then(() => {}); }
+  const inSet = new Set(ids);
+  const { data: inv } = await sb.from('list_invites').select('id,list_id,inviter_name,list_name').is('accepted_at', null).eq('email', (user.email || '').toLowerCase());
+  myListInvites = (inv || []).filter(i => !inSet.has(i.list_id));
+  subscribeLists();
+}
+function subscribeLists() {
+  if (listsChannel || !sb) return;
+  listsChannel = sb.channel('my-lists').on('postgres_changes', { event: '*', schema: 'public', table: 'list_items' }, p => {
+    const d = p.new?.data, lid = p.new?.list_id; if (!d || !sharedLists.some(l => l.id === lid)) return;
+    const map = new Map(items.map(i => [i.id, i])); if (mergeListItem(map, lid, d)) { items = [...map.values()]; persist(); render(); }
+  }).subscribe();
+}
+async function shareList(local, addIds = [], inviteEmails = []) {
+  if (!sb || !user) { ui.tab = 'settings'; render(); toast('Sign in first to share a list'); return; }
+  let listId = local.shared ? local.id : null;
+  if (!listId) {
+    if (!addIds.length && !inviteEmails.length) { toast('Pick someone to share with'); return; }
+    listId = crypto.randomUUID();
+    let { error } = await sb.from('lists').insert({ id: listId, name: local.name, stores: local.stores || [] });
+    if (!error) ({ error } = await sb.from('list_members').insert({ list_id: listId, name: profileName() || null, email: (user.email || '').toLowerCase() }));
+    if (error) { toast('Couldn\'t share: ' + error.message); return; }
+    listItemsOf(local).forEach(it => upsertItem({ ...it, sl: listId, createdBy: it.createdBy || user.id, movedFromPersonal: !it.sl }, { silent: true }));
+    const def = items.find(i => i.id === local.id && i.cat === '_list'); if (def) upsertItem({ ...def, deleted: true }, { silent: true });
+  }
+  for (const id of addIds) { const c = knownCollaborators().find(x => x.id === id); if (c) await sb.from('list_members').insert({ list_id: listId, user_id: id, name: c.name || null, email: c.email || null }); }
+  for (const email of inviteEmails) { const e = email.trim().toLowerCase(); if (/^\S+@\S+\.\S+$/.test(e)) await sb.from('list_invites').insert({ list_id: listId, email: e, inviter_name: profileName() || user.email, list_name: local.name }); }
+  await loadSharedLists(); await pullSharedLists(); persist(); ui.openList = listId; render(); push();
+  toast('List shared');
+}
+async function acceptListInvite(inv) {
+  const { error } = await sb.from('list_members').insert({ list_id: inv.list_id, name: profileName() || null, email: (user.email || '').toLowerCase() });
+  if (error) { toast('Couldn\'t join: ' + error.message); return; }
+  await sb.from('list_invites').update({ accepted_at: new Date().toISOString() }).eq('id', inv.id);
+  await loadSharedLists(); await pullSharedLists(); persist(); ui.tab = 'shopping'; ui.openList = inv.list_id; render(); push();
+  toast(`You're now sharing “${inv.list_name || 'the list'}”`);
+}
+async function declineListInvite(inv) { await sb.from('list_invites').delete().eq('id', inv.id); myListInvites = myListInvites.filter(i => i.id !== inv.id); render(); }
+async function cancelListInvite(listId, id) { await sb.from('list_invites').delete().eq('id', id); await loadSharedLists(); render(); openListShareSheet(listById(listId)); }
+async function leaveList(listId) {
+  const l = sharedLists.find(x => x.id === listId); if (!l) return;
+  const copyIds = []; items.filter(i => i.sl === listId && !i.deleted).forEach(i => { const n = { ...i, id: uid() }; delete n.sl; delete n.assignee; delete n.createdBy; delete n.movedFromPersonal; upsertItem(n, { silent: true }); copyIds.push(n.id); });
+  if (copyIds.length) newShoppingList(l.name, l.stores, copyIds);
+  items = items.filter(i => i.sl !== listId);
+  await sb.from('list_members').delete().eq('list_id', listId).eq('user_id', user.id);
+  sharedLists = sharedLists.filter(x => x.id !== listId); meta.sharedLists = sharedLists;
+  persist(); closeSheet(); ui.openList = null; render(); toast('Left the shared list — kept a private copy');
+}
+
 // ── Settings / sync UI ──────────────────────────────────────────────────────
 function viewSettings() {
   const c = cfg(); const configured = c.url && c.key;
@@ -905,16 +1025,18 @@ async function pull() {
   const map = new Map(items.map(i => [i.id, i])), remote = new Set();
   for (const r of data) {
     remote.add(r.id);
-    if (r.data.movedTo) { const li = map.get(r.id); if (li && !li.hh) map.delete(r.id); continue; }  // moved into the shared Household list
+    if (r.data.movedTo) { const li = map.get(r.id); if (li && !li.hh && !li.sl) map.delete(r.id); continue; }  // moved into a shared space
     const ri = migrateItem(r.data), li = map.get(r.id);
-    if (li?.hh) continue;
+    if (li?.hh || li?.sl) continue;
     if (!li || (ri.updatedAt || '') > (li.updatedAt || '')) { map.set(r.id, ri); dirty.delete(r.id); }
     else if ((li.updatedAt || '') > (ri.updatedAt || '')) dirty.add(r.id);
   }
-  for (const i of map.values()) if (!i.hh && !remote.has(i.id)) dirty.add(i.id);
+  for (const i of map.values()) if (!i.hh && !i.sl && !remote.has(i.id)) dirty.add(i.id);
   items = [...map.values()];
   await loadHousehold();
   await pullShared();
+  await loadSharedLists();
+  await pullSharedLists();
   persist(); render();
   if (fromDemo && !openedFromResetLink) { const n = items.filter(i => !i.deleted && CATS[i.cat]).length; ui.tab = 'now'; render(); toast(n ? `Signed in — loaded your ${n} task${n === 1 ? '' : 's'}` : 'Signed in — demo cleared. Tap + to add your first task'); }
   await push();
@@ -936,6 +1058,24 @@ function mergeShared(map, d) {
   if ((li.updatedAt || '') > (ri.updatedAt || '')) dirty.add(ri.id);
   return false;
 }
+function mergeListItem(map, listId, d) {
+  const ri = migrateItem({ ...d, sl: listId }), li = map.get(ri.id);
+  if (!li || (ri.updatedAt || '') > (li.updatedAt || '')) { map.set(ri.id, ri); dirty.delete(ri.id); return true; }
+  if ((li.updatedAt || '') > (ri.updatedAt || '')) dirty.add(ri.id);
+  return false;
+}
+async function pullSharedLists() {
+  const ids = new Set(sharedLists.map(l => l.id));
+  items = items.filter(i => !i.sl || ids.has(i.sl));   // drop items from lists I left
+  for (const l of sharedLists) {
+    const { data, error } = await sb.from('list_items').select('id,data').eq('list_id', l.id);
+    if (error) { setSync('error', error.message); continue; }
+    const map = new Map(items.map(i => [i.id, i])), remote = new Set();
+    for (const r of data) { remote.add(r.id); mergeListItem(map, l.id, r.data); }
+    for (const i of map.values()) if (i.sl === l.id && !remote.has(i.id)) dirty.add(i.id);
+    items = [...map.values()];
+  }
+}
 let pushing = false, pushTimer;
 function scheduleSync() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 800); }
 async function push() {
@@ -945,26 +1085,31 @@ async function push() {
   pushing = true; setSync('syncing');
   [...dirty].forEach(id => { if (byId(id)?.demo) dirty.delete(id); });
   const all = [...dirty].map(byId).filter(i => i && !i.demo);
-  const mine = all.filter(i => !i.hh), shared = all.filter(i => i.hh && i.hh === hh?.id);
+  const slIds = new Set(sharedLists.map(l => l.id));
+  const mine = all.filter(i => !i.hh && !i.sl), shared = all.filter(i => i.hh && i.hh === hh?.id), slItems = all.filter(i => i.sl && slIds.has(i.sl));
   const prow = mine.map(i => ({ id: i.id, user_id: user.id, data: i, updated_at: i.updatedAt }));
-  // a task moved into the shared list leaves a marker in your personal table so other devices drop their copy
-  shared.filter(i => i.movedFromPersonal).forEach(i => prow.push({ id: i.id, user_id: user.id, updated_at: i.updatedAt,
-    data: { id: i.id, cat: i.cat, movedTo: i.hh, deleted: true, updatedAt: i.updatedAt } }));
+  // an item moved into a shared space leaves a marker in your personal table so other devices drop their copy
+  [...shared, ...slItems].filter(i => i.movedFromPersonal).forEach(i => prow.push({ id: i.id, user_id: user.id, updated_at: i.updatedAt,
+    data: { id: i.id, cat: i.cat, movedTo: i.hh || i.sl, deleted: true, updatedAt: i.updatedAt } }));
   const srow = shared.map(i => { const d = { ...i }; delete d.hh; delete d.movedFromPersonal; return { household_id: i.hh, id: i.id, data: d, updated_at: i.updatedAt }; });
+  const lrow = slItems.map(i => { const d = { ...i }; delete d.sl; delete d.movedFromPersonal; return { list_id: i.sl, id: i.id, data: d, updated_at: i.updatedAt }; });
   const results = await Promise.all([
     prow.length ? sb.from('items').upsert(prow, { onConflict: 'user_id,id' }) : { error: null },
-    srow.length ? sb.from('shared_items').upsert(srow, { onConflict: 'household_id,id' }) : { error: null }]);
+    srow.length ? sb.from('shared_items').upsert(srow, { onConflict: 'household_id,id' }) : { error: null },
+    lrow.length ? sb.from('list_items').upsert(lrow, { onConflict: 'list_id,id' }) : { error: null }]);
   pushing = false;
   const err = results.find(r => r.error)?.error;
   if (err) { setSync('error', err.message); return; }
-  [...mine, ...shared].forEach(i => { const cur = byId(i.id); if (cur?.updatedAt === i.updatedAt) { dirty.delete(i.id); if (cur.movedFromPersonal) delete cur.movedFromPersonal; } });
+  [...mine, ...shared, ...slItems].forEach(i => { const cur = byId(i.id); if (cur?.updatedAt === i.updatedAt) { dirty.delete(i.id); if (cur.movedFromPersonal) delete cur.movedFromPersonal; } });
   persist(); setSync('ok'); if (dirty.size) scheduleSync();
 }
 
 const confirmLeave = () => { try { return confirm('Leave the shared Household list? You\'ll keep a copy of its tasks.'); } catch { return true; } };
+const confirmLeaveList = () => { try { return confirm('Leave this shared list? You\'ll keep a private copy of its items.'); } catch { return true; } };
 // ── Shared Household list ───────────────────────────────────────────────────
 // One household per person. Household tasks live in shared_items and sync between members.
 let hh = meta.hh || null, myInvites = [], hhChannel = null;
+let sharedLists = meta.sharedLists || [], myListInvites = [], listsChannel = null;
 const memberName = uid => uid === user?.id ? 'You' : (hh?.members.find(m => m.user_id === uid)?.name || 'Someone');
 const memberFirst = m => (m.name || m.email || '').split(/[\s@]/)[0];
 async function loadHousehold() {
@@ -1050,9 +1195,11 @@ function face(m) {
   return `<i class="face" style="background:${AVATAR_COLORS[h % AVATAR_COLORS.length]}" title="${esc(m.name || m.email || '')}">${esc(n[0].toUpperCase())}</i>`;
 }
 function inviteBanner() {
-  if (!myInvites.length) return '';
-  return myInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🏠 ${esc(i.inviter_name || 'Someone')} invited you to share their Household list</b><span>You'll both see and add Household tasks, and can assign them to each other.</span></div>
+  let h = myInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🏠 ${esc(i.inviter_name || 'Someone')} invited you to share their Household list</b><span>You'll both see and add Household tasks, and can assign them to each other.</span></div>
     <div class="sb-btns"><button class="primary" data-act="inv-accept" data-id="${i.id}">Accept</button><button data-act="inv-decline" data-id="${i.id}">Decline</button></div></div>`).join('');
+  h += myListInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🛒 ${esc(i.inviter_name || 'Someone')} shared the list “${esc(i.list_name || 'Shopping')}” with you</b><span>You'll both see, add and check off its items.</span></div>
+    <div class="sb-btns"><button class="primary" data-act="list-inv-accept" data-id="${i.id}">Accept</button><button data-act="list-inv-decline" data-id="${i.id}">Decline</button></div></div>`).join('');
+  return h;
 }
 function openShareSheet(justInvited) {
   const s = $('#sheet'), url = location.origin + location.pathname;
@@ -1272,6 +1419,11 @@ document.addEventListener('click', async e => {
   else if (act === 'deletelist') { const l = listById(a.dataset.id); closeSheet(); if (l) { upsertItem({ ...l, deleted: true }); ui.openList = null; render(); toast(`Deleted list “${l.name}”`, () => upsertItem({ ...l, deleted: false })); } }
   else if (act === 'addtolist') openAddToListSheet(listById(a.dataset.id));
   else if (act === 'removefromlist') removeListItem(a.dataset.list, id);
+  else if (act === 'list-share') openListShareSheet(listById(a.dataset.id));
+  else if (act === 'list-leave') { if (confirmLeaveList()) leaveList(a.dataset.id); }
+  else if (act === 'list-invite-cancel') cancelListInvite(a.dataset.list, a.dataset.id);
+  else if (act === 'list-inv-accept') acceptListInvite(myListInvites.find(i => i.id === a.dataset.id));
+  else if (act === 'list-inv-decline') declineListInvite(myListInvites.find(i => i.id === a.dataset.id));
   else if (act === 'close') closeSheet();
   else if (act === 'where') { ui.where = a.dataset.v; ui.moreSugg = false; meta.where = ui.where; persist(); render(); }
   else if (act === 'moresugg') { ui.moreSugg = !ui.moreSugg; render(); }
@@ -1280,7 +1432,7 @@ document.addEventListener('click', async e => {
   else if (act === 'clearcart') { items.filter(i => i.cat === 'shopping' && i.done && !i.deleted).forEach(i => upsertItem({ ...i, deleted: true }, { silent: true })); render(); }
   else if (act === 'export') exportBackup();
   else if (act === 'syncnow') pull();
-  else if (act === 'signout') { await push(); await sb.auth.signOut(); unsubscribeShared(); hh = null; meta.hh = null; myInvites = []; stashPersonal(); ui.tab = 'now'; render(); toast('Signed out — your tasks are safe in your account'); }
+  else if (act === 'signout') { await push(); await sb.auth.signOut(); unsubscribeShared(); if (listsChannel) { sb.removeChannel(listsChannel); listsChannel = null; } hh = null; meta.hh = null; myInvites = []; sharedLists = []; myListInvites = []; meta.sharedLists = []; stashPersonal(); ui.tab = 'now'; render(); toast('Signed out — your tasks are safe in your account'); }
   else if (act === 'forgetcfg') { delete meta.sbUrl; delete meta.sbKey; persist(); location.reload(); }
   else if (act === 'signup') {
     const f = a.closest('form'); const { error, data } = await sb.auth.signUp({ email: f.email.value, password: f.pw.value, options: { data: { name: (meta.name || '').trim() } } });
@@ -1290,6 +1442,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('submit', async e => {
   const f = e.target; e.preventDefault();
   if (f.dataset.act === 'invite') { await inviteMember(f.email.value); return; }
+  if (f.dataset.act === 'list-share-submit') { const list = listById(f.dataset.id); const addIds = [...f.querySelectorAll('input[name=collab]:checked:not(:disabled)')].map(x => x.value); const email = f.email.value.trim(); closeSheet(); if (list) shareList(list, addIds, email ? [email] : []); return; }
   if (f.dataset.act === 'savename') { await saveName(f.elements.namedItem('name').value); return; }
   if (f.dataset.act === 'savecfg') {
     meta.sbUrl = f.url.value.trim(); meta.sbKey = f.key.value.trim(); persist(); await initSync(); render();
