@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.26.0';
+const APP_VERSION = '1.27.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -19,7 +19,7 @@ const LS_DIRTY = 'lifetodo.dirty';
 const LS_SEEN = 'lifetodo.seenVersion'; // v1.25.11: last app version opened on this device (for "What's new")
 const LS_STASH = 'lifetodo.stash'; // your tasks, set aside on this device while signed out (restored on sign-in)
 
-const CATS = {
+const BUILTIN_CATS = {
   general:   { label: 'General',   icon: '📋', ctx: ['home', 'laptop'], add: 'Add anything…' },   // v1.25.10: first category
   errands:   { label: 'Errands',   icon: '🚗', ctx: ['out'], add: 'Add an errand…' },
   shopping:  { label: 'Shopping',  icon: '🛒', ctx: ['store'], add: 'Add item (e.g. milk @costco)…' },
@@ -29,6 +29,30 @@ const CATS = {
   finance:   { label: 'Finance',   icon: '💵', ctx: ['laptop'], add: 'Add a bill or money task…' },
   desk:      { label: 'Desk',      icon: '💻', ctx: ['laptop'], add: 'Add a desk / laptop task…' },
 };
+// v1.27.4: the live category set. Built-ins can be hidden and reordered (not renamed); people can add
+// their own (id 'c_…', emoji, name, ring colour, weekly goal, places). Hidden / deleted categories are
+// simply absent from CATS, so every `CATS[i.cat]` check already leaves their tasks out everywhere.
+// Settings live in the synced prefs record as `catPrefs` = { order: [], hidden: [], custom: [] }.
+const CATS = {};
+const PLACE_CTX = { home: 'home', desk: 'laptop', out: 'out', gym: 'gym', store: 'store' };   // place id → task "where" key
+const catPrefsRaw = () => (items.find(i => i.id === PREFS_ID) || {}).catPrefs || {};
+const customCats = () => (catPrefsRaw().custom || []).filter(c => c && c.id && !c.deleted);
+const hiddenCats = () => new Set(catPrefsRaw().hidden || []);
+// every category this person has (shown or hidden), in their order
+function allMyCats() {
+  const all = { ...BUILTIN_CATS };
+  customCats().forEach(c => { all[c.id] = { label: c.label || 'Category', icon: c.icon || '📌', ctx: (c.places || []).map(p => PLACE_CTX[p] || p), add: `Add to ${c.label || 'this category'}…`, custom: true, color: c.color, places: c.places || [] }; });
+  const order = (catPrefsRaw().order || []).filter(k => all[k]);
+  Object.keys(all).forEach(k => { if (!order.includes(k)) order.push(k); });
+  return order.map(k => [k, all[k]]);
+}
+const catKnownToMe = k => !!BUILTIN_CATS[k] || (catPrefsRaw().custom || []).some(c => c.id === k);
+function applyCatPrefs() {
+  const hid = hiddenCats();
+  Object.keys(CATS).forEach(k => delete CATS[k]);
+  for (const [k, c] of allMyCats()) if (!hid.has(k)) CATS[k] = c;
+  if (!Object.keys(CATS).length) CATS.general = BUILTIN_CATS.general;   // never end up with none
+}
 // Home icon (the start page)
 const HOME_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
   <path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>`;
@@ -46,13 +70,25 @@ const CTX = {
   gym:    { icon: '🏋️', label: 'Gym' },
 };
 // Home page: proactive suggestions, optionally narrowed to where you are
+// v1.27.3: "Where are you?" — picking a place boosts the tasks you can do there (it doesn't hide the rest).
+// A task fits a place when its category or its own "where" includes the place's key; phone calls fit home and desk.
+const fitsCtx = (i, key) => (CATS[i.cat]?.ctx || []).includes(key) || !!i.ctx?.includes(key);
 const CONTEXTS = [
-  { id: 'all',    icon: '✨', label: 'All' },
-  { id: 'home',   icon: '🏠', label: 'Home',   match: i => ['household', 'daily', 'general'].includes(i.cat) || i.ctx?.includes('home') || i.ctx?.includes('phone') },
-  { id: 'remote', icon: '💻', label: 'Remote', match: i => ['desk', 'finance'].includes(i.cat) || (i.ctx?.includes('phone') && i.cat !== 'shopping') },   // desk + finance (+ calls)
-  { id: 'gym',    icon: '🏋️', label: 'Gym',    match: i => i.cat === 'gym' || i.ctx?.includes('gym') },
-  { id: 'store',  icon: '🛒', label: 'Store',  match: i => i.cat === 'shopping' || i.ctx?.includes('store') },
+  { id: 'all',   icon: '✨', label: 'Anywhere', pill: 'Ready for anything', sub: 'Ready for anything', grad: 'linear-gradient(135deg,#a78bfa,#60a5fa)' },
+  { id: 'home',  icon: '🏠', label: 'Home', pill: 'At home', q: 'Still at home?', for: 'home', at: 'at home', sub: 'Household, Daily', grad: 'linear-gradient(135deg,#ffd60a,#ff9f0a)', match: i => fitsCtx(i, 'home') || (i.ctx?.includes('phone') && i.cat !== 'shopping') },
+  { id: 'desk',  icon: '💻', label: 'At my desk', pill: 'At my desk', q: 'Still at your desk?', for: 'your desk', at: 'at your desk', sub: 'Desk, Finance', grad: 'linear-gradient(135deg,#64d2ff,#0a84ff)', match: i => fitsCtx(i, 'laptop') || (i.ctx?.includes('phone') && i.cat !== 'shopping') },
+  { id: 'out',   icon: '🚗', label: 'Out & about', pill: 'Out & about', q: 'Still out and about?', for: 'errands', at: 'while you\'re out', sub: 'Errands', grad: 'linear-gradient(135deg,#30d158,#64d2ff)', match: i => fitsCtx(i, 'out') },
+  { id: 'gym',   icon: '🏋️', label: 'Gym', pill: 'At the gym', q: 'Still at the gym?', for: 'the gym', at: 'at the gym', sub: 'Gym', grad: 'linear-gradient(135deg,#ff375f,#ff9f0a)', match: i => fitsCtx(i, 'gym') },
+  { id: 'store', icon: '🛒', label: 'Store', pill: 'At the store', q: 'Still at the store?', for: 'the store', at: 'at the store', sub: 'Shopping lists', grad: 'linear-gradient(135deg,#ff9f0a,#ffd60a)', match: i => fitsCtx(i, 'store') },
 ];
+const GREETINGS = {
+  home:  ['Welcome home', 'Home sweet home', 'Cozy day in', 'Let\'s get the house in order', 'Good to be home'],
+  desk:  ['Time to focus', 'Let\'s clear the desk', 'Heads down', 'Let\'s get some work done', 'Focus mode on'],
+  out:   ['Safe travels', 'Out and about', 'Let\'s knock out some errands', 'Enjoy the trip', 'On the move'],
+  gym:   ['Have a good workout', 'Let\'s get those reps in', 'Crush it today', 'Time to sweat', 'Strong day ahead'],
+  store: ['Happy shopping', 'Got your list', 'Let\'s fill the cart', 'Shop smart', 'Don\'t forget the milk'],
+};
+const PLACE_CHECK_MS = 60 * 60 * 1000;   // "Still at …?" after an hour
 const RECURS = [['', 'Does not repeat'], ['1d', 'Every day'], ['2d', 'Every 2 days'], ['3d', 'Every 3 days'],
   ['1w', 'Every week'], ['2w', 'Every 2 weeks'], ['1m', 'Every month'], ['3m', 'Every 3 months'],
   ['6m', 'Every 6 months'], ['12m', 'Every year']];
@@ -62,6 +98,7 @@ const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSO
 let meta = load(LS_META, {});
 let items = load(LS_ITEMS, []).map(migrateItem);
 let dirty = new Set(load(LS_DIRTY, []));
+applyCatPrefs();
 function persist() {
   localStorage.setItem(LS_ITEMS, JSON.stringify(items));
   localStorage.setItem(LS_META, JSON.stringify(meta));
@@ -94,7 +131,7 @@ function upsertItem(it, { silent } = {}) {
   if (!silent) render();
 }
 function newItem(cat, title, extra = {}) {
-  const c = CATS[cat];
+  const c = CATS[cat] || BUILTIN_CATS[cat] || { ctx: [] };
   const d = cat === 'shopping' ? { store: 'Groceries' } : {};   // no default due date or repeat — only what you specify
   return { id: uid(), v: ITEM_SCHEMA, cat, title, notes: '', ctx: [...c.ctx],
     priority: null, due: null, recur: null, createdAt: new Date().toISOString(), ...d, ...extra };
@@ -166,7 +203,7 @@ function complete(id) {
   if (n.cat === 'daily') {
     n.history = [...new Set([...(n.history || []), today()])].sort().slice(-180);
   } else if (n.recur) {
-    if (n.hh && user) n.historyBy = { ...(n.historyBy || {}), [today()]: user.id };
+    if ((n.hh || n.sl) && user) n.historyBy = { ...(n.historyBy || {}), [today()]: user.id };
     if (n.due && n.due < today()) { // keep the late days so the penalty stays on record after the due date moves on
       const late = []; for (let d = addDays(n.due, 1); d < today() && late.length < 90; d = addDays(d, 1)) late.push(d);
       n.missed = [...(n.missed || []), ...late].slice(-180);
@@ -179,7 +216,7 @@ function complete(id) {
     n.hideUntil = restingUntil(n);   // v1.25.5: rest until the next cycle
   } else {
     n.done = true; n.doneAt = new Date().toISOString();
-    if (n.hh && user) n.doneBy = user.id;
+    if ((n.hh || n.sl) && user) n.doneBy = user.id;
   }
   const ptsBefore = dayPoints(today());
   upsertItem(n);
@@ -205,8 +242,9 @@ function completionsByDay() {
   for (const it of items) {
     if (!CATS[it.cat]) continue;
     const me = user?.id;
-    if (it.cat === 'daily' || it.recur) (it.history || []).forEach(d => { if (!it.hh || !it.historyBy?.[d] || it.historyBy[d] === me) add(d, it); });
-    else if (it.done && it.doneAt && (!it.hh || !it.doneBy || it.doneBy === me)) add(ymd(new Date(it.doneAt)), it);
+    const sh = it.hh || it.sl;   // shared: points go to whoever checked it off
+    if (it.cat === 'daily' || it.recur) (it.history || []).forEach(d => { if (!sh || !it.historyBy?.[d] || it.historyBy[d] === me) add(d, it); });
+    else if (it.done && it.doneAt && (!sh || !it.doneBy || it.doneBy === me)) add(ymd(new Date(it.doneAt)), it);
   }
   return map;
 }
@@ -216,7 +254,7 @@ function penaltiesByDay() {
   const range = (from, to, it) => { for (let d = from > floor ? from : floor; d <= to; d = addDays(d, 1)) add(d, it); };
   for (const it of items) {
     if (!CATS[it.cat] || it.cat === 'daily') continue;
-    if (it.hh && it.assignee && it.assignee !== user?.id) continue;   // shared task: only the assignee loses points
+    if ((it.hh || it.sl) && it.assignee && it.assignee !== user?.id) continue;   // shared task: only the assignee loses points
     (it.missed || []).forEach(d => add(d, it));                       // recurring tasks finished late
     if (it.deleted && !it.done) continue;
     if (isOpen(it) && it.due && it.due < t) range(addDays(it.due, 1), t, it);   // still overdue: today counts
@@ -235,8 +273,19 @@ function rating(net, goal) {
   if (net >= goal / 2) return { k: 'half', label: 'Getting there' };
   return { k: 'low', label: 'Light day' };
 }
+// v1.27.6: closing a ring for the day (its weekly goal ÷ 7) earns a bonus. Bonuses count toward the
+// daily score only, never toward the rings themselves.
+const DAY_RING_BONUS = 5;
+function ringBonusByDay() {
+  const pbd = catPointsByDay(), on = ringGoals().filter(r => r.on), out = {};
+  for (const d in pbd) for (const r of on) {
+    if ((pbd[d][r.cat] || 0) >= Math.max(1, Math.round(r.goal / 7))) (out[d] ||= []).push({ id: 'ring-' + r.cat, title: `Closed the ${CATS[r.cat].label} ring`, cat: r.cat, pts: DAY_RING_BONUS, bonus: true });
+  }
+  return out;
+}
 function scoreStats() {
   const earned = completionsByDay(), lost = penaltiesByDay(), goal = dailyGoal(), t = today();
+  for (const [d, l] of Object.entries(ringBonusByDay())) earned[d] = [...(earned[d] || []), ...l];
   const sum = l => (l || []).reduce((s, c) => s + c.pts, 0);
   const net = d => sum(earned[d]) + sum(lost[d]);
   let streak = 0, d = net(t) >= goal ? t : addDays(t, -1);
@@ -250,12 +299,6 @@ function scoreStats() {
     weekProductive: week.filter(x => x >= goal).length, rating: rating(net(t), goal) };
 }
 const dayPoints = d => scoreStats().net(d);
-function attention() {
-  const open = items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && !(i.hh && i.assignee && i.assignee !== user?.id));
-  const overdue = open.filter(i => i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) < 0);
-  const high = open.filter(i => i.priority === 'high' && !overdue.includes(i));
-  return { overdue, high, all: [...overdue.sort(cmp), ...high.sort(cmp)] };
-}
 function uncomplete(id) {
   const it = byId(id); if (!it) return; const n = { ...it };
   if (n.cat === 'daily') n.history = (n.history || []).filter(d => d !== today());
@@ -331,14 +374,14 @@ function dueChip(du, time) {
   if (du <= 6) return `<span class="chip">${parseD(addDays(today(), du)).toLocaleDateString(undefined, { weekday: 'short' })}${t}</span>`;
   return `<span class="chip">${fmtDate(addDays(today(), du))}${t}</span>`;
 }
-function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false } = {}) {
+function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false, rec = null, readonly = false } = {}) {
   const open = isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
   if (it.hh || it.sl) {
     if (it.assignee) { const nm = assigneeNeedsName(it); m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''} ${nm ? '' : 'avatar-only'}">${assigneeAvatar(it.assignee)}${nm ? ' ' + esc(memberNameAny(it.assignee)) : ''}</span>`); }
     if (it.createdBy && it.createdBy !== user?.id) m.push(`<span class="by">by ${esc(memberNameAny(it.createdBy))}</span>`);
   }
-  if (showCat) m.push(`<span>${CATS[it.cat].icon} ${CATS[it.cat].label}</span>`);
+  if (showCat && CATS[it.cat]) m.push(`<span>${CATS[it.cat].icon} ${CATS[it.cat].label}</span>`);
   if (it.cat === 'daily') { const s = streak(it); if (s) m.push(`<span>🔥 ${s} day${s > 1 ? 's' : ''}</span>`); }
   else if (dueIn && du > 0) m.push(`<span class="chip warn">${du === 1 ? 'Due tomorrow' : du <= 7 ? `Due in ${du} days` : `Due ${fmtDate(it.due)}`}</span>`);
   else if (open || it.recur) m.push(dueChip(du, it.dueTime));
@@ -348,14 +391,15 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   if (it.cat !== 'shopping' && !showCat && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
   if (it.priority) m.unshift(`<span class="chip pchip-${it.priority}">${PRIORITIES.find(p => p[0] === it.priority)[1]}</span>`);
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
-  const meta = m.filter(Boolean).join('');
-  const tail = reorder
+  // v1.27.2: Recommended rows show their reason chips and a "Not now" link instead
+  const meta = rec ? rec.map(([k, l]) => `<span class="rchip r-${k}">${esc(l)}</span>`).join('') + (CATS[it.cat] ? `<span class="rcat">${CATS[it.cat].icon}</span>` : '') : m.filter(Boolean).join('');
+  const tail = readonly ? '' : rec ? `<button class="notnow" data-act="notnow">Not now</button>` : reorder
     ? `<span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`
     : inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>`
     : `<button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Unpin' : 'Pin'}">${it.pinned ? '★' : '☆'}</button>`;
-  return `<div class="swipe ${reorder ? 'reorder-item' : ''}" data-id="${it.id}"><div class="swipe-bg">Delete</div><div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
-    <button class="check" data-act="toggle" aria-label="${open ? 'Complete' : 'Undo'}">${open ? '' : '✓'}</button>
-    <div class="body" data-act="edit">
+  return `<div class="swipe ${reorder ? 'reorder-item' : ''} ${readonly ? 'ro' : ''}" data-id="${it.id}">${readonly ? '' : '<div class="swipe-bg">Delete</div>'}<div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
+    ${readonly ? '<span class="ro-dot"></span>' : `<button class="check" data-act="toggle" aria-label="${open ? 'Complete' : 'Undo'}">${open ? '' : '✓'}</button>`}
+    <div class="body" ${readonly ? '' : 'data-act="edit"'}>
       <div class="t">${esc(it.title)}</div>
       ${meta ? `<div class="m">${meta}</div>` : ''}
       ${it.notes ? `<div class="n">${esc(it.notes)}</div>` : ''}
@@ -375,21 +419,25 @@ const storesInUse = () => {
 };
 
 // ── App state ───────────────────────────────────────────────────────────────
-const ui = { tab: meta.tab || 'now', where: meta.where || 'all', showDone: {}, drawer: false, openList: null, listsExpanded: false };
+if (meta.where === 'remote') meta.where = 'desk';   // v1.27.3: Remote became "At my desk"
+const ui = { tab: meta.tab || 'now', where: CONTEXTS.some(c => c.id === meta.where) ? meta.where : 'all', showDone: {}, drawer: false, openList: null, listsExpanded: false };
 const SCHED_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`;
-const TABS = [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ['scheduled', SCHED_ICON, 'Scheduled'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
+const TABS = () => [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ['scheduled', SCHED_ICON, 'Scheduled'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
 const scheduledItems = () => items.filter(i => isRepeating(i) && !i.deleted && CATS[i.cat] && !(i.hh && hh && i.hh !== hh.id)).sort(cmp);
 const badgeCount = k => k === 'scheduled' ? scheduledItems().length : !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && !hiddenNow(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
 function render() {
+  applyCatPrefs();
+  if (!['now', 'pinned', 'score', 'scheduled', 'settings', 'whatsnew', 'categories'].includes(ui.tab) && !CATS[ui.tab]) { ui.tab = 'now'; ui.openList = null; }
   // Side drawer (mobile: slides in from ☰; desktop: always-visible sidebar)
-  $('#drawerNav').innerHTML = TABS.map(([k, ic, l]) => {
+  $('#drawerNav').innerHTML = TABS().map(([k, ic, l]) => {
     const n = badgeCount(k);
     return `<button data-tab="${k}" class="${ui.tab === k ? 'on' : ''}"><span class="ic">${ic}</span><span>${l}</span>${n ? `<i class="badge ${k === 'scheduled' ? 'count' : ''}">${n}</i>` : ''}</button>`
       + (k === 'scheduled' ? '<hr class="nav-div">' : '');   // v1.24.6: separate categories from Home / Pinned / Activity
   }).join('') + `<button data-tab="settings" class="${ui.tab === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span><span>Settings</span></button>`;
   document.body.classList.toggle('drawer-open', ui.drawer);
-  document.body.classList.toggle('on-settings', ui.tab === 'settings');
+  document.body.classList.toggle('on-settings', ui.tab === 'settings' || ui.tab === 'categories');
+  document.body.classList.toggle('on-home', ui.tab === 'now');
   // Bottom bar: Now (home) + add button
   $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">${HOME_ICON}</span><span>Home</span></button>
     <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Pinned</span></button>
@@ -403,11 +451,12 @@ function render() {
   const banner = setupBanner();
   if (ui.tab === 'now') { $('#title').textContent = greeting(); v.innerHTML = inviteBanner() + banner + viewNow(); }
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
+  else if (ui.tab === 'categories') { $('#title').textContent = 'Categories'; v.innerHTML = viewCategories(); }
   else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = banner + viewScore(); }
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = banner + viewPinned(); }
   else if (ui.tab === 'scheduled') { $('#title').textContent = 'Scheduled'; v.innerHTML = viewScheduled(); }
   else if (ui.tab === 'whatsnew') { $('#title').textContent = "What's new"; v.innerHTML = viewWhatsNew(); }
-  else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = (ui.tab === 'household' || ui.tab === 'shopping' ? inviteBanner() : '') + banner + viewCat(ui.tab); }
+  else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = inviteBanner() + banner + viewCat(ui.tab); }
   // Page-transition slide: forward (into a page) slides left, back slides right.
   if (ui.nav) { v.classList.remove('view-fwd', 'view-back'); void v.offsetWidth; v.classList.add(ui.nav === 'back' ? 'view-back' : 'view-fwd'); ui.nav = null; }
 }
@@ -475,11 +524,13 @@ function viewScheduled() {
 // Points per category over a day / week (Mon–Sun) / month, against a weekly goal per category
 // (day goal = weekly ÷ 7, month goal = weekly × days in month ÷ 7). Built on completionsByDay().
 const RING_COLORS = { finance: '#34c759', gym: '#ff2d55', errands: '#ff9f0a', household: '#0a84ff', general: '#5e5ce6', shopping: '#30b0c7', desk: '#8e8e93', daily: '#ffcc00' };
+const ringColor = cat => RING_COLORS[cat] || CATS[cat]?.color || '#8e8e93';
 const DEFAULT_RINGS = [['finance', 30, 1], ['gym', 40, 1], ['errands', 40, 1], ['household', 60, 1], ['general', 30, 1], ['shopping', 15, 1], ['desk', 30, 0], ['daily', 140, 0]];
 function ringGoals() {
   const saved = prefs().ringGoals || [], out = [];
   saved.forEach(r => { if (CATS[r.cat] && !out.some(x => x.cat === r.cat)) out.push({ cat: r.cat, goal: Math.max(5, Number(r.goal) || 5), on: !!r.on }); });
   DEFAULT_RINGS.forEach(([cat, goal, on]) => { if (CATS[cat] && !out.some(x => x.cat === cat)) out.push({ cat, goal, on: !!on }); });
+  customCats().forEach(c => { if (CATS[c.id] && !out.some(x => x.cat === c.id)) out.push({ cat: c.id, goal: Number(c.goal) || 30, on: Number(c.goal) > 0 }); });
   Object.keys(CATS).forEach(cat => { if (!out.some(x => x.cat === cat)) out.push({ cat, goal: 30, on: false }); });
   return out;
 }
@@ -509,14 +560,16 @@ function ringStats(kind = 'week', ref = today()) {
   const frac = kind === 'day' ? (new Date().getHours() >= 18 ? 1 : 0) : (elapsed - 1) / sp.len;
   return ringGoals().map(r => {
     const goal = Math.max(1, Math.round(r.goal * sp.factor)), pts = spanPoints(pbd, r.cat, sp, t);
-    const status = pts >= goal ? 'done' : pts < goal * frac ? 'behind' : 'ok';
+    const status = pts >= goal ? 'done' : kind !== 'day' && pts < goal * frac ? 'behind' : 'ok';   // v1.27.6: days are never "behind"
     // streak: consecutive spans that hit the goal (the current one counts once it's reached)
     let streak = pts >= goal ? 1 : 0, p = spanOf(kind, prevSpanRef(kind, sp));
     for (let i = 0; i < 400; i++) { const g = Math.max(1, Math.round(r.goal * p.factor)); if (spanPoints(pbd, r.cat, p, t) >= g) { streak++; p = spanOf(kind, prevSpanRef(kind, p)); } else break; }
-    return { ...r, color: RING_COLORS[r.cat] || '#8e8e93', goalSpan: goal, pts, status, streak, left: Math.max(0, diffDays(t, sp.end)) };
+    return { ...r, color: ringColor(r.cat), goalSpan: goal, pts, status, streak, left: Math.max(0, diffDays(t, sp.end)) };
   });
 }
 const STATUS_LABEL = { done: 'Done ✓', ok: 'On track', behind: 'Behind' };
+const statusPill = (r, kind) => kind === 'day' ? (r.status === 'done' ? '<span class="rpill rp-done">Done today</span>' : '')
+  : `<span class="rpill rp-${r.status}">${STATUS_LABEL[r.status]}</span>`;
 const streakLabel = (n, kind) => n ? `🔥 ${n}${kind === 'day' ? 'd' : kind === 'week' ? (n > 1 ? ' wks' : ' wk') : ' mo'}` : '';
 function ringsSVG(list, size = 220, stroke = 20, gap = 5) {
   const c = size / 2;
@@ -540,22 +593,13 @@ function viewRings() {
       const l = big.map(r => ({ ...r, goalSpan: Math.max(1, Math.round(r.goal / 7)), pts: d <= t ? ((pbd[d] || {})[r.cat] || 0) : 0 }));
       return `<div class="rw-day ${d === t ? 'today' : ''}"><span>${parseD(d).toLocaleDateString(undefined, { weekday: 'narrow' })}</span>${ringsSVG(l, 44, 5, 1.5)}</div>`; }).join('')}</div>`;
   }
+  const closed = kind === 'day' ? big.filter(r => r.status === 'done') : [];
   h += big.length ? `<div class="card rings-hero">${ringsSVG(big, 220, 20, 5)}<div class="muted small">${esc(sub)}</div></div>
-    <div class="card ring-legend">${big.map(r => `<div class="rl-row"><span class="rl-dot" style="background:${r.color}"></span><b>${CATS[r.cat].icon} ${CATS[r.cat].label}</b><span class="rpill rp-${r.status}">${STATUS_LABEL[r.status]}</span>${r.streak ? `<span class="rl-streak">${streakLabel(r.streak, kind)}</span>` : ''}<span class="rl-pts" style="color:${r.color}">${r.pts}/${r.goalSpan}</span></div>`).join('')}</div>`
+    ${closed.length ? `<div class="ring-cheer">🎉 You closed ${esc(closed.map(r => CATS[r.cat].label).join(' and '))} today · <b>+${closed.length * DAY_RING_BONUS} bonus pts</b></div>` : ''}
+    <div class="card ring-legend">${big.map(r => `<button class="rl-row" data-act="catpage" data-cat="${r.cat}"><span class="rl-dot" style="background:${r.color}"></span><b>${CATS[r.cat].icon} ${esc(CATS[r.cat].label)}</b>${statusPill(r, kind)}${r.streak ? `<span class="rl-streak">${streakLabel(r.streak, kind)}</span>` : ''}<span class="rl-pts" style="color:${r.color}">${r.pts}/${r.goalSpan}</span><span class="chev">›</span></button>`).join('')}</div>`
     : `<p class="empty small">Turn on a ring in Edit goals to start tracking.</p>`;
   h += `<div class="sec-h"><span>All categories</span><button class="link" data-act="ringgoals">Edit goals</button></div>
-    <div class="ring-grid">${on.map(r => `<button class="ring-mini" data-tab="${r.cat}">${ringsSVG([r], 58, 9, 0)}<b>${CATS[r.cat].icon} ${CATS[r.cat].label}</b><small>${r.pts}/${r.goalSpan}</small><span class="rpill rp-${r.status}">${STATUS_LABEL[r.status]}</span></button>`).join('')}</div>`;
-  return h;
-}
-// Home card: this week's rings + the most-behind category
-function ringsHome() {
-  const st = ringStats('week').filter(r => r.on), big = st.slice(0, 4), s = scoreStats();
-  if (!big.length) return scoreMini();
-  const behind = st.filter(r => r.status === 'behind').sort((a, b) => a.pts / a.goalSpan - b.pts / b.goalSpan)[0];
-  let h = `<button class="score-mini ring-home" data-tab="score">${ringsSVG(big, 84, 9, 2.5)}
-    <div class="rh-txt"><div class="rh-top"><b>This week</b><span class="rate rate-${s.rating.k}">${s.today} / ${s.goal} pts today</span></div>
-    <div class="rh-list">${big.map(r => `<span><i style="background:${r.color}"></i>${CATS[r.cat].label} ${r.pts}/${r.goalSpan}${r.status === 'done' ? ' ✓' : ''}</span>`).join('')}</div></div></button>`;
-  if (behind) h += `<button class="behind-line" data-tab="${behind.cat}">⚠️ <b>Behind on ${CATS[behind.cat].label}</b> — ${behind.pts} of ${behind.goalSpan} pts with ${behind.left} day${behind.left === 1 ? '' : 's'} left · <u>See ${CATS[behind.cat].label} tasks ›</u></button>`;
+    <div class="ring-grid">${on.map(r => `<button class="ring-mini" data-act="catpage" data-cat="${r.cat}">${ringsSVG([r], 58, 9, 0)}<b>${CATS[r.cat].icon} ${esc(CATS[r.cat].label)}</b><small>${r.pts}/${r.goalSpan}</small>${statusPill(r, kind)}</button>`).join('')}</div>`;
   return h;
 }
 function openRingGoals() {
@@ -565,25 +609,152 @@ function openRingGoals() {
     s.innerHTML = `<div class="backdrop" data-act="close"></div>
     <div class="panel" id="ringGoals">
       <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Weekly goals</b><button class="link strong" data-rg="save">Save</button></div>
-      <div class="list">${goals.map((r, i) => `<div class="rg-row"><span class="rl-dot" style="background:${RING_COLORS[r.cat] || '#8e8e93'}"></span><span class="rg-name">${CATS[r.cat].icon} ${CATS[r.cat].label}</span>
+      <div class="list">${goals.map((r, i) => `<div class="rg-row"><span class="rl-dot" style="background:${ringColor(r.cat)}"></span><span class="rg-name">${CATS[r.cat].icon} ${CATS[r.cat].label}</span>
         <button class="rg-step" data-rg="dec" data-i="${i}" aria-label="Less">−</button><b class="rg-val">${r.goal} pts</b><button class="rg-step" data-rg="inc" data-i="${i}" aria-label="More">+</button>
         <button class="rg-tog ${r.on ? 'on' : ''}" data-rg="tog" data-i="${i}" aria-label="${r.on ? 'Turn off' : 'Turn on'}"></button></div>`).join('')}</div>
-      <p class="muted small">Points per week. The day goal is a seventh of it and the month goal scales with the month. The first 4 rings turned on are the big rings. A ring is behind when it's under the pace for the day, week or month.</p>
+      <p class="muted small">Points per week. The day goal is a seventh of it and the month goal scales with the month. The first 4 rings turned on are the big rings. A ring is behind when it's under the pace for the week or month; days are never behind, and closing a day ring earns +${DAY_RING_BONUS} bonus pts.</p>
     </div>`;
     s.querySelectorAll('[data-rg]').forEach(b => b.onclick = () => {
       const i = Number(b.dataset.i), k = b.dataset.rg;
       if (k === 'dec') goals[i].goal = Math.max(5, goals[i].goal - 5);
       else if (k === 'inc') goals[i].goal = Math.min(500, goals[i].goal + 5);
       else if (k === 'tog') goals[i].on = !goals[i].on;
-      else if (k === 'save') { closeSheet(); upsertItem({ ...prefs(), ringGoals: goals }); toast('Goals saved'); return; }
+      else if (k === 'save') { closeSheet(); upsertItem({ ...prefs(), ringGoals: [...goals, ...(prefs().ringGoals || []).filter(r => !goals.some(g => g.cat === r.cat))] }); toast('Goals saved'); return; }
       draw();
     });
   };
   s.classList.remove('hidden'); draw();
 }
 
+// ── Settings → Categories (v1.27.4) ────────────────────────────────────────
+const CAT_EMOJIS = ['🐶', '🐱', '🌱', '📚', '🎸', '🚲', '👶', '🎨', '🍳', '✈️', '🧘', '🚿', '🛠️', '💊', '🎮', '⌨️', '🎓', '💼', '⚽️', '🎵', '📷', '🧺', '💡', '🚗'];
+const CAT_COLORS = ['#ff375f', '#ff9f0a', '#ffd60a', '#30d158', '#64d2ff', '#0a84ff', '#bf5af2', '#8e8e93'];
+const CAT_GOALS = [[0, 'Off'], [20, '20 pts'], [40, '40 pts'], [60, '60 pts'], [80, '80 pts']];
+const PLACE_CHIPS = [['home', '🏠 Home'], ['desk', '💻 Desk'], ['out', '🚗 Out & about'], ['gym', '🏋️ Gym'], ['store', '🛒 Store']];
+function saveCatPrefs(patch, opts) { upsertItem({ ...prefs(), catPrefs: { ...catPrefsRaw(), ...patch } }, opts); }
+const sharedListsOfCat = k => sharedLists.filter(l => listKind(l) === k);
+function catSetRow(k, c, on, group) {
+  const tasks = items.filter(i => i.cat === k && isOpen(i) && !i.deleted).length;
+  const sub = c.custom ? 'Your category · tap to edit' : !on && tasks ? `${tasks} task${tasks === 1 ? '' : 's'} hidden` : '';
+  return `<div class="swipe reorder-item" data-id="${k}"><div class="cat-row ${on ? '' : 'off'}">
+    <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+    <button class="cat-row-main" ${c.custom ? `data-act="editcat" data-cat="${k}"` : 'disabled'}><span class="cat-e" style="background:color-mix(in srgb, ${ringColor(k)} 18%, transparent)">${c.icon}</span><span class="cat-n">${esc(c.label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>
+    <button class="rg-tog ${on ? 'on' : ''}" data-act="togglecat" data-cat="${k}" aria-label="${on ? 'Hide' : 'Show'} ${esc(c.label)}"></button></div></div>`;
+}
+function viewCategories() {
+  const hid = hiddenCats(), all = allMyCats();
+  const shown = all.filter(([k]) => !hid.has(k)), hidden = all.filter(([k]) => hid.has(k));
+  let h = `<button class="link back" data-tab="settings">‹ Settings</button>
+    <div class="sec-h"><span>Shown</span></div><div class="list reorder-list reorder-on" data-reorder="cats" data-group="shown">${shown.map(([k, c]) => catSetRow(k, c, true)).join('')}</div>`;
+  h += `<div class="sec-h"><span>Hidden</span></div>`;
+  h += hidden.length ? `<div class="list reorder-list reorder-on" data-reorder="cats" data-group="hidden">${hidden.map(([k, c]) => catSetRow(k, c, false)).join('')}</div>` : `<p class="empty small-empty">Nothing hidden.</p>`;
+  h += `<button class="card setrow add-cat" data-act="addcat"><span>＋ Add a category</span></button>
+    <p class="muted small">Hiding a category hides its tasks, lists and ring everywhere; turn it back on and they return. Hiding also leaves any lists in it that others share with you. Built-in categories can't be renamed.</p>`;
+  return h;
+}
+function toggleCategory(k) {
+  const hid = hiddenCats(), c = allMyCats().find(([x]) => x === k)?.[1]; if (!c) return;
+  if (hid.has(k)) { hid.delete(k); saveCatPrefs({ hidden: [...hid] }); toast(`${c.icon} ${c.label} is shown again`); return; }
+  if (Object.keys(CATS).length <= 1) { toast('Keep at least one category'); return; }
+  const leaving = sharedListsOfCat(k);
+  const doHide = async () => {
+    for (const l of leaving) await leaveList(l.id, { quiet: true });
+    const h2 = hiddenCats(); h2.add(k); saveCatPrefs({ hidden: [...h2] });
+    toast(`${c.icon} ${c.label} hidden${leaving.length ? ` · left ${leaving.length} shared list${leaving.length === 1 ? '' : 's'}` : ''}`);
+  };
+  if (!leaving.length) { doHide(); return; }
+  confirmSheet(`Hide ${c.label}?`, `You'll leave ${leaving.length} shared list${leaving.length === 1 ? '' : 's'}: ${leaving.map(l => `“${l.name}”`).join(', ')}. Turning ${c.label} back on doesn't rejoin; you'd need a new invite.`, 'Hide and leave', doHide);
+}
+// small two-button action sheet
+function confirmSheet(title, body, okLabel, onOk, danger = true) {
+  const s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-cs="no"></div>
+  <div class="action-sheet" role="dialog" aria-label="${esc(title)}">
+    <div class="as-group"><div class="as-h"><b>${esc(title)}</b>${esc(body)}</div>
+      <button class="as-btn ${danger ? 'red' : ''}" data-cs="ok">${esc(okLabel)}</button></div>
+    <button class="as-cancel" data-cs="no">Cancel</button></div>`;
+  s.classList.remove('hidden');
+  s.querySelectorAll('[data-cs]').forEach(b => b.onclick = e => { e.stopPropagation(); closeSheet(); if (b.dataset.cs === 'ok') onOk(); else render(); });
+}
+function openCatEditor(id) {
+  const ex = id ? customCats().find(c => c.id === id) : null;
+  const st = ex ? { ...ex, places: [...(ex.places || [])] } : { label: '', icon: CAT_EMOJIS[0], color: CAT_COLORS[6], goal: 40, places: ['home'] };
+  const s = $('#sheet');
+  const draw = () => {
+    s.innerHTML = `<div class="backdrop" data-act="close"></div>
+    <form class="panel" id="catForm">
+      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${ex ? 'Edit category' : 'New category'}</b><button class="link strong">${ex ? 'Save' : 'Add'}</button></div>
+      <div class="cat-big" style="background:color-mix(in srgb, ${st.color} 22%, transparent)">${esc(st.icon)}</div>
+      <input name="label" required value="${esc(st.label)}" placeholder="Name, e.g. Pets" autocomplete="off" maxlength="24">
+      <div class="label">Emoji</div>
+      <div class="emo-grid">${CAT_EMOJIS.map(e => `<button type="button" class="${e === st.icon ? 'on' : ''}" data-emo="${e}">${e}</button>`).join('')}</div>
+      <label>Or type any emoji<input name="emoji" maxlength="8" placeholder="🙂" autocomplete="off"></label>
+      <div class="label">Ring colour</div>
+      <div class="swatches">${CAT_COLORS.map(c => `<button type="button" class="${c === st.color ? 'on' : ''}" data-col="${c}" style="background:${c}" aria-label="Colour"></button>`).join('')}</div>
+      <div class="label">Weekly goal</div>
+      <div class="chips">${CAT_GOALS.map(([v, l]) => `<button type="button" class="pill ${Number(st.goal) === v ? 'on' : ''}" data-goal="${v}">${l}</button>`).join('')}</div>
+      <div class="label">Where can you do it?</div>
+      <div class="chips">${PLACE_CHIPS.map(([v, l]) => `<button type="button" class="pill ${st.places.includes(v) ? 'on' : ''}" data-place="${v}">${l}</button>`).join('')}</div>
+      ${ex ? '<button type="button" class="danger" data-delcat>Delete category</button>' : ''}
+    </form>`;
+    s.classList.remove('hidden');
+    const f = $('#catForm');
+    const keep = () => { st.label = f.label.value; };
+    f.querySelectorAll('[data-emo]').forEach(b => b.onclick = () => { keep(); st.icon = b.dataset.emo; draw(); });
+    f.emoji.oninput = () => { const v = [...new Intl.Segmenter().segment(f.emoji.value.trim())][0]?.segment; if (v && /\p{Extended_Pictographic}/u.test(v)) { keep(); st.icon = v; draw(); } };
+    f.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { keep(); st.color = b.dataset.col; draw(); });
+    f.querySelectorAll('[data-goal]').forEach(b => b.onclick = () => { keep(); st.goal = Number(b.dataset.goal); draw(); });
+    f.querySelectorAll('[data-place]').forEach(b => b.onclick = () => { keep(); const v = b.dataset.place; st.places = st.places.includes(v) ? st.places.filter(x => x !== v) : [...st.places, v]; draw(); });
+    f.querySelector('[data-delcat]')?.addEventListener('click', () => deleteCategory(ex.id));
+    f.onsubmit = e => {
+      e.preventDefault(); const label = f.label.value.trim(); if (!label) return;
+      const def = { id: ex ? ex.id : 'c_' + uid().slice(0, 8), label, icon: st.icon, color: st.color, goal: st.goal, places: st.places };
+      const raw = catPrefsRaw(), custom = (raw.custom || []).filter(c => c.id !== def.id).concat(def);
+      const p = { ...prefs(), catPrefs: { ...raw, custom, order: ex ? (raw.order || []) : [...allMyCats().map(([k]) => k), def.id] } };
+      p.ringGoals = [...(p.ringGoals || []).filter(r => r.cat !== def.id), { cat: def.id, goal: Math.max(5, def.goal || 30), on: def.goal > 0 }];
+      closeSheet(); upsertItem(p); toast(ex ? 'Category saved' : `Added ${def.icon} ${def.label}`);
+    };
+  };
+  draw();
+}
+function deleteCategory(id) {
+  const c = customCats().find(x => x.id === id); if (!c) return;
+  const n = items.filter(i => i.cat === id && !i.deleted).length;
+  confirmSheet(`Delete ${c.label}?`, n ? `Its ${n} task${n === 1 ? '' : 's'} will be hidden for good and won't appear anywhere.` : 'This can\'t be undone.', 'Delete category', async () => {
+    for (const l of sharedListsOfCat(id)) await leaveList(l.id, { quiet: true, noCopy: true });
+    items.filter(i => (i.cat === id || (i.cat === '_list' && i.kind === id)) && !i.deleted).forEach(i => upsertItem({ ...i, deleted: true }, { silent: true }));
+    const raw = catPrefsRaw();
+    saveCatPrefs({ custom: (raw.custom || []).map(x => x.id === id ? { ...x, deleted: true } : x), order: (raw.order || []).filter(k => k !== id), hidden: (raw.hidden || []).filter(k => k !== id) });
+    if (ui.tab === id) ui.tab = 'categories';
+    render(); toast(`Deleted ${c.label}`);
+  });
+}
+
 // ── Activity page ──────────────────────────────────────────────────────────────
+// ── Category page in Activity (v1.27.7): one category's ring, stats and open tasks (read-only) ──
+function viewCatPage(cat) {
+  const kind = ui.catSpan === 'month' ? 'month' : 'week', t = today(), c = CATS[cat];
+  const wk = ringStats('week').find(r => r.cat === cat), mo = ringStats('month').find(r => r.cat === cat), cur = kind === 'month' ? mo : wk;
+  const pct = Math.round(100 * cur.pts / cur.goalSpan), left = cur.left;
+  const pill = !cur.on ? '<span class="rpill">No goal set</span>' : cur.status === 'behind' ? '<span class="rpill rp-behind">A little behind</span>' : statusPill(cur, kind);
+  let h = `<button class="link back" data-act="catpage-back">‹ Activity</button>
+    <div class="card cp-head">${ringsSVG([cur], 76, 11, 0)}<div><h2>${c.icon} ${esc(c.label)}</h2>
+      <p class="muted small">${pct}% of this ${kind}'s goal · ${left ? `${left} day${left === 1 ? '' : 's'} left` : 'last day'}</p>${pill}</div></div>
+    <div class="seg3 seg2" role="tablist">${['week', 'month'].map(k => `<button class="${k === kind ? 'on' : ''}" data-act="catspan" data-v="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
+    <div class="stat-row"><div class="stat"><b>${wk.pts} / ${wk.goalSpan}</b><span>pts this week</span></div><div class="stat"><b>${mo.pts}</b><span>pts this month</span></div><div class="stat"><b>🔥 ${wk.streak}</b><span>week streak</span></div></div>`;
+  const pbd = catPointsByDay(), ptsOn = d => d <= t ? ((pbd[d] || {})[cat] || 0) : null;
+  let bars;
+  if (kind === 'week') { const st = weekStartOf(t); bars = [...Array(7)].map((_, i) => { const d = addDays(st, i); return { v: ptsOn(d), l: parseD(d).toLocaleDateString(undefined, { weekday: 'narrow' }), now: d === t }; }); }
+  else { const sp = spanOf('month', t); bars = []; for (let d = weekStartOf(sp.start), n = 1; d <= sp.end; d = addDays(d, 7), n++) { let v = 0; for (let k = 0; k < 7; k++) { const x = addDays(d, k); if (x >= sp.start && x <= sp.end) v += ptsOn(x) || 0; } bars.push({ v: d <= t ? v : null, l: 'W' + n, now: t >= d && t < addDays(d, 7) }); } }
+  const max = Math.max(1, ...bars.map(b => b.v || 0));
+  h += `<div class="card cp-chart">${bars.map(b => `<div class="cpc"><span class="cpv">${b.v || ''}</span><i style="height:${b.v ? Math.max(6, 70 * b.v / max) : 2}px;background:${b.v ? ringColor(cat) : 'var(--line)'}"></i><span class="${b.now ? 'now' : ''}">${b.l}</span></div>`).join('')}</div>`;
+  const open = items.filter(i => i.cat === cat && isOpen(i) && !hiddenNow(i) && !i.deleted && !othersShared(i)).sort(cmp);
+  h += `<div class="sec-h"><span>Open ${esc(c.label)} tasks</span><span class="sec-count">${open.length}</span></div>`;
+  h += open.length ? `<div class="list">${open.slice(0, 20).map(i => row(i, { readonly: true })).join('')}</div>${open.length > 20 ? `<p class="muted small center">+ ${open.length - 20} more</p>` : ''}` : `<p class="empty small-empty">Nothing open 🎉</p>`;
+  return h + `<button class="primary open-cat" data-tab="${cat}">Open ${esc(c.label)} ›</button>`;
+}
 function viewScore() {
+  if (ui.catPage) { if (CATS[ui.catPage]) return viewCatPage(ui.catPage); ui.catPage = null; }
   const s = scoreStats(), t = today(), pct = Math.max(0, Math.min(100, Math.round(100 * s.today / s.goal)));
   const RR = 52, C = 2 * Math.PI * RR;
   let h = viewRings() + `<div class="sec-h"><span>Daily score</span></div><div class="score-hero card">
@@ -618,13 +789,13 @@ function viewScore() {
        ${lost.map(c => `<div class="log-row late"><span>⏰ ${esc(c.title)} <i>overdue</i></span><b>${c.pts}</b></div>`).join('')}</div>`
     : `<p class="empty small">Check something off to start scoring.</p>`);
   h += `<div class="sec-h"><span>Daily goal</span></div><div class="chips">${[30, 50, 80, 100, 150].map(g => `<button class="pill ${s.goal === g ? 'on' : ''}" data-act="goal" data-v="${g}">${g} pts</button>`).join('')}</div>
-    <p class="muted small how">Each completed task is worth 10 pts, plus +5 for low, +10 for medium, or +15 for high priority. Shopping items are worth 3 pts. Every overdue task costs ${LATE_PENALTY} pts for each day it stays incomplete. Hit your daily goal for a productive day.</p>`;
+    <p class="muted small how">Each completed task is worth 10 pts, plus +5 for low, +10 for medium, or +15 for high priority. Shopping items are worth 3 pts. Every overdue task costs ${LATE_PENALTY} pts for each day it stays incomplete. Closing a category's ring for the day earns +${DAY_RING_BONUS} bonus pts. Hit your daily goal for a productive day.</p>`;
   return h;
 }
 
 // ── Category views ──────────────────────────────────────────────────────────
 function viewCat(cat) {
-  const all = items.filter(i => i.cat === cat && !i.deleted && (cat !== 'household' || !i.hh || i.hh === hh?.id));
+  const all = items.filter(i => i.cat === cat && !i.deleted && !i.hh);
   const open = all.filter(i => isOpen(i) && !hiddenNow(i)).sort(cmp);
   const closed = all.filter(i => !isOpen(i));
   let h = '';
@@ -638,18 +809,18 @@ function viewCat(cat) {
     h += shoppingListsSection();
     h += shoppingTodos(open, closed);
   } else {
-    if (cat === 'general') {   // v1.25.9: lists at the top, loose to-dos below
-      if (ui.openList && listById(ui.openList) && listKind(listById(ui.openList)) === 'general') return listDetailView(listById(ui.openList));
-      h += shoppingListsSection('general');
-      h += `<div class="sec-h"><span>To-dos${open.length ? ` · ${open.length}` : ''}</span><button class="link" data-act="new" data-cat="general">+ Add</button></div>`;
-      if (!open.length) h += `<p class="empty small-empty">Nothing here yet 🎉</p>`;
-    }
+    // v1.25.9 / v1.27.5: lists at the top, loose to-dos below (every category except Daily)
+    if (ui.openList && listById(ui.openList) && listHome(listById(ui.openList)) === cat) return listDetailView(listById(ui.openList));
+    if (cat === 'household') h += householdMovedNote();
+    h += shoppingListsSection(cat);
+    h += `<div class="sec-h"><span>To-dos${open.length ? ` · ${open.length}` : ''}</span><button class="link" data-act="new" data-cat="${cat}">+ Add</button></div>`;
+    if (!open.length) h += `<p class="empty small-empty">Nothing here yet 🎉</p>`;
     if (cat === 'finance') {
       const soon = open.filter(i => i.amount && i.due && daysUntil(i) <= 30).reduce((s, i) => s + Number(i.amount), 0);
       if (soon) h += `<div class="summary"><span>Due in the next 30 days: <b>${money(soon)}</b></span></div>`;
     }
     const now = open.filter(i => !i.due || daysUntil(i) <= 7), later = open.filter(i => i.due && daysUntil(i) > 7);
-    const sect = (t, l) => cat === 'general' ? (l.length ? `${t ? `<div class="sec-h"><span>${esc(t)}</span></div>` : ''}<div class="list">${l.map(i => row(i, { lists: true })).join('')}</div>` : '') : section(t, l);
+    const sect = (t, l) => l.length ? `${t ? `<div class="sec-h"><span>${esc(t)}</span></div>` : ''}<div class="list">${l.map(i => row(i, { lists: true })).join('')}</div>` : '';
     h += sect(later.length ? 'Up next' : '', now) + (later.length ? sect('Later', later) : '');
     if (closed.length) {
       const showing = ui.showDone[cat];
@@ -657,8 +828,7 @@ function viewCat(cat) {
       if (showing) h += `<div class="list">${closed.sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, 40).map(i => row(i)).join('')}</div>`;
     }
   }
-  if (!all.length && cat !== 'shopping' && cat !== 'general' && cat !== '_list') h += `<p class="empty">Nothing here yet. Tap + to add one.</p>`;
-  if (cat === 'household') h += shareCard();   // small, low-key option at the bottom
+  if (!all.length && cat === 'daily') h += `<p class="empty">Nothing here yet. Tap + to add one.</p>`;
   return h;
 }
 const section = (title, list) => list.length ? `${title ? `<div class="sec-h"><span>${esc(title)}</span></div>` : ''}<div class="list">${list.map(i => row(i)).join('')}</div>` : '';
@@ -667,19 +837,23 @@ const section = (title, list) => list.length ? `${title ? `<div class="sec-h"><s
 // A list is a `_list` record holding name, kind, stores and itemIds. Items stay single
 // to-dos, so an item in several lists is one item — checking it checks all.
 // v1.25: `kind` is the category the list belongs to ('shopping' | 'general'); missing = 'shopping'.
-const LIST_KINDS = ['shopping', 'general'];
+// v1.27.5: every category except Daily can hold lists (custom ones too)
+const listKinds = () => Object.keys(CATS).filter(k => k !== 'daily');
 const listKind = l => l?.kind || 'shopping';
+// where a list shows up: its own category, or General for a shared list from a category you don't have
+// (someone else's custom category). Lists from your hidden / deleted categories don't show at all.
+const listHome = l => CATS[listKind(l)] ? listKind(l) : (l.shared && !catKnownToMe(listKind(l)) ? 'general' : null);
 const privateListDefs = () => items.filter(i => i.cat === '_list' && !i.deleted);
 function shoppingLists(kind) {
   const priv = privateListDefs().map(l => ({ ...l, kind: listKind(l), shared: false }));
   const shared = sharedLists.map(l => ({ id: l.id, name: l.name, kind: listKind(l), stores: l.stores || [], shared: true, ownerId: l.ownerId, members: l.members || [], invites: l.invites || [], createdAt: l.createdAt,
-    itemIds: items.filter(i => i.sl === l.id && i.cat === listKind(l) && !i.deleted).map(i => i.id) }));
-  return [...priv, ...shared].filter(l => !kind || l.kind === kind).sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
+    itemIds: items.filter(i => i.sl === l.id && !i.deleted).map(i => i.id) }));
+  return [...priv, ...shared].filter(l => listHome(l) && (!kind || listHome(l) === kind)).sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
 }
 const listById = id => shoppingLists().find(l => l.id === id);
 // hidden = a checked-off repeating item waiting for its next cycle (v1.25.5)
 const listItemsOf = l => (l.shared
-  ? items.filter(i => i.sl === l.id && i.cat === listKind(l) && !i.deleted)
+  ? items.filter(i => i.sl === l.id && !i.deleted)
   : (l.itemIds || []).map(byId).filter(i => i && i.cat === listKind(l) && !i.deleted)).filter(i => !hiddenNow(i));
 function listProgress(l) { const its = listItemsOf(l); const done = its.filter(i => !isOpen(i)).length; return { its, done, total: its.length }; }
 function addListItem(listId, itemId) {
@@ -700,7 +874,7 @@ function removeListItem(listId, itemId) {
   }
 }
 function newShoppingList(name, stores, itemIds, kind = 'shopping') {
-  const l = { id: 'sl-' + uid(), cat: '_list', kind, name: name.trim() || (kind === 'general' ? 'List' : 'Shopping list'), stores: kind === 'shopping' ? (stores || []) : [], itemIds: itemIds || [], createdAt: new Date().toISOString() };
+  const l = { id: 'sl-' + uid(), cat: '_list', kind, name: name.trim() || (kind === 'shopping' ? 'Shopping list' : 'List'), stores: kind === 'shopping' ? (stores || []) : [], itemIds: itemIds || [], createdAt: new Date().toISOString() };
   upsertItem(l); return l;
 }
 
@@ -719,7 +893,7 @@ function shoppingTodos(open, closed) {
 function shoppingListsSection(kind = 'shopping') {
   const all = shoppingLists(kind);
   let h = `<div class="sec-h"><span>Lists</span><button class="link" data-act="newlist" data-kind="${kind}">+ New list</button></div>`;
-  if (!all.length) return h + `<p class="empty small-empty">${kind === 'general' ? 'No lists yet. Group to-dos into a list — e.g. a trip or a project — and share it.' : 'No lists yet. Group items into a list — e.g. a Costco run or a party menu.'}</p>`;
+  if (!all.length) return h + `<p class="empty small-empty">${kind === 'shopping' ? 'No lists yet. Group items into a list — e.g. a Costco run or a party menu.' : kind === 'household' ? 'No lists yet. Make one for a room or a project — share it to do it together.' : 'No lists yet. Group to-dos into a list — e.g. a trip or a project — and share it.'}</p>`;
   const prog = l => listProgress(l), done = l => { const p = prog(l); return p.total > 0 && p.done === p.total; };
   const frac = l => { const p = prog(l); return p.total ? p.done / p.total : 0; };
   // least-complete first, then newest created
@@ -744,8 +918,8 @@ function listCard(l) {
 }
 function listDetailView(l) {
   const { its, done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
-  const kind = listKind(l);
-  let h = `<button class="link back" data-act="backlist">‹ ${CATS[kind].label}</button>
+  const kind = listKind(l), home = listHome(l) || 'general';
+  let h = `<button class="link back" data-act="backlist">‹ ${CATS[home].label}</button>
     <div class="list-detail-h"><h2>${esc(l.name)}</h2><button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="Edit list">⋯</button></div>
     ${(l.stores || []).length ? `<div class="lc-stores">${esc((l.stores || []).join(' · '))}</div>` : ''}
     <div class="summary"><div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div><span>${done} of ${total} checked off${pct >= 100 && total ? ' · all done 🎉' : ''}</span></div>
@@ -812,8 +986,8 @@ function openListSheet(existing, kindArg) {
   const s = $('#sheet');
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
   <form class="panel" id="listForm">
-    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${l ? 'Edit list' : shop ? 'New shopping list' : 'New list'}</b><button class="link strong">${l ? 'Save' : 'Create'}</button></div>
-    <label>Name<input name="name" required value="${esc(l ? l.name : '')}" placeholder="${shop ? 'e.g. Costco run' : 'e.g. Japan trip'}" autocomplete="off"></label>
+    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${l ? 'Edit list' : shop ? 'New shopping list' : `New ${CATS[kind] ? CATS[kind].label : ''} list`}</b><button class="link strong">${l ? 'Save' : 'Create'}</button></div>
+    <label>Name<input name="name" required value="${esc(l ? l.name : '')}" placeholder="${shop ? 'e.g. Costco run' : kind === 'household' ? 'e.g. Our home' : kind === 'gym' ? 'e.g. Push day' : 'e.g. Japan trip'}" autocomplete="off"></label>
     ${shop ? `<div><div class="label">Stores (optional)</div><div class="chips">${stores.map(st => `<label class="pill check-pill"><input type="checkbox" name="stores" value="${esc(st)}" ${sel.has(st) ? 'checked' : ''}>${esc(st)}</label>`).join('')}</div></div>
     <label>Add a store<input name="newstore" placeholder="e.g. Target" autocomplete="off"></label>` : ''}
     ${l ? '<button type="button" class="danger" data-act="deletelist" data-id="' + l.id + '">Delete list</button>' : ''}
@@ -832,12 +1006,12 @@ function openListSheet(existing, kindArg) {
 function openAddToListSheet(l) {
   const inList = new Set(listItemsOf(l).map(i => i.id));
   const kind = listKind(l);
-  const pickable = items.filter(i => i.cat === kind && !i.deleted && isOpen(i) && !hiddenNow(i) && !inList.has(i.id) && !(l.shared && i.sl && i.sl !== l.id) && !(kind === 'general' && i.hh));
+  const pickable = items.filter(i => i.cat === kind && !i.deleted && isOpen(i) && !hiddenNow(i) && !inList.has(i.id) && !(l.shared && i.sl && i.sl !== l.id) && !i.hh);
   const s = $('#sheet');
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
   <form class="panel" id="addToList">
     <div class="panel-h"><button type="button" class="link" data-act="close">Done</button><b>Add to ${esc(l.name)}</b><span></span></div>
-    <label>New item<div class="quick-add-row"><input name="newitem" placeholder="${kind === 'shopping' ? 'e.g. Paper towels' : 'e.g. Book flights'}" autocomplete="off" enterkeyhint="done"><button type="submit" class="add">Add</button></div></label>
+    <label>New item<div class="quick-add-row"><input name="newitem" placeholder="${kind === 'shopping' ? 'e.g. Paper towels' : kind === 'household' ? 'e.g. Clean the bathroom' : 'e.g. Book flights'}" autocomplete="off" enterkeyhint="done"><button type="submit" class="add">Add</button></div></label>
     ${pickable.length ? `<div class="label">Existing todos</div><div class="list">${pickable.map(i => `<div class="pick-row"><span>${esc(i.title)}${i.store ? ` <i class="muted">· ${esc(i.store)}</i>` : ''}</span><button type="button" class="pick-add" data-add="${i.id}" aria-label="Add">+</button></div>`).join('')}</div>` : ''}
   </form>`;
   s.classList.remove('hidden');
@@ -856,65 +1030,138 @@ function openAddToListSheet(l) {
 }
 
 
-// ── Proactive "Now" view ────────────────────────────────────────────────────
-// Rank open tasks by how much they deserve attention right now
-function suggestScore(i) {
-  const du = daysUntil(i); let s = 0;
-  if (du !== null) s += du < 0 ? 60 + Math.min(-du, 10) * 2 : du === 0 ? 40 : du === 1 ? 22 : du <= 3 ? 12 : du <= 7 ? 5 : 0;
+// ── Home (v1.27.2 / v1.27.3 / v1.27.6) ──────────────────────────────────────
+const othersShared = i => (i.hh || i.sl) && i.assignee && i.assignee !== user?.id;   // someone else's shared task
+const mineShared = i => !!i.sl && i.assignee === user?.id;
+// due-date reason chip, coloured by how close the deadline is
+function dueReason(i) {
+  const du = daysUntil(i); if (du === null || i.cat === 'daily') return null;
+  if (du < 0) return ['d0', du === -1 ? 'Overdue' : `Overdue ${-du}d`];
+  if (du === 0) return ['d0', 'Due today'];
+  if (du === 1) return ['d1', 'Due tomorrow'];
+  if (du <= 6) return ['d3', `Due ${parseD(i.due).toLocaleDateString(undefined, { weekday: 'short' })}`];
+  return ['dl', `Due ${fmtDate(i.due)}`];
+}
+// how much a task deserves attention right now, and why (assigned to you weighs most)
+function recommend(i, behind, place) {
+  const du = daysUntil(i), why = []; let s = 0;
+  if (du !== null && i.cat !== 'daily') s += du < 0 ? 60 + Math.min(-du, 10) * 2 : du === 0 ? 40 : du === 1 ? 22 : du <= 3 ? 12 : du <= 7 ? 5 : 0;
+  if (mineShared(i)) { s += 35; why.push(['me', 'Assigned to you']); }
+  const dr = dueReason(i); if (dr) why.push(dr);
+  if (behind?.has(i.cat)) { s += 12; why.push(['cu', `Catch up · ${CATS[i.cat].label}`]); }
   s += ({ high: 30, medium: 15, low: 5 })[i.priority] || 0;
+  if (i.priority === 'high') why.push(['hp', 'High priority']);
   if (i.cat === 'daily') s += 18;
   if (i.pinned) s += 8;
-  if (i.hh && i.assignee === user?.id) s += 6;
-  if (ui.behindCats?.has(i.cat)) s += 8;   // v1.26.1: nudge toward rings that are behind this week
-  return s;
+  if (place?.match(i)) s += 25;
+  return { s, why };
 }
+const suggestScore = i => recommend(i, null, null).s;
+const notNowToday = id => (meta.notNow || {})[id] === today();
 function suggestionsFor(where) {
   const c = CONTEXTS.find(x => x.id === where) || CONTEXTS[0];
-  return items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && !i.deleted
-      && !(i.hh && i.assignee && i.assignee !== user?.id)                    // someone else's shared task
+  return items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && !i.deleted && !othersShared(i)
       && !(i.recur && i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) > 2) // repeating chore not due yet
       && (where === 'store' ? true : i.cat !== 'shopping')                    // shopping only when at a store
       && (!c.match || c.match(i)))
-    // starred (pinned) tasks come first, then by how much they need attention
     .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || suggestScore(b) - suggestScore(a) || cmp(a, b));
 }
-function scoreMini() {
-  const s = scoreStats(), pct = Math.max(0, Math.min(100, Math.round(100 * s.today / s.goal)));
-  return `<button class="score-mini" data-tab="score">
-    <div class="sm-top"><span class="sm-pts"><b class="${s.today < 0 ? 'neg' : ''}">${s.today}</b> / ${s.goal} pts today</span><span class="rate rate-${s.rating.k}">${s.rating.label}</span></div>
-    <div class="bar ${pct >= 100 ? 'done' : ''}"><i style="width:${pct}%"></i></div>
-    <div class="sm-sub">+${s.todayEarned} earned${s.todayLost ? ` · <span class="neg">−${s.todayLost} missed deadlines</span>` : ''}${s.streak ? ` · 🔥 ${s.streak}-day streak` : ''}</div></button>`;
+// ⏰ Due now: overdue, due today, or due tomorrow morning. No points talk here (v1.27.6)
+function attention() {
+  const t = today(), tm = addDays(t, 1);
+  const open = items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && i.cat !== 'daily' && !othersShared(i) && i.due);
+  const overdue = open.filter(i => i.due < t).sort(cmp), dueToday = open.filter(i => i.due === t).sort(cmp);
+  const morning = open.filter(i => i.due === tm && i.dueTime && i.dueTime <= '12:00').sort(cmp);
+  return { overdue, today: dueToday, morning, all: [...overdue, ...dueToday, ...morning] };
 }
 function alertArea() {
   const a = attention(); if (!a.all.length) return '';
   const showAll = ui.showAlerts, list = showAll ? a.all : a.all.slice(0, 4);
-  const parts = [a.overdue.length && `${a.overdue.length} overdue`, a.high.length && `${a.high.length} high priority`].filter(Boolean).join(' · ');
-  return `<div class="alert-area"><div class="alert-h"><span>⚠️ Needs attention</span><span class="alert-count">${parts}</span></div>
+  const parts = [a.overdue.length && `${a.overdue.length} overdue`, a.today.length && `${a.today.length} due today`, a.morning.length && `${a.morning.length} tomorrow morning`].filter(Boolean).join(' · ');
+  return `<div class="alert-area"><div class="alert-h"><span>⏰ Due now</span><span class="alert-count">${parts}</span></div>
     <div class="list">${list.map(i => row(i, { showCat: true })).join('')}</div>
-    ${a.overdue.length ? `<div class="alert-note">Overdue tasks cost ${LATE_PENALTY} pts a day each — you're losing ${a.overdue.length * LATE_PENALTY} pts today.</div>` : ''}
     ${a.all.length > 4 ? `<button class="link alert-more" data-act="alertsall">${showAll ? 'Show less' : `Show all ${a.all.length}`}</button>` : ''}</div>`;
 }
+// compact rings card → Activity (no points)
+function ringsHome(st) {
+  const big = st.filter(r => r.on).slice(0, 4); if (!big.length) return '';
+  const left = diffDays(today(), spanOf('week', today()).end);
+  return `<button class="ring-compact" data-tab="score" aria-label="Open Activity">${ringsSVG(big, 52, 6, 1.5)}
+    <div class="rc-txt"><b>This week · ${left ? `${left} day${left === 1 ? '' : 's'} left` : 'last day'}</b>
+    <div class="rc-dots">${big.map(r => `<span><i style="background:${r.color}"></i>${esc(CATS[r.cat].label)}${r.status === 'done' ? ' ✓' : ''}</span>`).join('')}</div></div><span class="chev">›</span></button>`;
+}
+// Catch up: up to 3 categories behind on this week's goal (gentle, no points)
+function catchUp(st) {
+  const b = st.filter(r => r.on && r.status === 'behind').sort((x, y) => x.pts / x.goalSpan - y.pts / y.goalSpan).slice(0, 3);
+  if (!b.length) return '';
+  return `<div class="catchup"><div class="cu-h">Catch up</div>${b.map(r => `<button class="cu-row" data-act="catpage" data-cat="${r.cat}">${ringsSVG([r], 28, 4.5, 0)}
+    <span class="cu-n">${CATS[r.cat].icon} ${esc(CATS[r.cat].label)}</span><span class="cu-m">${Math.round(100 * r.pts / r.goalSpan)}% this week · ${r.left ? `${r.left} day${r.left === 1 ? '' : 's'} left` : 'last day'}</span><span class="chev">›</span></button>`).join('')}</div>`;
+}
+function placePill() {
+  const c = CONTEXTS.find(x => x.id === ui.where) || CONTEXTS[0];
+  return `<button class="place-pill" data-act="placepick"><span class="pp-ic pp-${c.id}" style="background:${c.grad}"><span>${c.icon}</span></span>${esc(c.pill)}<span class="car">▾</span></button>`;
+}
+// "Still at the gym?" an hour after picking a place; stays until answered
+function placePrompt() {
+  const c = CONTEXTS.find(x => x.id === ui.where);
+  if (!c || c.id === 'all' || !meta.whereAt || Date.now() - meta.whereAt < PLACE_CHECK_MS) return '';
+  if (!meta.promptShownAt) { meta.promptShownAt = Date.now(); persist(); }
+  return `<div class="place-q"><b>${esc(c.q)}</b><p>Your tasks are sorted for ${esc(c.for)}</p>
+    <div class="pq-btns"><button class="pq-yes" data-act="placeyes">Yes</button><button data-act="placeno">No</button></div></div>`;
+}
+function setPlace(id, { undo = true } = {}) {
+  const prev = ui.where; ui.where = id; meta.where = id; meta.whereAt = Date.now(); delete meta.promptShownAt; meta.greet = null; ui.recMore = {};
+  persist(); render(); window.scrollTo(0, 0);
+  const c = CONTEXTS.find(x => x.id === id);
+  if (undo && prev !== id) toast(`Switched to ${c.label}`, () => setPlace(prev, { undo: false }));
+}
+function openPlacePicker(fromPrompt) {
+  const s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-pp="close"></div>
+  <div class="panel place-sheet" role="dialog" aria-label="Where are you?"><h4>${fromPrompt ? 'Where are you now?' : 'Where are you?'}</h4>
+    <p class="muted small center">Tasks you can do there move to the top</p>
+    <div class="place-opts">${CONTEXTS.map(c => { const was = fromPrompt && c.id === ui.where, on = !fromPrompt && c.id === ui.where;
+      return `<button class="place-opt ${on ? 'on' : ''} ${was ? 'was' : ''}" ${was ? 'disabled' : ''} data-pp="${c.id}"><span class="po-ic" style="background:${c.grad}">${c.icon}</span><span class="po-t"><b>${esc(c.label)}</b><small>${was ? 'You were here' : esc(c.sub)}</small></span></button>`; }).join('')}</div></div>`;
+  s.classList.remove('hidden');
+  s.querySelectorAll('[data-pp]').forEach(b => b.onclick = e => {
+    e.stopPropagation(); const v = b.dataset.pp; closeSheet();
+    if (v === 'close') { if (fromPrompt) { meta.whereAt = Date.now(); delete meta.promptShownAt; persist(); } render(); return; }
+    if (v === ui.where) { meta.whereAt = Date.now(); delete meta.promptShownAt; persist(); render(); return; }
+    setPlace(v);
+  });
+}
+function recSection(title, list, key) {
+  if (!list.length) return '';
+  const more = ui.recMore?.[key], shown = list.slice(0, more ? 30 : 3);
+  return `<div class="rec-card"><div class="rec-h"><span>${esc(title)}</span><span class="sec-count">${list.length}</span></div>
+    <div class="list">${shown.map(x => row(x.i, { rec: x.why })).join('')}</div>
+    ${list.length > 3 ? `<button class="link rec-more" data-act="recmore" data-k="${key}">${more ? 'Show less' : `Show ${Math.min(list.length, 30) - 3} more`}</button>` : ''}</div>`;
+}
 function viewNow() {
-  try { ui.behindCats = new Set(ringStats('week').filter(r => r.on && r.status === 'behind').map(r => r.cat)); } catch { ui.behindCats = null; }
+  let st = []; try { st = ringStats('week'); } catch {}
+  const behind = new Set(st.filter(r => r.on && r.status === 'behind').map(r => r.cat));
   const where = ui.where, c = CONTEXTS.find(x => x.id === where) || CONTEXTS[0];
-  let h = ringsHome();
-  h += `<div class="ctx-seg" role="tablist">${CONTEXTS.map(x => `<button role="tab" class="${x.id === where ? 'on' : ''}" data-act="where" data-v="${x.id}"><span>${x.icon}</span>${x.label}</button>`).join('')}</div>`;
-  if (where === 'all') h += alertArea();
+  if (meta.notNow) { const t = today(); for (const k in meta.notNow) if (meta.notNow[k] !== t) delete meta.notNow[k]; }
+  let h = placePill() + placePrompt() + ringsHome(st) + alertArea();
   // v1.25.8: tasks with "Notify me" show in Coming up from their notify date until due
   const alerted = new Set(attention().all.map(i => i.id));
-  const coming = items.filter(i => isComingUp(i) && CATS[i.cat] && !alerted.has(i.id) && !(i.hh && i.assignee && i.assignee !== user?.id)).sort(cmp);
-  if (where === 'all' && coming.length) h += `<div class="coming-area"><div class="coming-h"><span>🔔 Coming up</span><span class="alert-count">${coming.length}</span></div>
+  const coming = items.filter(i => isComingUp(i) && CATS[i.cat] && !alerted.has(i.id) && !othersShared(i)).sort(cmp);
+  if (coming.length) h += `<div class="coming-area"><div class="coming-h"><span>🔔 Coming up</span><span class="alert-count">${coming.length}</span></div>
     <div class="list">${coming.map(i => row(i, { showCat: true, dueIn: true })).join('')}</div></div>`;
-  if (where === 'store') return h + storeSuggestions();
-
-  const shownInAlerts = where === 'all' ? new Set([...attention().all.slice(0, ui.showAlerts ? 999 : 4).map(i => i.id), ...coming.map(i => i.id)]) : new Set();
-  const list = suggestionsFor(where).filter(i => !shownInAlerts.has(i.id));
-  const limit = ui.moreSugg ? 30 : 6;
-  h += `<div class="sec-h"><span>${where === 'all' ? 'Suggested for you' : `Suggested · ${c.label}`}</span>${list.length ? `<span class="sec-count">${list.length}</span>` : ''}</div>`;
-  if (!list.length) return h + `<p class="empty">${where === 'all' ? "You're all caught up 🎉" : `Nothing to do for ${c.label.toLowerCase()} right now 🎉`}</p>`;
-  h += `<div class="list">${list.slice(0, limit).map(i => row(i, { showCat: true })).join('')}</div>`;
-  if (list.length > 6) h += `<button class="link alert-more" data-act="moresugg">${ui.moreSugg ? 'Show fewer' : `Show ${Math.min(list.length, 30) - 6} more`}</button>`;
-  return h;
+  if (where === 'store') return h + storeSuggestions() + catchUp(st);
+  const skip = new Set([...alerted, ...coming.map(i => i.id)]);
+  const place = where === 'all' ? null : c;
+  const scored = items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && !i.deleted && !othersShared(i) && !skip.has(i.id) && !notNowToday(i.id)
+      && !(i.recur && i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) > 2)
+      && i.cat !== 'shopping')
+    .map(i => ({ i, ...recommend(i, behind, place) }))
+    .sort((a, b) => b.s - a.s || cmp(a.i, b.i));
+  if (place) {
+    const here = scored.filter(x => place.match(x.i)), rest = scored.filter(x => !place.match(x.i));
+    h += here.length ? recSection(`Recommended ${c.at}`, here, 'here') : `<p class="empty small-empty">Nothing to do ${esc(c.at)} right now 🎉</p>`;
+    h += recSection('Everything else', rest, 'else');
+  } else h += scored.length ? recSection('Recommended', scored, 'all') : `<p class="empty">You're all caught up 🎉</p>`;
+  return h + catchUp(st);
 }
 function storeSuggestions() {
   const shop = suggestionsFor('store').filter(i => i.cat === 'shopping'), other = suggestionsFor('store').filter(i => i.cat !== 'shopping');
@@ -973,8 +1220,7 @@ function openSheet(it, isNew) {
       <button type="button" class="opt-tile" data-open="schedule"></button>
     </div>
     <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund</label>
-    ${it.sl && user ? `<label data-show="shopping">Assign to<select name="assignee2"><option value="">Anyone</option>${((sharedLists.find(l => l.id === it.sl) || {}).members || []).map(m => `<option value="${m.user_id}" ${it.assignee === m.user_id ? 'selected' : ''}>${m.user_id === user.id ? 'Me' : esc(m.name || m.email)}</option>`).join('')}</select></label>` : ''}
-    ${hh && user ? `<label data-show="household">Assign to<select name="assignee"><option value="">Anyone</option>${hh.members.map(m => `<option value="${m.user_id}" ${it.assignee === m.user_id ? 'selected' : ''}>${m.user_id === user.id ? 'Me' : esc(m.name || m.email)}</option>`).join('')}</select></label>` : ''}
+    ${it.sl && user ? `<label>Assign to<select name="assignee2"><option value="">Anyone</option>${((sharedLists.find(l => l.id === it.sl) || {}).members || []).map(m => `<option value="${m.user_id}" ${it.assignee === m.user_id ? 'selected' : ''}>${m.user_id === user.id ? 'Me' : esc(m.name || m.email)}</option>`).join('')}</select></label>` : ''}
     <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
     <div class="more-opts">
       <div class="two" data-show="shopping"><label>Store<select name="store">${storesInUse().map(st => `<option ${(it.store || 'Groceries') === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}<option value="__new">＋ Add new store…</option></select></label>
@@ -1020,7 +1266,7 @@ function openSheet(it, isNew) {
   const updateTiles = () => {
     const cat = f.cat.value, pri = f.priority.value, due = f.due.value, time = f.time.value, rc = recurFromCode(f.recur.value);
     const tile = k => f.querySelector(`.opt-tile[data-open=${k}]`);
-    const c = CATS[cat], catSet = !isNew || cat !== it.cat || touched.has('cat') || !!parsed.cat;
+    const c = CATS[cat] || BUILTIN_CATS[cat] || { label: 'Shared', icon: '📋' }, catSet = !isNew || cat !== it.cat || touched.has('cat') || !!parsed.cat;
     tile('category').className = 'opt-tile' + (catSet ? ' set' : '');
     tile('category').innerHTML = `<span class="ti">${CAT_ICONS[cat] || c.icon}</span><span class="tv">${c.label}</span>`;
     tile('priority').className = 'opt-tile' + (pri ? ` pri-${pri}` : '');
@@ -1092,7 +1338,8 @@ function openSheet(it, isNew) {
   const baseStore = it.store || 'Groceries';
   const sync = () => {
     if (isNew) {
-      parsed = f.title.value.trim() ? parseEntry(f.title.value, { stores: storesInUse(), members: hh && user ? hh.members.map(m => ({ id: m.user_id, name: m.name || '' })) : [] }) : {};
+      parsed = f.title.value.trim() ? parseEntry(f.title.value, { stores: storesInUse(), members: [] }) : {};
+      if (parsed.cat && !CATS[parsed.cat]) delete parsed.cat;   // v1.27.4: never guess a hidden category
       const cat = touched.has('cat') ? f.cat.value : (parsed.cat || it.cat);
       const d = newItem(cat, '');
       const want = { cat, store: parsed.store || baseStore, refund: parsed.refund, priority: parsed.priority || '',
@@ -1137,21 +1384,14 @@ function openSheet(it, isNew) {
       priority: f.priority.value || null,
       amount: f.amount.value ? Number(f.amount.value) : null,
       ctx: [...f.querySelectorAll('input[name=ctx]:checked')].map(x => x.value) };
-    if (n.sl) n.assignee = (f.elements.assignee2 && f.elements.assignee2.value) || null;
-    else if (n.cat === 'household') n.assignee = f.elements.assignee ? (f.elements.assignee.value || null) : (it.assignee || null);
-    else n.assignee = null;
-    if (it.hh && n.cat !== 'household') {          // moved out of the shared list → remove it there, keep it as your own
-      upsertItem({ ...it, deleted: true }, { silent: true }); n.id = uid(); delete n.hh; delete n.createdBy; n.assignee = null;
-    } else if (n.cat === 'household' && hh && user && !n.hh) {
-      n.hh = hh.id; n.createdBy = n.createdBy || user.id; if (!isNew) n.movedFromPersonal = true;
-    }
+    n.assignee = n.sl ? ((f.elements.assignee2 && f.elements.assignee2.value) || null) : null;
     if (n.cat === 'daily') { n.recur = null; n.due = null; n.dueTime = null; }
     if (n.dueTime && !n.due) n.due = today();
     if (n.recur && !n.due && n.cat !== 'daily') n.due = today();   // v1.25.3: a repeat with no date starts today
     n.notify = n.due && n.cat !== 'daily' && f.notify.value !== '' ? Number(f.notify.value) : null;
     if (isRepeating(n) && n.hideUntil) n.hideUntil = restingUntil(n); else delete n.hideUntil;   // re-time a resting repeat after edits
     closeSheet(); upsertItem(n);
-    if (isNew && n.cat !== ui.tab) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`, null, { tapTo: () => gotoItem(n.id) });
+    if (isNew && n.cat !== ui.tab && CATS[n.cat]) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`, null, { tapTo: () => gotoItem(n.id) });
   };
   f.querySelector('[data-act=delete]')?.addEventListener('click', () => { closeSheet(); removeItem(it.id); });
   if (isNew) setTimeout(() => f.title.focus(), 50);
@@ -1213,7 +1453,16 @@ function renderAvatar() {
 }
 function greeting() {
   const h = new Date().getHours(), name = profileName().split(/\s+/)[0];
-  const part = h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  let part = h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const list = GREETINGS[ui.where];
+  if (list) {   // v1.27.3: a phrase for the place, picked when the place is picked (never the same twice in a row)
+    if (!meta.greet || meta.greet.place !== ui.where || meta.greet.i >= list.length) {
+      const last = meta.greetLast?.[ui.where]; let i = Math.floor(Math.random() * list.length);
+      if (i === last) i = (i + 1) % list.length;
+      meta.greet = { place: ui.where, i }; meta.greetLast = { ...(meta.greetLast || {}), [ui.where]: i }; persist();
+    }
+    part = list[meta.greet.i];
+  }
   return name ? `${part}, ${name}` : part;
 }
 async function saveName(name) {
@@ -1440,19 +1689,19 @@ async function acceptListInvite(inv) {
   const { error } = await sb.from('list_members').insert({ list_id: inv.list_id, name: profileName() || null, email: (user.email || '').toLowerCase() });
   if (error) { toast('Couldn\'t join: ' + error.message); return; }
   await sb.from('list_invites').update({ accepted_at: new Date().toISOString() }).eq('id', inv.id);
-  await loadSharedLists(); await pullSharedLists(); persist(); ui.tab = listKind(sharedLists.find(x => x.id === inv.list_id)); ui.openList = inv.list_id; render(); push();
+  await loadSharedLists(); await pullSharedLists(); persist(); ui.tab = listHome(shoppingLists().find(x => x.id === inv.list_id) || {}) || 'general'; ui.openList = inv.list_id; render(); push();
   toast(`You're now sharing “${inv.list_name || 'the list'}”`);
 }
 async function declineListInvite(inv) { await sb.from('list_invites').delete().eq('id', inv.id); myListInvites = myListInvites.filter(i => i.id !== inv.id); render(); }
 async function cancelListInvite(listId, id) { await sb.from('list_invites').delete().eq('id', id); await loadSharedLists(); render(); openListShareSheet(listById(listId)); }
-async function leaveList(listId) {
+async function leaveList(listId, { quiet = false, noCopy = false } = {}) {
   const l = sharedLists.find(x => x.id === listId); if (!l) return;
-  const copyIds = []; items.filter(i => i.sl === listId && !i.deleted).forEach(i => { const n = { ...i, id: uid() }; delete n.sl; delete n.assignee; delete n.createdBy; delete n.movedFromPersonal; upsertItem(n, { silent: true }); copyIds.push(n.id); });
+  const copyIds = []; if (!noCopy) items.filter(i => i.sl === listId && !i.deleted).forEach(i => { const n = { ...i, id: uid() }; delete n.sl; delete n.assignee; delete n.createdBy; delete n.movedFromPersonal; upsertItem(n, { silent: true }); copyIds.push(n.id); });
   if (copyIds.length) newShoppingList(l.name, l.stores, copyIds, listKind(l));
   items = items.filter(i => i.sl !== listId);
   await sb.from('list_members').delete().eq('list_id', listId).eq('user_id', user.id);
   sharedLists = sharedLists.filter(x => x.id !== listId); meta.sharedLists = sharedLists;
-  persist(); closeSheet(); ui.openList = null; render(); toast('Left the shared list — kept a private copy');
+  persist(); if (quiet) return; closeSheet(); ui.openList = null; render(); toast('Left the shared list — kept a private copy');
 }
 
 // ── Settings / sync UI ──────────────────────────────────────────────────────
@@ -1494,6 +1743,7 @@ function viewSettings() {
   <div class="card"><h3>Backup</h3>
     <p class="muted">Download a copy of everything, or restore from a backup file. Restoring merges with what's here; it never wipes anything.</p>
     <div class="row-btns"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json" data-act="import" hidden></label></div></div>
+  <button class="card setrow" data-tab="categories"><span>Categories</span><span class="muted">${Object.keys(CATS).length} shown ›</span></button>
   <button class="card setrow" data-act="whatsnew"><span>What's new</span><span class="muted">v${APP_VERSION} ›</span></button>
   <p class="muted small center">Life Todo v${APP_VERSION} · data schema v${ITEM_SCHEMA}</p>`;
 }
@@ -1545,13 +1795,26 @@ async function pull() {
   }
   for (const i of map.values()) if (!i.hh && !i.sl && !remote.has(i.id)) dirty.add(i.id);
   items = [...map.values()];
-  await loadHousehold();
-  await pullShared();
+  await retireHousehold();
   await loadSharedLists();
   await pullSharedLists();
   persist(); render();
   if (fromDemo && !openedFromResetLink) { const n = items.filter(i => !i.deleted && CATS[i.cat]).length; ui.tab = 'now'; render(); toast(n ? `Signed in — loaded your ${n} task${n === 1 ? '' : 's'}` : 'Signed in — demo cleared. Tap + to add your first task'); }
   await push();
+}
+// v1.27.1: push any last unsynced edits to the old shared Household (so the server copy is complete),
+// then drop household-shared tasks from this device. They live on in the shared list they were moved into.
+async function retireHousehold() {
+  const left = items.filter(i => i.hh);
+  if (!left.length) return;
+  const unsynced = left.filter(i => dirty.has(i.id) && !i.deleted);
+  if (unsynced.length && sb && user) {
+    const rows = unsynced.map(i => { const d = { ...i }; delete d.hh; delete d.movedFromPersonal; return { household_id: i.hh, id: i.id, data: d, updated_at: i.updatedAt }; });
+    const { error } = await sb.from('shared_items').upsert(rows, { onConflict: 'household_id,id' });
+    if (error) return;   // try again on the next sync rather than lose an edit
+  }
+  left.forEach(i => dirty.delete(i.id));
+  items = items.filter(i => !i.hh);
 }
 async function pullShared() {
   // drop shared tasks from a household you're no longer in
@@ -1620,7 +1883,10 @@ const confirmLeave = () => { try { return confirm('Leave shared Household? You\'
 const confirmLeaveList = () => { try { return confirm('Leave this shared list? You\'ll keep a private copy of its items.'); } catch { return true; } };
 // ── Shared Household list ───────────────────────────────────────────────────
 // One household per person. Household tasks live in shared_items and sync between members.
-let hh = meta.hh || null, myInvites = [], hhChannel = null;
+// v1.27.1: whole-Household sharing is retired — sharing only happens through lists. `hh` stays null;
+// the last known household (meta.hh) is kept only to explain the move once.
+let hh = null, myInvites = [], hhChannel = null;
+const legacyHH = meta.hh || null;
 let sharedLists = meta.sharedLists || [], myListInvites = [], listsChannel = null;
 const memberName = uid => uid === user?.id ? 'You' : (hh?.members.find(m => m.user_id === uid)?.name || 'Someone');
 const memberFirst = m => (m.name || m.email || '').split(/[\s@]/)[0];
@@ -1694,6 +1960,15 @@ async function leaveHousehold() {
   items = items.filter(i => i.hh !== hh.id);
   await sb.from('household_members').delete().eq('household_id', hh.id).eq('user_id', user.id);
   unsubscribeShared(); hh = null; meta.hh = null; persist(); closeSheet(); render(); toast('You left shared Household — you kept a copy of its tasks');
+}
+// one-time note on Household after the move (v1.27.1)
+function householdMovedNote() {
+  if (!legacyHH || meta.hhNoteSeen || !user) return '';
+  const l = shoppingLists('household').find(x => x.shared && x.name === 'Our home') || shoppingLists('household').find(x => x.shared);
+  if (!l) return '';
+  const others = (legacyHH.members || []).filter(m => m.user_id !== user.id).map(memberFirst).filter(Boolean);
+  return `<div class="setup-banner hh-moved"><div class="sb-txt"><b>🏠 Household sharing moved to lists</b><span>The tasks you shared${others.length ? ` with ${esc(others.join(', '))}` : ''} are now in the list “${esc(l.name)}”${others.length ? ', still shared with ' + esc(others.length > 1 ? 'them' : others[0]) : ''}.</span></div>
+    <div class="sb-btns"><button class="primary" data-act="openlist" data-id="${l.id}">Open list</button><button data-act="hhnote">Got it</button></div></div>`;
 }
 function shareCard() {
   if (!user) return `<button class="share-link" data-act="setup">👥 Sign in to share</button>`;
@@ -1934,7 +2209,7 @@ function setupBanner() {
 document.addEventListener('click', async e => {
   if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
   const tab = e.target.closest('[data-tab]');
-  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
+  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; ui.catPage = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#settingsBtn')) { ui.tab = 'settings'; ui.drawer = false; render(); return; }
   if (e.target.closest('#menuBtn') || e.target.closest('#scrim')) { ui.drawer = !ui.drawer && !e.target.closest('#scrim'); render(); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
@@ -1961,6 +2236,10 @@ document.addEventListener('click', async e => {
   else if (act === 'reordermode') { ui.reorderMode = !ui.reorderMode; render(); }
   else if (act === 'ringspan') { ui.ringSpan = a.dataset.v; meta.ringSpan = ui.ringSpan; persist(); render(); }
   else if (act === 'ringgoals') openRingGoals();
+  else if (act === 'catspan') { ui.catSpan = a.dataset.v; render(); }
+  else if (act === 'togglecat') toggleCategory(a.dataset.cat);
+  else if (act === 'addcat') openCatEditor(null);
+  else if (act === 'editcat') openCatEditor(a.dataset.cat);
   else if (act === 'editname') { ui.editingName = true; render(); setTimeout(() => $('.acct-name-edit input')?.focus(), 0); }
   else if (act === 'editavatar') openAvatarEditor();
   else if (act === 'goal') { upsertItem({ ...prefs(), goal: Number(a.dataset.v) }); }
@@ -1969,13 +2248,13 @@ document.addEventListener('click', async e => {
   else if (act === 'remind-test') testReminder();
   else if (act === 'remind-hour') toggleReminderHour(Number(a.dataset.v));
   else if (act === 'new') {
-    if (!a.dataset.cat && LIST_KINDS.includes(ui.tab) && ui.openList && listById(ui.openList)) { openAddToListSheet(listById(ui.openList)); return; }
+    if (!a.dataset.cat && listKinds().includes(ui.tab) && ui.openList && listById(ui.openList)) { openAddToListSheet(listById(ui.openList)); return; }
     const cat = a.dataset.cat || (CATS[ui.tab] ? ui.tab : 'general'); // from Now/Pinned/Activity, unmatched tasks land in General
     ui.drawer = false; render();
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }
   else if (act === 'newlist') openListSheet(null, a.dataset.kind || 'shopping');
-  else if (act === 'openlist') { const k = listKind(listById(a.dataset.id)); ui.nav = 'fwd'; ui.tab = k; ui.openList = a.dataset.id; meta.tab = k; meta.lastCat = k; persist(); render(); window.scrollTo(0, 0); }
+  else if (act === 'openlist') { const k = listHome(listById(a.dataset.id)) || 'general'; ui.nav = 'fwd'; ui.tab = k; ui.openList = a.dataset.id; meta.tab = k; meta.lastCat = k; persist(); render(); window.scrollTo(0, 0); }
   else if (act === 'backlist') { ui.nav = 'back'; ui.openList = null; render(); }
   else if (act === 'editlist') openListSheet(listById(a.dataset.id));
   else if (act === 'deletelist') { const l = listById(a.dataset.id); closeSheet(); if (l) { upsertItem({ ...l, deleted: true }); ui.openList = null; render(); toast(`Deleted list “${l.name}”`, () => upsertItem({ ...l, deleted: false })); } }
@@ -1987,8 +2266,16 @@ document.addEventListener('click', async e => {
   else if (act === 'list-inv-accept') acceptListInvite(myListInvites.find(i => i.id === a.dataset.id));
   else if (act === 'list-inv-decline') declineListInvite(myListInvites.find(i => i.id === a.dataset.id));
   else if (act === 'close') closeSheet();
+  else if (act === 'placepick') openPlacePicker(false);
+  else if (act === 'placeyes') { meta.whereAt = Date.now(); delete meta.promptShownAt; persist(); render(); }
+  else if (act === 'placeno') openPlacePicker(true);
+  else if (act === 'notnow') { const it = byId(id); if (it) { meta.notNow = { ...(meta.notNow || {}), [id]: today() }; persist(); render(); toast(`“${it.title}” hidden until tomorrow`, () => { delete meta.notNow[id]; persist(); render(); }); } }
+  else if (act === 'recmore') { ui.recMore = { ...(ui.recMore || {}), [a.dataset.k]: !ui.recMore?.[a.dataset.k] }; render(); }
+  else if (act === 'catpage') { ui.nav = 'fwd'; ui.tab = 'score'; ui.catPage = a.dataset.cat; ui.drawer = false; render(); window.scrollTo(0, 0); }
+  else if (act === 'catpage-back') { ui.nav = 'back'; ui.catPage = null; render(); window.scrollTo(0, 0); }
   else if (act === 'where') { ui.where = a.dataset.v; ui.moreSugg = false; meta.where = ui.where; persist(); render(); }
   else if (act === 'moresugg') { ui.moreSugg = !ui.moreSugg; render(); }
+  else if (act === 'hhnote') { meta.hhNoteSeen = true; persist(); render(); }
   else if (act === 'togglelists') { ui.listsExpanded = !ui.listsExpanded; render(); }
   else if (act === 'goto') { ui.tab = a.dataset.v; render(); }
   else if (act === 'whatsnew') { closeSheet(); if (ui.tab !== 'whatsnew') ui.prevTab = ui.tab; ui.nav = 'fwd'; ui.tab = 'whatsnew'; ui.drawer = false; render(); window.scrollTo(0, 0); }
@@ -2076,7 +2363,7 @@ document.addEventListener('touchcancel', () => { if (ptr?.active) setPtr(0, { an
 let swipe = null, suppressClick = false;
 const SWIPE_DELETE = 90;
 document.addEventListener('pointerdown', e => {
-  const el = e.target.closest('.swipe .item'); if (!el || e.button > 0) return;
+  const el = e.target.closest('.swipe .item'); if (!el || e.button > 0 || el.closest('.ro')) return;
   swipe = { el, id: el.dataset.id, x: e.clientX, y: e.clientY, dx: 0, active: false };
 });
 document.addEventListener('pointermove', e => {
@@ -2152,6 +2439,11 @@ function reorderEnd() {
   r.el.classList.remove('reorder-dragging');
   document.body.classList.remove('reordering');
   const ids = [...r.cont.children].map(c => c.dataset.id).filter(Boolean);
+  if (r.cont.dataset.reorder === 'cats') {   // v1.27.4: category order (shown and hidden groups keep their own order)
+    const hid = hiddenCats(), rest = allMyCats().map(([k]) => k).filter(k => !ids.includes(k));
+    const order = r.cont.dataset.group === 'hidden' ? [...rest.filter(k => !hid.has(k)), ...ids, ...rest.filter(k => hid.has(k))] : [...ids, ...rest];
+    saveCatPrefs({ order }, { silent: true }); return;
+  }
   const cur = prefs(), key = r.cont.dataset.reorder === 'lists' ? 'pinnedLists' : 'pinnedOrder';
   // persist silently so the in-flight settle animation isn't interrupted by a re-render
   upsertItem({ ...cur, [key]: ids }, { silent: true });
@@ -2168,7 +2460,13 @@ document.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') reo
 document.addEventListener('pointercancel', e => { if (e.pointerType !== 'touch') reorderEnd(); });
 
 document.addEventListener('change', e => { if (e.target.dataset.act === 'import' && e.target.files[0]) importBackup(e.target.files[0]); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); pull(); } });
+// v1.27.3: an unanswered "Still at …?" resets the place to Anywhere the next time the app is opened
+function resetUnansweredPlace(minAgeMs = 0) {
+  if (ui.where !== 'all' && meta.promptShownAt && Date.now() - meta.promptShownAt >= minAgeMs) {
+    ui.where = 'all'; meta.where = 'all'; meta.greet = null; delete meta.promptShownAt; delete meta.whereAt; persist();
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { resetUnansweredPlace(10 * 60 * 1000); render(); pull(); } });
 setInterval(() => { if (!document.hidden) pull(); }, 120000);
 
 // ── Boot ────────────────────────────────────────────────────────────────────
@@ -2187,12 +2485,13 @@ if (authLinkError) {
   if (!hasSession && items.some(i => !i.demo)) stashPersonal();          // signed out → generic demo view
   else if (!hasSession && !items.length && !meta.demoCleared) { seedDemo(); meta.seeded = true; persist(); }
 }
+resetUnansweredPlace();
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // Always check for a new version (bypassing the browser cache), and reload once when it takes over.
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && reg) reg.update?.().catch(() => {}); });
   });
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
 }

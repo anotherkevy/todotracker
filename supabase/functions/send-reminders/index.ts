@@ -64,14 +64,21 @@ function summarize(items: any[], date: string, firstOfDay = true) {
 // deno-lint-ignore no-explicit-any
 async function sendToUser(userId: string, subs: any[], force = false) {
   const { data: rows } = await sb.from("items").select("data").eq("user_id", userId);
-  const items = (rows || []).map((r) => r.data).filter((d) => !d.movedTo);
-  // shared Household tasks: include ones assigned to this person or to no one
-  const { data: mem } = await sb.from("household_members").select("household_id").eq("user_id", userId);
-  const hids = (mem || []).map((m) => m.household_id);
-  if (hids.length) {
-    const { data: shared } = await sb.from("shared_items").select("data").in("household_id", hids);
-    for (const r of shared || []) if (!r.data.assignee || r.data.assignee === userId) items.push(r.data);
+  let items = (rows || []).map((r) => r.data).filter((d) => !d.movedTo);
+  // v1.27: tasks in shared lists the person belongs to, assigned to them or to no one.
+  // (Whole-Household sharing was retired in v1.27; its tasks now live in a shared list.)
+  const { data: mem } = await sb.from("list_members").select("list_id").eq("user_id", userId);
+  const lids = (mem || []).map((m) => m.list_id);
+  if (lids.length) {
+    const { data: shared } = await sb.from("list_items").select("data").in("list_id", lids);
+    const have = new Set(items.map((i) => i.id));
+    for (const r of shared || []) if (r.data && !have.has(r.data.id) && (!r.data.assignee || r.data.assignee === userId)) items.push(r.data);
   }
+  // v1.27.4: categories hidden in Settings → Categories (and deleted custom ones) send no reminders
+  const prefs = items.find((i) => i.id === "prefs")?.catPrefs || {};
+  // deno-lint-ignore no-explicit-any
+  const off = new Set([...(prefs.hidden || []), ...((prefs.custom || []).filter((c: any) => c.deleted).map((c: any) => c.id))]);
+  if (off.size) items = items.filter((i) => !off.has(i.cat));
   let sent = 0;
   for (const s of subs) {
     const now = local(s.tz), first = force || now.hour === Math.min(...((s.hours || []).length ? s.hours : [now.hour]));

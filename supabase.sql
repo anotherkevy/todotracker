@@ -177,3 +177,23 @@ create policy "avatar update own" on storage.objects for update to authenticated
 drop policy if exists "avatar delete own" on storage.objects;
 create policy "avatar delete own" on storage.objects for delete to authenticated
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- ── v1.27 (2026-12-02) ─────────────────────────────────────────────────────
+-- Whole-Household sharing retired: sharing only happens through lists (lists.kind = any category id).
+-- One-time, re-runnable conversion of each shared Household into a shared list "Our home"
+-- (households / household_members / shared_items are kept untouched as a backup).
+insert into public.lists (id, owner_id, name, stores, kind, created_at, updated_at)
+select md5('ourhome-' || h.id::text)::uuid, h.created_by, 'Our home', '[]'::jsonb, 'household', now(), now()
+from public.households h
+on conflict (id) do nothing;
+insert into public.list_members (list_id, user_id, name, email, avatar, joined_at)
+select md5('ourhome-' || m.household_id::text)::uuid, m.user_id, m.name, m.email, m.avatar, m.joined_at
+from public.household_members m
+where not exists (select 1 from public.list_members lm where lm.list_id = md5('ourhome-' || m.household_id::text)::uuid and lm.user_id = m.user_id);
+insert into public.list_items (list_id, id, data, updated_at, updated_by)
+select md5('ourhome-' || s.household_id::text)::uuid, s.id, s.data, s.updated_at, (select created_by from public.households where id = s.household_id)
+from public.shared_items s
+on conflict (list_id, id) do update set data = excluded.data, updated_at = excluded.updated_at
+  where public.list_items.updated_at < excluded.updated_at;
+-- Category settings (hidden, order, custom categories) live in each person's synced prefs record
+-- (items.data.catPrefs); the send-reminders function reads it to skip hidden categories.

@@ -3,6 +3,37 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.27.0',
+    date: '2026-12-02',
+    highlights: [
+      'Recommended tasks on Home, with why each one is picked',
+      'Tell the app where you are — it sorts your tasks for that place',
+      'Lists in every category; sharing now happens through lists',
+      'Hide categories you don\'t use, or add your own',
+      'Tap a ring in Activity to see that category up close',
+    ],
+    changes: [
+      'Home: "Recommended" shows your top tasks with reasons (assigned to you, due soon, a category to catch up on, high priority); tap "Not now" to hide one until tomorrow',
+      'Due chips are coloured by how close the deadline is: red today or overdue, orange tomorrow, yellow this week',
+      'Home: "Due now" lists overdue tasks and anything due today or tomorrow morning',
+      'Home: "Catch up" gently shows up to 3 categories that are behind on this week\'s goal — tap one to see it in Activity',
+      'Pick where you are (Home, At my desk, Out & about, Gym, Store) from the pill under the greeting; tasks you can do there move to the top and the greeting changes',
+      'After an hour the app asks "Still at the gym?" — tap No to pick where you are now',
+      'Lists in every category except Daily: make one, share it, and assign items inside a shared list',
+      'Household is no longer shared as a whole. Your shared Household moved into the shared list "Our home" with the same people, tasks and history',
+      'Settings → Categories: turn categories off, drag to reorder, and add your own with an emoji, name, ring colour, weekly goal and places',
+      'Activity: tap a ring to see that category\'s week, month, streak and open tasks',
+      'Day rings are never "behind" — closing one earns +5 bonus points',
+      'Reminders now include tasks in your shared lists and skip hidden categories',
+    ],
+    shots: [
+      { src: 'whatsnew/1.27.0-home.jpg', caption: 'Recommended on Home' },
+      { src: 'whatsnew/1.27.0-place.jpg', caption: 'Still at the gym?' },
+      { src: 'whatsnew/1.27.0-categories.jpg', caption: 'Categories' },
+      { src: 'whatsnew/1.27.0-catpage.jpg', caption: 'A category in Activity' },
+    ],
+  },
+  {
     version: '1.26.0',
     date: '2026-12-02',
     highlights: [
