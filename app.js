@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.22.3';
+const APP_VERSION = '1.22.4';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -270,7 +270,7 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   const open = isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
   if (it.hh || it.sl) {
-    if (it.assignee) m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''}">👤 ${esc(memberNameAny(it.assignee))}</span>`);
+    if (it.assignee) m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''}">${assigneeAvatar(it.assignee)} ${esc(memberNameAny(it.assignee))}</span>`);
     if (it.createdBy && it.createdBy !== user?.id) m.push(`<span class="by">by ${esc(memberNameAny(it.createdBy))}</span>`);
   }
   if (showCat) m.push(`<span>${CATS[it.cat].icon} ${CATS[it.cat].label}</span>`);
@@ -665,7 +665,8 @@ function suggestionsFor(where) {
       && !(i.recur && i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) > 2) // repeating chore not due yet
       && (where === 'store' ? true : i.cat !== 'shopping')                    // shopping only when at a store
       && (!c.match || c.match(i)))
-    .sort((a, b) => suggestScore(b) - suggestScore(a) || cmp(a, b));
+    // starred (pinned) tasks come first, then by how much they need attention
+    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || suggestScore(b) - suggestScore(a) || cmp(a, b));
 }
 function scoreMini() {
   const s = scoreStats(), pct = Math.max(0, Math.min(100, Math.round(100 * s.today / s.goal)));
@@ -953,6 +954,18 @@ const memberNameAny = uid => {
   const m = all.find(x => x.user_id === uid);
   return m ? (m.name || (m.email || '').split('@')[0] || 'Someone') : 'Someone';
 };
+// the real name/email behind an assignee (not "You"), for initials + color
+const memberFullNameAny = uid => {
+  if (uid === user?.id) return profileName() || (user?.email || '').split('@')[0] || '';
+  const all = [...(hh?.members || []), ...sharedLists.flatMap(l => l.members || [])];
+  const m = all.find(x => x.user_id === uid);
+  return m ? (m.name || m.email || '') : '';
+};
+// small initials avatar used on the assignee chip
+function assigneeAvatar(uid) {
+  const name = memberFullNameAny(uid), seed = name || uid || '';
+  return `<span class="av-xs" style="background:${avatarColor(seed)}">${esc(initialsOf(name))}</span>`;
+}
 function knownCollaborators() {
   const m = new Map();
   (hh?.members || []).forEach(x => { if (x.user_id && x.user_id !== user?.id) m.set(x.user_id, { id: x.user_id, name: x.name, email: x.email }); });
