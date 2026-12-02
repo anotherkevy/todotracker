@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.22.9';
+const APP_VERSION = '1.23.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -354,6 +354,8 @@ function render() {
   else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = banner + viewScore(); }
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = banner + viewPinned(); }
   else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = (ui.tab === 'household' || ui.tab === 'shopping' ? inviteBanner() : '') + banner + viewCat(ui.tab); }
+  // Page-transition slide: forward (into a page) slides left, back slides right.
+  if (ui.nav) { v.classList.remove('view-fwd', 'view-back'); void v.offsetWidth; v.classList.add(ui.nav === 'back' ? 'view-back' : 'view-fwd'); ui.nav = null; }
 }
 
 // ── Pinned ──────────────────────────────────────────────────────────────────
@@ -859,7 +861,7 @@ const closeSheet = () => { $('#sheet').classList.add('hidden'); $('#sheet').inne
 // Jump to a todo (from the "Added to…" toast) and open it for editing
 function gotoItem(id) {
   const cur = byId(id); if (!cur || !CATS[cur.cat]) return;
-  ui.tab = cur.cat; ui.openList = null; ui.drawer = false; meta.tab = ui.tab; persist();
+  ui.nav = 'fwd'; ui.tab = cur.cat; ui.openList = null; ui.drawer = false; meta.tab = ui.tab; persist();
   render(); window.scrollTo(0, 0);
   openSheet({ ...cur }, false);
 }
@@ -1499,7 +1501,7 @@ function setupBanner() {
 document.addEventListener('click', async e => {
   if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
   const tab = e.target.closest('[data-tab]');
-  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
+  if (tab) { ui.nav = tab.dataset.tab === ui.tab ? null : 'fwd'; ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#settingsBtn')) { ui.tab = 'settings'; ui.drawer = false; render(); return; }
   if (e.target.closest('#menuBtn') || e.target.closest('#scrim')) { ui.drawer = !ui.drawer && !e.target.closest('#scrim'); render(); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
@@ -1536,8 +1538,8 @@ document.addEventListener('click', async e => {
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }
   else if (act === 'newlist') openListSheet(null);
-  else if (act === 'openlist') { ui.tab = 'shopping'; ui.openList = a.dataset.id; meta.tab = 'shopping'; meta.lastCat = 'shopping'; persist(); render(); window.scrollTo(0, 0); }
-  else if (act === 'backlist') { ui.openList = null; render(); }
+  else if (act === 'openlist') { ui.nav = 'fwd'; ui.tab = 'shopping'; ui.openList = a.dataset.id; meta.tab = 'shopping'; meta.lastCat = 'shopping'; persist(); render(); window.scrollTo(0, 0); }
+  else if (act === 'backlist') { ui.nav = 'back'; ui.openList = null; render(); }
   else if (act === 'editlist') openListSheet(listById(a.dataset.id));
   else if (act === 'deletelist') { const l = listById(a.dataset.id); closeSheet(); if (l) { upsertItem({ ...l, deleted: true }); ui.openList = null; render(); toast(`Deleted list “${l.name}”`, () => upsertItem({ ...l, deleted: false })); } }
   else if (act === 'addtolist') openAddToListSheet(listById(a.dataset.id));
