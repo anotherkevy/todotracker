@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.22.5';
+const APP_VERSION = '1.22.7';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -161,10 +161,12 @@ function complete(id) {
   const ptsBefore = dayPoints(today());
   upsertItem(n);
   const ptsAfter = dayPoints(today()), gained = ptsAfter - ptsBefore, goal = dailyGoal();
-  let msg = n.recur && n.cat !== 'daily' ? `✓ ${n.title} — next ${fmtDate(n.due)}` : `✓ ${n.title}`;
-  msg += `  +${gained} pts`;
-  if (ptsBefore < goal && ptsAfter >= goal) msg = `🎉 Productive day! ${ptsAfter} pts — goal reached`;
-  toast(msg, () => upsertItem(before));
+  const reached = ptsBefore < goal && ptsAfter >= goal;
+  const nextTxt = n.recur && n.cat !== 'daily' ? ` · next ${fmtDate(n.due)}` : '';
+  const cel = reached
+    ? { icon: '🎉', title: 'Productive day!', sub: `${ptsAfter} pts · goal reached` }
+    : { icon: '✓', title: n.title, sub: `+${gained} pts${nextTxt}` };
+  toast('', () => upsertItem(before), { center: true, ...cel });
 }
 
 // ── Scoring ──────────────────────────────────────────────────────────────────
@@ -246,13 +248,25 @@ function removeItem(id) {
 // ── UI helpers ──────────────────────────────────────────────────────────────
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let toastTimer;
-function toast(msg, undo) {
+let toastTimer, toastHideTimer;
+function toast(msg, undo, opts = {}) {
   const t = $('#toast');
-  t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  clearTimeout(toastTimer); clearTimeout(toastHideTimer);
+  t.className = 'toast' + (opts.center ? ' center' : '');
+  const body = opts.center && opts.title
+    ? `<div class="cel-title">${esc(opts.title)}</div><div class="cel-icon ${opts.icon === '✓' ? 'ok' : ''}">${esc(opts.icon || '✓')}</div>${opts.sub ? `<div class="cel-sub">${esc(opts.sub)}</div>` : ''}`
+    : `<span>${esc(msg)}</span>`;
+  t.innerHTML = body + (undo ? '<button>Undo</button>' : '');
   t.classList.remove('hidden');
-  if (undo) t.querySelector('button').onclick = () => { undo(); t.classList.add('hidden'); };
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 4000);
+  void t.offsetWidth;                 // reflow so the fade-in transition runs
+  t.classList.add('show');
+  if (undo) t.querySelector('button').onclick = () => { undo(); hideToast(); };
+  toastTimer = setTimeout(hideToast, opts.center ? 2400 : 4000);
+}
+function hideToast() {
+  const t = $('#toast'); clearTimeout(toastTimer);
+  t.classList.remove('show');         // fade out, then hide once the transition ends
+  toastHideTimer = setTimeout(() => t.classList.add('hidden'), 260);
 }
 function dueChip(du, time) {
   if (du === null) return '';
@@ -686,8 +700,8 @@ function alertArea() {
 }
 function viewNow() {
   const where = ui.where, c = CONTEXTS.find(x => x.id === where) || CONTEXTS[0];
-  let h = `<div class="ctx-seg" role="tablist">${CONTEXTS.map(x => `<button role="tab" class="${x.id === where ? 'on' : ''}" data-act="where" data-v="${x.id}"><span>${x.icon}</span>${x.label}</button>`).join('')}</div>`;
-  h += scoreMini();
+  let h = scoreMini();
+  h += `<div class="ctx-seg" role="tablist">${CONTEXTS.map(x => `<button role="tab" class="${x.id === where ? 'on' : ''}" data-act="where" data-v="${x.id}"><span>${x.icon}</span>${x.label}</button>`).join('')}</div>`;
   if (where === 'all') h += alertArea();
   if (where === 'store') return h + storeSuggestions();
 
@@ -1649,27 +1663,47 @@ let reorder = null;
 function reorderBegin(target, y) {
   const handle = target.closest && target.closest('.drag-handle'); if (!handle) return false;
   const el = handle.closest('.swipe.reorder-item'); if (!el) return false;
-  reorder = { el, cont: el.parentElement, y };
+  // grab = where the finger sits inside the row, so the row tracks the finger exactly
+  reorder = { el, cont: el.parentElement, grab: y - el.getBoundingClientRect().top };
   swipe = null; ptr = null;
   try { navigator.vibrate && navigator.vibrate(10); } catch {}
   el.classList.add('reorder-dragging'); document.body.classList.add('reordering');
+  moveReorder(y);
   return true;
 }
+// The dragged row follows the finger; displaced rows glide to their new spots (FLIP).
 function moveReorder(y) {
   const el = reorder.el, cont = reorder.cont; if (!cont) return;
+  const follow = () => { el.style.transition = 'none'; el.style.transform = ''; const nat = el.getBoundingClientRect().top; el.style.transform = `translateY(${Math.round((y - reorder.grab) - nat)}px)`; };
+  follow();
+  const mid = (y - reorder.grab) + el.offsetHeight / 2;
   let target = null;
-  for (const s of cont.children) { if (s === el) continue; const sr = s.getBoundingClientRect(); if (y < sr.top + sr.height / 2) { target = s; break; } }
-  if (target) { if (el.nextSibling !== target) cont.insertBefore(el, target); }
-  else if (cont.lastElementChild !== el) cont.appendChild(el);
+  for (const s of cont.children) { if (s === el) continue; const sr = s.getBoundingClientRect(); if (mid < sr.top + sr.height / 2) { target = s; break; } }
+  const willMove = target ? el.nextSibling !== target : cont.lastElementChild !== el;
+  if (!willMove) return;
+  const others = [...cont.children].filter(c => c !== el);
+  const firsts = others.map(c => [c, c.getBoundingClientRect().top]);
+  if (target) cont.insertBefore(el, target); else cont.appendChild(el);
+  follow();                                     // re-anchor under the finger after the DOM move
+  for (const [c, top0] of firsts) {             // animate the rows that shifted
+    const dy = top0 - c.getBoundingClientRect().top;
+    if (!dy) continue;
+    c.style.transition = 'none'; c.style.transform = `translateY(${dy}px)`;
+    requestAnimationFrame(() => { c.style.transition = 'transform .18s cubic-bezier(.2,.8,.2,1)'; c.style.transform = ''; });
+  }
 }
 function reorderEnd() {
   if (!reorder) return;
   const r = reorder; reorder = null;
   suppressClick = true; setTimeout(() => suppressClick = false, 300);
-  r.el.classList.remove('reorder-dragging'); r.el.style.transform = '';
+  // let the lifted row settle into place rather than snapping
+  r.el.style.transition = 'transform .18s cubic-bezier(.2,.8,.2,1)'; r.el.style.transform = '';
+  r.el.classList.remove('reorder-dragging');
   document.body.classList.remove('reordering');
   const ids = [...r.cont.children].map(c => c.dataset.id).filter(Boolean);
-  upsertItem({ ...prefs(), [r.cont.dataset.reorder === 'lists' ? 'pinnedLists' : 'pinnedOrder']: ids });
+  const cur = prefs(), key = r.cont.dataset.reorder === 'lists' ? 'pinnedLists' : 'pinnedOrder';
+  // persist silently so the in-flight settle animation isn't interrupted by a re-render
+  upsertItem({ ...cur, [key]: ids }, { silent: true });
 }
 // Touch (iOS / Android)
 document.addEventListener('touchstart', e => { if (e.touches.length === 1) reorderBegin(e.target, e.touches[0].clientY); }, { passive: true });

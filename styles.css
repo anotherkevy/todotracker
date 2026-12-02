@@ -107,8 +107,24 @@ main { padding: 4px 16px calc(var(--tabh) + env(safe-area-inset-bottom) + 24px);
 
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 14px);
   z-index: 30; background: #1c1c1e; color: #fff; border-radius: 12px; padding: 10px 14px; display: flex; gap: 14px;
-  align-items: center; font-size: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); max-width: 92vw; }
+  align-items: center; font-size: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); max-width: 92vw;
+  opacity: 0; transition: opacity .24s ease, transform .24s ease; }
+.toast.show { opacity: 1; }
 .toast button { border: 0; background: none; color: #64d2ff; font-weight: 600; }
+/* Completion feedback: a larger, squarer, translucent card centered on screen that fades in/out */
+.toast.center { bottom: auto; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(.9);
+  flex-direction: column; gap: 16px; min-width: 190px; max-width: 78vw; padding: 30px 34px; border-radius: 28px;
+  background: rgba(28, 28, 30, .72); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  font-size: 18px; text-align: center; box-shadow: 0 16px 50px rgba(0,0,0,.34); }
+.toast.center.show { transform: translate(-50%, -50%) scale(1); }
+.toast.center { gap: 10px; }
+.toast.center span { font-weight: 600; line-height: 1.3; }
+.cel-title { font-size: 19px; font-weight: 600; line-height: 1.25; }
+.cel-icon { font-size: 50px; line-height: 1; margin: 2px 0; }
+.cel-icon.ok { color: var(--ok); }
+.cel-sub { font-size: 14px; font-weight: 500; opacity: .75; }
+.toast.center button { font-size: 16px; padding: 6px 10px; margin-top: 2px; }
+@media (min-width: 900px) { .toast.center { left: calc(50% + var(--side) / 2); } }
 @keyframes up { from { transform: translateY(100%); } }
 @keyframes fade { from { opacity: 0; } }
 
