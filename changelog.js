@@ -3,6 +3,22 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.32.0',
+    date: '2026-12-02',
+    highlights: [
+      'Swipe to unpin works while editing the order on Pinned',
+      'Swipes are steadier: a short swipe always stops at the red pill',
+    ],
+    changes: [
+      'Pinned: while editing the order, swipe left on a category, list or task to unpin it. Drag the ≡ handle to reorder as before',
+      'A swipe now has to go most of the way across (and at least about half the phone\'s width) before it acts straight away, so the smaller category cards no longer unpin on a normal swipe',
+      'The open red pill stays put through tiny scroll movements (like the iPhone address bar), and closes when you actually scroll',
+    ],
+    shots: [
+      { src: 'whatsnew/1.32.0-edit.jpg', caption: 'Swipe while editing' },
+    ],
+  },
+  {
     version: '1.31.0',
     date: '2026-12-02',
     highlights: [

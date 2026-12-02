@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.31.0';
+const APP_VERSION = '1.32.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -588,7 +588,7 @@ function viewPinned() {
 }
 function pinnedListReorderRow(l) {
   const { done, total } = listProgress(l), home = listHome(l) || 'general';
-  return `<div class="swipe reorder-item" data-id="${l.id}"><div class="item list-row">
+  return `<div class="swipe reorder-item" data-id="${l.id}" data-swipe="unpin" data-kind="list">${swipeBg('Unpin')}<div class="item list-row">
     <span class="list-ic">${CATS[home]?.ic || '📋'}</span>
     <div class="body"><div class="t">${esc(l.name)}</div><div class="m"><span>${done}/${total}</span></div></div>
     <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></div></div>`;
@@ -596,7 +596,7 @@ function pinnedListReorderRow(l) {
 // A pinned list rendered as a draggable row (reorder mode)
 function listReorderRow(k) {
   const n = items.filter(i => i.cat === k && isOpen(i)).length;
-  return `<div class="swipe reorder-item" data-id="${k}"><div class="item list-row">
+  return `<div class="swipe reorder-item" data-id="${k}" data-swipe="unpin" data-kind="cat">${swipeBg('Unpin')}<div class="item list-row">
     <span class="list-ic">${CATS[k].ic}</span>
     <div class="body"><div class="t">${CATS[k].label}</div><div class="m"><span>${n} open</span></div></div>
     <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></div></div>`;
@@ -2691,7 +2691,9 @@ document.addEventListener('touchcancel', () => { if (gest?.active) { gest.dx = 0
 // Short swipe: the row stays open with a red pill (tap it to act, tap anywhere else to close).
 // Long swipe (past ~55% of the row): acts straight away. On Pinned the action is "unpin"; elsewhere "delete".
 let swipe = null, suppressClick = false, swOpen = null;
-const SW_OPEN = 100, SW_MIN = 60;
+const SW_OPEN = 100, SW_MIN = 60, SW_LONG_MIN = 200;
+// v1.32.3: a long swipe must cross 55% of the row AND at least 200px, so narrow cards don't act on a normal swipe
+const isLongSwipe = (dx, el) => -dx > Math.max(el.offsetWidth * 0.55, SW_LONG_MIN);
 const swItemOf = t => t.closest('.swipe > .sw-item, .swipe > .item');
 function closeSwipe(anim = true) {
   if (!swOpen) return; const el = swOpen.el; swOpen = null;
@@ -2714,7 +2716,7 @@ function unpinThing(kind, id) {
 }
 document.addEventListener('pointerdown', e => {
   if (swOpen && !e.target.closest('[data-swipe-go]')) { closeSwipe(); swOpen = null; suppressClick = true; setTimeout(() => suppressClick = false, 300); return; }
-  const el = swItemOf(e.target); if (!el || e.button > 0 || el.parentElement.classList.contains('ro') || ui.reorderMode && el.closest('.reorder-on')) return;
+  const el = swItemOf(e.target); if (!el || e.button > 0 || el.parentElement.classList.contains('ro') || e.target.closest('.drag-handle')) return;  // v1.32.1: swipe works in edit mode too, except from the ≡ handle
   swipe = { el, x: e.clientX, y: e.clientY, dx: 0, base: swOpen?.el === el ? -SW_OPEN : 0, active: false };
 });
 document.addEventListener('pointermove', e => {
@@ -2727,21 +2729,22 @@ document.addEventListener('pointermove', e => {
   }
   swipe.dx = Math.min(0, swipe.base + dx);
   swipe.el.style.transform = `translateX(${swipe.dx}px)`;
-  swipe.el.parentElement.classList.toggle('armed', -swipe.dx > swipe.el.offsetWidth * 0.55);
+  swipe.el.parentElement.classList.toggle('armed', isLongSwipe(swipe.dx, swipe.el));
 });
 const endSwipe = () => {
   if (!swipe) return; const s = swipe; swipe = null;
   if (!s.active) return;
   suppressClick = true; setTimeout(() => suppressClick = false, 300);
   const w = s.el.parentElement; s.el.style.transition = ''; w.classList.remove('armed');
-  if (-s.dx > s.el.offsetWidth * 0.55) swipeAct(w);
-  else if (-s.dx > SW_MIN) { if (swOpen && swOpen.el !== s.el) closeSwipe(); s.el.style.transform = `translateX(${-SW_OPEN}px)`; w.classList.add('open'); swOpen = { el: s.el }; }
+  if (isLongSwipe(s.dx, s.el)) swipeAct(w);
+  else if (-s.dx > SW_MIN) { if (swOpen && swOpen.el !== s.el) closeSwipe(); s.el.style.transform = `translateX(${-SW_OPEN}px)`; w.classList.add('open'); swOpen = { el: s.el, y: window.scrollY }; }
   else { s.el.style.transform = ''; if (swOpen?.el === s.el) swOpen = null; setTimeout(() => w.classList.remove('swiping', 'open'), 200); }
 };
 document.addEventListener('pointerup', endSwipe);
 document.addEventListener('pointercancel', endSwipe);
 document.addEventListener('click', e => { const go = e.target.closest('[data-swipe-go]'); if (!go) return; e.preventDefault(); e.stopPropagation(); swipeAct(go.closest('.swipe')); }, true);
-document.addEventListener('scroll', () => { if (swOpen) closeSwipe(); }, { passive: true });
+// v1.32.2: ignore tiny scrolls (iPhone address bar / rubber-band); close once the page really moves
+document.addEventListener('scroll', () => { if (swOpen && Math.abs(window.scrollY - (swOpen.y ?? window.scrollY)) > 10) closeSwipe(); }, { passive: true });
 
 // ── Reorder pinned tasks via a drag handle (tap "Reorder" to show handles) ──
 // Long-press was unreliable on iOS (it triggers text selection / the callout
