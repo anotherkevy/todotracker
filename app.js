@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.22.7';
+const APP_VERSION = '1.22.8';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -260,7 +260,8 @@ function toast(msg, undo, opts = {}) {
   t.classList.remove('hidden');
   void t.offsetWidth;                 // reflow so the fade-in transition runs
   t.classList.add('show');
-  if (undo) t.querySelector('button').onclick = () => { undo(); hideToast(); };
+  if (undo) t.querySelector('button').onclick = e => { e.stopPropagation(); undo(); hideToast(); };
+  t.onclick = e => { if (!e.target.closest('button')) hideToast(); };   // tap anywhere else to dismiss
   toastTimer = setTimeout(hideToast, opts.center ? 2400 : 4000);
 }
 function hideToast() {
