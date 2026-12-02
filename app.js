@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.22.1';
+const APP_VERSION = '1.22.2';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -284,13 +284,17 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   if (it.priority) m.unshift(`<span class="chip pchip-${it.priority}">${PRIORITIES.find(p => p[0] === it.priority)[1]}</span>`);
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
   const meta = m.filter(Boolean).join('');
+  const tail = reorder
+    ? `<span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`
+    : inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>`
+    : `<button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Unpin' : 'Pin'}">${it.pinned ? '★' : '☆'}</button>`;
   return `<div class="swipe ${reorder ? 'reorder-item' : ''}" data-id="${it.id}"><div class="swipe-bg">Delete</div><div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
     <button class="check" data-act="toggle" aria-label="${open ? 'Complete' : 'Undo'}">${open ? '' : '✓'}</button>
     <div class="body" data-act="edit">
       <div class="t">${esc(it.title)}</div>
       ${meta ? `<div class="m">${meta}</div>` : ''}
       ${it.notes ? `<div class="n">${esc(it.notes)}</div>` : ''}
-    </div>${inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>` : `<button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Unpin' : 'Pin'}">${it.pinned ? '★' : '☆'}</button>`}</div></div>`;
+    </div>${tail}</div></div>`;
 }
 const cmp = (a, b) => {
   const da = (a.due || '9999') + (a.dueTime || '99'), db = (b.due || '9999') + (b.dueTime || '99');
@@ -355,10 +359,12 @@ function viewPinned() {
       return `<button class="pin-card" data-tab="${k}"><span class="ic">${CATS[k].icon}</span><b>${CATS[k].label}</b><span>${n} open</span></button>`;
     }).join('')}</div>`;
   }
+  const canReorder = open.length > 1;
+  if (!canReorder) ui.reorderMode = false;
   if (open.length || closed.length) {
-    h += `<div class="sec-h"><span>Tasks</span>${open.length > 1 ? '<span class="muted small">hold &amp; drag to reorder</span>' : ''}</div>`;
-    if (open.length) h += `<div class="list reorder-list">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: true })).join('')}</div>`;
-    if (closed.length) h += `<div class="list">${closed.map(i => row(i, { showCat: true })).join('')}</div>`;
+    h += `<div class="sec-h"><span>Tasks</span>${canReorder ? `<button class="link" data-act="reordermode">${ui.reorderMode ? 'Done' : 'Reorder'}</button>` : ''}</div>`;
+    if (open.length) h += `<div class="list reorder-list ${ui.reorderMode ? 'reorder-on' : ''}">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: ui.reorderMode })).join('')}</div>`;
+    if (closed.length && !ui.reorderMode) h += `<div class="list">${closed.map(i => row(i, { showCat: true })).join('')}</div>`;
   }
   if (!h) h = `<p class="empty">Nothing pinned yet.<br><span class="small">Tap ☆ on any task, or ☆ at the top of a list, to pin it here.</span></p>`;
   return h;
@@ -1454,6 +1460,7 @@ document.addEventListener('click', async e => {
   else if (act === 'forgot-resend') { await sendRecovery(ui.forgotEmail); if (ui.forgot === 'code') toast('Reset email sent again'); }
   else if (act === 'changepw') openNewPasswordSheet(false);
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
+  else if (act === 'reordermode') { ui.reorderMode = !ui.reorderMode; render(); }
   else if (act === 'goal') { upsertItem({ ...prefs(), goal: Number(a.dataset.v) }); }
   else if (act === 'remind-on') enableReminders();
   else if (act === 'remind-off') disableReminders();
@@ -1594,32 +1601,19 @@ const endSwipe = () => {
 document.addEventListener('pointerup', endSwipe);
 document.addEventListener('pointercancel', endSwipe);
 
-// ── Long-press to reorder pinned tasks ──────────────────────────────────────
-// iOS Safari fires pointercancel the moment it suspects a scroll, which killed
-// the long-press timer before it could arm — so touch uses touch events (and we
-// preventDefault only once armed, which stops the page scrolling mid-drag).
-// Mouse/desktop keeps using pointer events.
-let reorder = null, reorderTimer = null;
-function reorderStart(target, x, y) {
-  if (ui.tab !== 'pinned') return;
-  const el = target.closest && target.closest('.swipe.reorder-item'); if (!el) return;
-  if (target.closest('.check') || target.closest('.star') || target.closest('.rm-list')) return;
-  clearTimeout(reorderTimer);
-  reorder = { el, x, y, armed: false };
-  reorderTimer = setTimeout(() => armReorder(y), 300);
-}
-function armReorder(y) {
-  if (!reorder) return;
-  reorder.armed = true; swipe = null; ptr = null;
-  try { navigator.vibrate && navigator.vibrate(8); } catch {}
-  reorder.cont = reorder.el.parentElement; reorder.y = y;
-  reorder.el.classList.add('reorder-dragging'); document.body.classList.add('reordering');
-}
-// returns true once the drag is armed (so the caller can block scrolling)
-function reorderMove(x, y) {
-  if (!reorder) return false;
-  if (!reorder.armed) { if (Math.abs(y - reorder.y) > 8 || Math.abs(x - reorder.x) > 8) { clearTimeout(reorderTimer); reorder = null; } return false; }
-  moveReorder(y); return true;
+// ── Reorder pinned tasks via a drag handle (tap "Reorder" to show handles) ──
+// Long-press was unreliable on iOS (it triggers text selection / the callout
+// menu before a drag can start), so dragging begins from an explicit handle:
+// no delay, and the handle's touch-action:none stops the page from scrolling.
+let reorder = null;
+function reorderBegin(target, y) {
+  const handle = target.closest && target.closest('.drag-handle'); if (!handle) return false;
+  const el = handle.closest('.swipe.reorder-item'); if (!el) return false;
+  reorder = { el, cont: el.parentElement, y };
+  swipe = null; ptr = null;
+  try { navigator.vibrate && navigator.vibrate(10); } catch {}
+  el.classList.add('reorder-dragging'); document.body.classList.add('reordering');
+  return true;
 }
 function moveReorder(y) {
   const el = reorder.el, cont = reorder.cont; if (!cont) return;
@@ -1629,9 +1623,8 @@ function moveReorder(y) {
   else if (cont.lastElementChild !== el) cont.appendChild(el);
 }
 function reorderEnd() {
-  if (!reorder) return; clearTimeout(reorderTimer);
+  if (!reorder) return;
   const r = reorder; reorder = null;
-  if (!r.armed) return;
   suppressClick = true; setTimeout(() => suppressClick = false, 300);
   r.el.classList.remove('reorder-dragging'); r.el.style.transform = '';
   document.body.classList.remove('reordering');
@@ -1639,13 +1632,13 @@ function reorderEnd() {
   upsertItem({ ...prefs(), pinnedOrder: ids });
 }
 // Touch (iOS / Android)
-document.addEventListener('touchstart', e => { if (e.touches.length === 1) reorderStart(e.target, e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
-document.addEventListener('touchmove', e => { if (reorder) { const t = e.touches[0]; if (reorderMove(t.clientX, t.clientY)) e.preventDefault(); } }, { passive: false });
+document.addEventListener('touchstart', e => { if (e.touches.length === 1) reorderBegin(e.target, e.touches[0].clientY); }, { passive: true });
+document.addEventListener('touchmove', e => { if (reorder) { e.preventDefault(); moveReorder(e.touches[0].clientY); } }, { passive: false });
 document.addEventListener('touchend', reorderEnd);
 document.addEventListener('touchcancel', reorderEnd);
-// Mouse / pen (desktop) — touch is handled above, so skip it here
-document.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch' && e.button === 0) reorderStart(e.target, e.clientX, e.clientY); });
-document.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') reorderMove(e.clientX, e.clientY); });
+// Mouse / pen (desktop)
+document.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch' && e.button === 0) reorderBegin(e.target, e.clientY); });
+document.addEventListener('pointermove', e => { if (e.pointerType !== 'touch' && reorder) moveReorder(e.clientY); });
 document.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') reorderEnd(); });
 document.addEventListener('pointercancel', e => { if (e.pointerType !== 'touch') reorderEnd(); });
 

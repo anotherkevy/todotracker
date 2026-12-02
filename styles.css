@@ -454,9 +454,17 @@ html, body { overscroll-behavior-y: none; }
 .av-sm { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 12px; }
 .danger-sm { flex: none; border: 0; background: color-mix(in srgb, var(--bad) 13%, transparent); color: var(--bad); border-radius: 8px; padding: 7px 13px; font-size: 14px; font-weight: 600; margin-right: 2px; }
 
-/* v1.22: long-press reorder on Pinned */
+/* v1.22: reorder pinned tasks with a drag handle (tap "Reorder") */
 .reorder-item .item { transition: transform .12s ease, box-shadow .12s ease; }
 .reorder-item.reorder-dragging { position: relative; z-index: 6; }
 .reorder-item.reorder-dragging .item { box-shadow: 0 10px 28px rgba(0,0,0,.2); background: var(--card); }
-body.reordering { touch-action: none; -webkit-user-select: none; user-select: none; }
+body.reordering { -webkit-user-select: none; user-select: none; }
 body.reordering .tabs, body.reordering #fab { opacity: .4; pointer-events: none; }
+/* reorder mode: handles shown, rows not swipeable / editable, no text selection */
+.reorder-on { -webkit-user-select: none; user-select: none; }
+.reorder-on .body { pointer-events: none; }
+.reorder-on .item { padding-right: 6px; }
+.drag-handle { flex: none; display: grid; place-items: center; width: 40px; align-self: stretch; color: var(--muted);
+  touch-action: none; -webkit-user-select: none; user-select: none; cursor: grab; -webkit-touch-callout: none; }
+.drag-handle:active { cursor: grabbing; color: var(--text); }
+.drag-handle svg { pointer-events: none; }
