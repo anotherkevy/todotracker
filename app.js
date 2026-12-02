@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.14.1';
+const APP_VERSION = '1.15.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -95,7 +95,7 @@ function upsertItem(it, { silent } = {}) {
 }
 function newItem(cat, title, extra = {}) {
   const c = CATS[cat];
-  const d = cat === 'shopping' ? { store: 'Groceries' } : cat === 'household' ? { recur: { n: 1, unit: 'week' }, due: today() } : {};
+  const d = cat === 'shopping' ? { store: 'Groceries' } : {};   // no default due date or repeat — only what you specify
   return { id: uid(), v: ITEM_SCHEMA, cat, title, notes: '', ctx: [...c.ctx], mins: c.mins || null,
     priority: null, due: null, recur: null, createdAt: new Date().toISOString(), ...d, ...extra };
 }
@@ -629,7 +629,6 @@ function openSheet(it, isNew) {
     }
     if (n.cat === 'daily') { n.recur = null; n.due = null; n.dueTime = null; }
     if (n.cat === 'shopping') n.recur = null;
-    if (n.recur && !n.due) n.due = today();
     if (n.dueTime && !n.due) n.due = today();
     closeSheet(); upsertItem(n);
     if (isNew && n.cat !== ui.tab) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`);

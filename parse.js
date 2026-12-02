@@ -33,13 +33,17 @@ const RULES = [
     any: /\b(muok|gym|work ?out|muay ?thai|climbing|bouldering|rock climbing|yoga|pilates|spin class|boxing|kickboxing|bjj|jiu.?jitsu|judo|karate|mma|sparring|crossfit|lifting|weights|leg day|cardio|hiit|barre|swim(ming)?|running|jog(ging)?|5k|10k|marathon|tennis|pickleball|basketball|soccer|volleyball|climbing gym|dojo|personal trainer|pt session|fitness class)\b/i },
   { cat: 'finance', start: /^(pay|transfer|deposit|invest|rebalance|budget|file|reimburse|venmo|zelle|refinance|contribute|cancel subscription)\b/i,
     any: /\b(bills?|rent|mortgage|tax(es)?|401\s?k|ira|roth|hsa|fsa|invest(ment)?s?|rebalance|stocks?|portfolio|brokerage|budget|expenses?|reimburse(ment)?|venmo|zelle|paypal|credit card|bank|insurance|premium|invoice|paycheck|payroll|savings|loan|statement|subscription)\b/i },
-  { cat: 'household', start: /^(clean|vacuum|wash|mop|dust|sweep|tidy|organize|declutter|fold|iron|mow|water|weed|fix|repair|replace|change|take out|empty|unload|load|scrub|wipe|make the bed|cook|meal prep|defrost|descale|hang)\b/i,
+  { cat: 'household', start: /^(clean|vacuum|wash|mop|dust|sweep|tidy|organize|declutter|fold|iron|mow|water|weed|fix|repair|replace|change|take out|empty|unload|load|scrub|wipe|make the bed|cook|meal prep|defrost|descale|hang|set ?up|install|assemble|mount|build|paint|caulk|seal|unclog|plunge|restock|put away|unpack|rearrange|move the|childproof|program|reset the|rekey|lubricate|oil the|trim|prune|rake|shovel|sanitize|disinfect|deep clean|steam|launder|re-?pot|feed the (cat|dog|fish)|walk the dog|clean up|pick up (the )?(toys|clothes|room))\b/i,
     any: /\b(laundry|dishes|dishwasher|vacuum|trash|garbage|recycling|bathroom|toilet|shower|kitchen|fridge|freezer|oven|stove|microwave|bedroom|closet|garage|yard|lawn|plants|sheets|bedding|windows|floors?|counter ?tops?|counters|gutters|filter|smoke detector|lightbulb|furnace|ac unit|sink|drain)\b/i },
   { cat: 'desk', start: /^(email|e-mail|reply|respond|write|draft|update|research|apply|submit|fill out|review|schedule|book|plan|print|scan|back ?up|sign up|register|renew|unsubscribe|read|study|learn|code|design|edit|send|message|slack|zoom|follow up|look up|google|compare|order online|download|upload)\b/i,
     any: /\b(email|e-mail|inbox|resume|cv|cover letter|spreadsheet|slides|deck|report|proposal|document|doc|online|website|laptop|computer|zoom|form|application|password|backup|photos|calendar|newsletter|portal|account)\b/i },
   { cat: 'errands', start: /^(pick up|drop off|drop|mail|ship|post|return library|get (a )?haircut|go to|visit|take .* to)\b/i,
     any: /\b(dmv|post office|usps|ups|fedex|pharmacy|prescription|dry ?clean(ing|ers)?|tailor|haircut|barber|salon|car ?wash|oil change|car service|tires?|smog|mechanic|dentist|doctor|dr\.?|vet|clinic|appointment|library|bank branch|notary|passport|license|registration)\b/i },
 ];
+
+// Places/rooms that mean "this is a household task"
+const HOME_PLACE = /\b(?:at|around|in|for|inside|outside)\s+(?:the\s+|my\s+|our\s+)?(?:home(?!\s*depot)|house|apartment|apt|condo|place|flat|townhouse)\b|\b(?:around the house|at home(?!\s*depot)|home stuff|house chores?|household)\b/i;
+const HOME_ROOM = /\b(kitchen|bathroom|bath|bedroom|living room|dining room|family room|guest room|nursery|office closet|closet|garage|yard|backyard|front yard|patio|balcony|deck|porch|driveway|basement|attic|laundry room|hallway|hall closet|pantry|fridge|freezer|garden|lawn|roof|gutters?|fence|carpet|rug|couch|sofa|mattress|bed sheets|curtains|blinds|windows?|walls?|ceiling|floors?|faucet|toilet|shower|tub|sink|drain|dishwasher|washer|dryer|oven|stove|microwave|thermostat|smoke (alarm|detector)|door ?lock|lock|locks|doorbell|wifi router|router|light ?bulbs?|lights|outlets?|furniture|shelves|shelf|bookshelf|tv mount)\b/i;
 
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -166,12 +170,20 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
     out.due = ymd(at > now ? today : addDays(today, 1));
   }
 
+  // 6b. Home location ("at home", "around the house", "in the kitchen" keeps the room in the title)
+  take(/\s+(?:at|around|in|inside)\s+(?:the\s+|my\s+|our\s+)?(?:home(?!\s*depot)|house|apartment|apt|condo|place|flat)\b|\s+around the house\b/i, () => { out.atHome = true; });
+  if (HOME_PLACE.test(s)) out.atHome = true;
+
   // 7. Store
   const fuzzy = x => esc(x).replace(/'/g, "'?").replace(/([^'])s$/i, "$1'?s");
   const storePats = [...stores.filter(x => !STORES.some(([, n]) => n === x)).map(x => [fuzzy(x), x]), ...STORES];
   for (const [pat, name] of storePats) {
     const re = new RegExp(`(?:(?:\\b(?:at|from|on|via|to|in|through)|@)\\s*(?:the\\s+)?)?\\b(?:${pat})(?:\\s+(?:store|run|order))?(?=\\s|$|[,.!])`, 'i');
-    if (re.test(s)) { out.store = name; s = s.replace(re, ' '); break; }
+    const hit = s.match(re); if (!hit) continue;
+    // a bare brand after a household verb ("assemble IKEA dresser") isn't a shopping trip
+    const prep = /^\s*(?:at|from|on|via|to|in|through|@)/i.test(hit[0]);
+    if (!prep && RULES.find(r => r.cat === 'household').start.test(s.trim())) break;
+    out.store = name; s = s.replace(re, ' '); break;
   }
 
   // 8. Refund / return
@@ -191,7 +203,8 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
       // score each list: a leading verb counts 2, a keyword anywhere 1 (finance keywords count 2 — money words are a strong signal)
       let best = null, bestScore = 0;
       for (const r of RULES) {
-        const sc = (r.start.test(body) ? 2 : 0) + (r.any.test(body) ? (r.cat === 'finance' ? 2 : 1) : 0);
+        let sc = (r.start.test(body) ? 2 : 0) + (r.any.test(body) ? (r.cat === 'finance' ? 2 : 1) : 0);
+        if (r.cat === 'household') sc += (out.atHome ? 3 : 0) + (HOME_ROOM.test(body) ? 1 : 0);   // "at home" is a strong signal
         if (sc > bestScore) { best = r.cat; bestScore = sc; }
       }
       if (bestScore >= 2) out.cat = best;
@@ -206,6 +219,8 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
     else if (GROCERY_ITEMS.test(body)) out.store = 'Groceries';
   }
   if (/\b(online|on (my|the) laptop|on (my|the) computer)\b/i.test(s) && out.cat !== 'shopping') { out.ctx = ['laptop']; }
+  else if (out.atHome && out.cat !== 'shopping') out.ctx = ['home'];
+  delete out.atHome;
 
   // 10. Title cleanup
   let t = s;
@@ -216,7 +231,7 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
     if (q) { out.qty = q[1] || q[2]; t = t.replace(q[0], ' '); }
     else { const dz = t.match(/^\s*(a dozen|dozen|a couple(?: of)?|a few|a pack of|a box of|a bag of)\s+/i); if (dz) { out.qty = dz[1].replace(/^a /i, ''); t = t.replace(dz[0], ' '); } }
   }
-  t = t.replace(/\s+/g, ' ').trim();
+  t = t.replace(/\s+/g, ' ').replace(/^[\s,;:.\-–—]+/, '').trim();
   for (let i = 0; i < 3; i++) t = t.replace(/\s*\b(by|on|at|from|for|due|before|until|til|till|in|the|to|and|this|next|every)\s*$/i, '').replace(/^\s*(to|and)\s+/i, '').replace(/[\s,;:.-]+$/, '').trim();
   out.title = t ? cap(t) : '';
   out.changed = out.title !== String(input || '').trim();

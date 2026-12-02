@@ -50,8 +50,9 @@ Open the app on your phone; it picks up the new version (close and reopen it if 
 - **★ Pinned** (bottom bar; + is on the right) shows pinned lists and tasks. Tap ☆ on a task, or ☆ in the top bar of a list, to pin it.
 - **Priority:** None (no highlight), Low (blue), Medium (orange), High (red).
 - **Shopping:** sections for Costco / Bulk, Groceries, plus any store you add from the Store dropdown. Refunds/returns are highlighted purple.
+- **No surprise deadlines:** tasks only get a due date, time or repeat schedule if you type or pick one.
 - **Smart entry:** type naturally and the add pop-up fills in the details (shown as blue chips under the name; anything you change by hand wins):
-  - *List:* "pay rent" → Finance, "vacuum" → Household, "email landlord" → Desk, "call dentist" → Errands (📱), "milk" / "buy …" → Shopping, "… every day" → Daily, Muay Thai / climbing / yoga / Muok → Gym, anything unmatched (added from Now) → General, or say "#desk" / "to my errands list".
+  - *List:* "pay rent" → Finance, "vacuum" / "set up lock at home" / "fix faucet" / anything "at home", "around the house" or in a room → Household, "email landlord" → Desk, "call dentist" → Errands (📱), "milk" / "buy …" → Shopping, "… every day" → Daily, Muay Thai / climbing / yoga / Muok → Gym, anything unmatched (added from Now) → General, or say "#desk" / "to my errands list".
   - *Store & refund:* "refund box on Amazon" → Shopping · Amazon · Refund; "toothbrush at grocery store" → Groceries; "paper towels" → Costco / Bulk. Knows ~40 common stores plus any you've added.
   - *When:* today, tonight, tomorrow, Monday / next Friday, this weekend, end of week/month, in 2 weeks, Dec 12, 4/15, the 1st; times like 3p, 3:30pm, noon, morning.
   - *Repeats:* every week / month / Monday / 3 days, biweekly, quarterly. *Priority:* urgent / asap / important / "!" → High, "low priority" / someday → Low. *Amount:* "$120". *Qty:* "2 milk", "eggs x2".
