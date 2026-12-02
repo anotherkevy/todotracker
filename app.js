@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.17.1';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -1286,6 +1286,15 @@ setInterval(() => { if (!document.hidden) pull(); }, 120000);
 
 // ── Boot ────────────────────────────────────────────────────────────────────
 const openedFromResetLink = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search);
+// Supabase sends you back with #error=…&error_code=otp_expired when a link was already used or expired
+const authLinkError = (() => { const q = new URLSearchParams(location.hash.slice(1) + '&' + location.search.slice(1)); return q.get('error_code') || q.get('error'); })();
+if (authLinkError) {
+  history.replaceState(null, '', location.pathname);
+  ui.tab = 'settings'; ui.forgot = 'request';
+  setTimeout(() => recMsg(/expired|otp/i.test(authLinkError)
+    ? 'That reset link expired or was already used (each link works once). Send a new email below — or use the code from it.'
+    : 'That sign-in link didn\'t work. Send a new reset email below.'), 50);
+}
 {
   const hasSession = Object.keys(localStorage).some(k => /^sb-.+-auth-token$/.test(k));
   if (!hasSession && items.some(i => !i.demo)) stashPersonal();          // signed out → generic demo view
