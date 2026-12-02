@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.27.0';
+const APP_VERSION = '1.28.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -34,6 +34,12 @@ const BUILTIN_CATS = {
 // simply absent from CATS, so every `CATS[i.cat]` check already leaves their tasks out everywhere.
 // Settings live in the synced prefs record as `catPrefs` = { order: [], hidden: [], custom: [] }.
 const CATS = {};
+// v1.28.1: a custom category's icon can be 1–2 emoji. `ic` is the HTML for fixed-size spots (two emoji shrink to fit).
+const graphemes = s => { try { return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s || '')].map(x => x.segment); } catch { return Array.from(s || ''); } };
+const isEmoji = g => /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(g);
+const onlyEmoji = (s, max = 2) => graphemes(s).filter(isEmoji).slice(0, max);
+const escIc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));   // (esc isn't defined yet at load)
+const icHTML = icon => graphemes(icon).length > 1 ? `<span class="ic2">${escIc(icon)}</span>` : escIc(icon);
 const PLACE_CTX = { home: 'home', desk: 'laptop', out: 'out', gym: 'gym', store: 'store' };   // place id → task "where" key
 const catPrefsRaw = () => (items.find(i => i.id === PREFS_ID) || {}).catPrefs || {};
 const customCats = () => (catPrefsRaw().custom || []).filter(c => c && c.id && !c.deleted);
@@ -41,7 +47,7 @@ const hiddenCats = () => new Set(catPrefsRaw().hidden || []);
 // every category this person has (shown or hidden), in their order
 function allMyCats() {
   const all = { ...BUILTIN_CATS };
-  customCats().forEach(c => { all[c.id] = { label: c.label || 'Category', icon: c.icon || '📌', ctx: (c.places || []).map(p => PLACE_CTX[p] || p), add: `Add to ${c.label || 'this category'}…`, custom: true, color: c.color, places: c.places || [] }; });
+  customCats().forEach(c => { all[c.id] = { label: c.label || 'Category', icon: c.icon || '📌', ic: icHTML(c.icon || '📌'), ctx: (c.places || []).map(p => PLACE_CTX[p] || p), add: `Add to ${c.label || 'this category'}…`, custom: true, color: c.color, places: c.places || [] }; });
   const order = (catPrefsRaw().order || []).filter(k => all[k]);
   Object.keys(all).forEach(k => { if (!order.includes(k)) order.push(k); });
   return order.map(k => [k, all[k]]);
@@ -50,7 +56,7 @@ const catKnownToMe = k => !!BUILTIN_CATS[k] || (catPrefsRaw().custom || []).some
 function applyCatPrefs() {
   const hid = hiddenCats();
   Object.keys(CATS).forEach(k => delete CATS[k]);
-  for (const [k, c] of allMyCats()) if (!hid.has(k)) CATS[k] = c;
+  for (const [k, c] of allMyCats()) if (!hid.has(k)) CATS[k] = c.ic ? c : { ...c, ic: c.icon };
   if (!Object.keys(CATS).length) CATS.general = BUILTIN_CATS.general;   // never end up with none
 }
 // Home icon (the start page)
@@ -203,6 +209,8 @@ function complete(id) {
   if (n.cat === 'daily') {
     n.history = [...new Set([...(n.history || []), today()])].sort().slice(-180);
   } else if (n.recur) {
+    // v1.28.3: remember the cycle so a same-day untick (Scheduled → Current cycle) can put it back
+    n.prevCycle = { day: today(), due: n.due ?? null, hideUntil: n.hideUntil ?? null, lastDone: n.lastDone ?? null, missed: n.missed || null, by: n.historyBy?.[today()] ?? null };
     if ((n.hh || n.sl) && user) n.historyBy = { ...(n.historyBy || {}), [today()]: user.id };
     if (n.due && n.due < today()) { // keep the late days so the penalty stays on record after the due date moves on
       const late = []; for (let d = addDays(n.due, 1); d < today() && late.length < 90; d = addDays(d, 1)) late.push(d);
@@ -299,8 +307,18 @@ function scoreStats() {
     weekProductive: week.filter(x => x >= goal).length, rating: rating(net(t), goal) };
 }
 const dayPoints = d => scoreStats().net(d);
+// v1.28.3: a repeating task checked off today can be unticked: back to its previous due date, points removed
+const doneTodayRep = it => isRepeating(it) && !it.deleted && it.prevCycle?.day === today() && it.lastDone === today();
 function uncomplete(id) {
   const it = byId(id); if (!it) return; const n = { ...it };
+  if (doneTodayRep(it)) {
+    const pc = it.prevCycle, h = [...(n.history || [])], k = h.lastIndexOf(today());
+    if (k >= 0) h.splice(k, 1);
+    n.history = h; n.due = pc.due; n.lastDone = pc.lastDone; n.missed = pc.missed || undefined;
+    if (pc.hideUntil) n.hideUntil = pc.hideUntil; else delete n.hideUntil;
+    if (n.historyBy) { n.historyBy = { ...n.historyBy }; if (pc.by) n.historyBy[today()] = pc.by; else delete n.historyBy[today()]; }
+    delete n.prevCycle; upsertItem(n); return;
+  }
   if (n.cat === 'daily') n.history = (n.history || []).filter(d => d !== today());
   else { n.done = false; n.doneAt = null; }
   upsertItem(n);
@@ -374,8 +392,8 @@ function dueChip(du, time) {
   if (du <= 6) return `<span class="chip">${parseD(addDays(today(), du)).toLocaleDateString(undefined, { weekday: 'short' })}${t}</span>`;
   return `<span class="chip">${fmtDate(addDays(today(), du))}${t}</span>`;
 }
-function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false, rec = null, readonly = false } = {}) {
-  const open = isOpen(it), du = daysUntil(it), m = [];
+function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false, rec = null, readonly = false, doneRep = false } = {}) {
+  const open = doneRep ? false : isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
   if (it.hh || it.sl) {
     if (it.assignee) { const nm = assigneeNeedsName(it); m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''} ${nm ? '' : 'avatar-only'}">${assigneeAvatar(it.assignee)}${nm ? ' ' + esc(memberNameAny(it.assignee)) : ''}</span>`); }
@@ -391,8 +409,9 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   if (it.cat !== 'shopping' && !showCat && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
   if (it.priority) m.unshift(`<span class="chip pchip-${it.priority}">${PRIORITIES.find(p => p[0] === it.priority)[1]}</span>`);
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
+  if (doneRep) { m.length = 0; m.push(`<span class="rchip r-ok">Done today</span>`, `<span>Next: ${fmtDate(it.due)}</span>`); if (showCat && CATS[it.cat]) m.push(`<span>${CATS[it.cat].icon}</span>`); }
   // v1.27.2: Recommended rows show their reason chips and a "Not now" link instead
-  const meta = rec ? rec.map(([k, l]) => `<span class="rchip r-${k}">${esc(l)}</span>`).join('') + (CATS[it.cat] ? `<span class="rcat">${CATS[it.cat].icon}</span>` : '') : m.filter(Boolean).join('');
+  const meta = rec ? rec.map(([k, l]) => `<span class="rchip r-${k}">${esc(l)}</span>`).join('') + (CATS[it.cat] ? `<span class="rcat">${CATS[it.cat].ic}</span>` : '') : m.filter(Boolean).join('');
   const tail = readonly ? '' : rec ? `<button class="notnow" data-act="notnow">Not now</button>` : reorder
     ? `<span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`
     : inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>`
@@ -422,7 +441,7 @@ const storesInUse = () => {
 if (meta.where === 'remote') meta.where = 'desk';   // v1.27.3: Remote became "At my desk"
 const ui = { tab: meta.tab || 'now', where: CONTEXTS.some(c => c.id === meta.where) ? meta.where : 'all', showDone: {}, drawer: false, openList: null, listsExpanded: false };
 const SCHED_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`;
-const TABS = () => [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ['scheduled', SCHED_ICON, 'Scheduled'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
+const TABS = () => [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ['scheduled', SCHED_ICON, 'Scheduled'], ...Object.entries(CATS).map(([k, c]) => [k, c.ic, c.label])];
 const scheduledItems = () => items.filter(i => isRepeating(i) && !i.deleted && CATS[i.cat] && !(i.hh && hh && i.hh !== hh.id)).sort(cmp);
 const badgeCount = k => k === 'scheduled' ? scheduledItems().length : !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && !hiddenNow(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
@@ -485,7 +504,7 @@ function viewPinned() {
     } else {
       h += `<div class="pin-grid">${lists.map(k => {
         const n = items.filter(i => i.cat === k && isOpen(i)).length;
-        return `<button class="pin-card" data-tab="${k}"><span class="ic">${CATS[k].icon}</span><b>${CATS[k].label}</b><span>${n} open</span></button>`;
+        return `<button class="pin-card" data-tab="${k}"><span class="ic">${CATS[k].ic}</span><b>${CATS[k].label}</b><span>${n} open</span></button>`;
       }).join('')}</div>`;
     }
   }
@@ -501,7 +520,7 @@ function viewPinned() {
 function listReorderRow(k) {
   const n = items.filter(i => i.cat === k && isOpen(i)).length;
   return `<div class="swipe reorder-item" data-id="${k}"><div class="item list-row">
-    <span class="list-ic">${CATS[k].icon}</span>
+    <span class="list-ic">${CATS[k].ic}</span>
     <div class="body"><div class="t">${CATS[k].label}</div><div class="m"><span>${n} open</span></div></div>
     <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></div></div>`;
 }
@@ -511,13 +530,37 @@ function pinnedOrdered(open) {
   return [...open].sort((a, b) => rank(a.id) - rank(b.id) || cmp(a, b));
 }
 
-// ── Scheduled (v1.25.6): every repeating task by its next date ──────────────
+// ── Scheduled (v1.25.6, v1.28.3): Current cycle (checkable) and Upcoming (resting; Skip / ↺) ─────────
+const startsOn = it => it.hideUntil || showDate(it) || it.due;
+const isSkipping = it => !!it.skipped && !!it.skipped.hideUntil && today() < it.skipped.hideUntil;
+function upcomingRow(it) {
+  const sk = isSkipping(it), st = sk ? it.skipped.hideUntil : startsOn(it);
+  const chips = sk ? `<span class="rchip r-sk">Skipping ${fmtDate(st)}</span><span>back ${fmtDate(startsOn(it))}</span>`
+    : `<span class="rchip">Starts ${fmtDate(st)}</span><span>↻ ${esc(recurLabel(it.recur))}</span>${CATS[it.cat] ? `<span>${CATS[it.cat].icon}</span>` : ''}`;
+  const tail = sk ? `<button class="unskip" data-act="unskip" aria-label="Bring this cycle back">↺</button>` : `<button class="notnow" data-act="skipnext">Skip</button>`;
+  return `<div class="swipe ro ${sk ? 'skipping' : ''}" data-id="${it.id}"><div class="item" data-id="${it.id}">
+    <button class="lock" data-act="locked" aria-label="Not open yet">🔒</button>
+    <div class="body" data-act="edit"><div class="t">${esc(it.title)}</div><div class="m">${chips}</div></div>${tail}</div></div>`;
+}
 function viewScheduled() {
-  const all = scheduledItems(), wk = addDays(today(), 6);
-  const soon = all.filter(i => !i.due || i.due <= wk), later = all.filter(i => i.due && i.due > wk);
+  const all = scheduledItems();
   if (!all.length) return `<p class="empty">No repeating tasks yet.<br><span class="small">Pick a repeat in the Schedule menu when adding a task — it shows up here.</span></p>`;
-  const sec = (t, l) => l.length ? `<div class="sec-h"><span>${t}</span></div><div class="list">${l.map(i => row(i, { showCat: true })).join('')}</div>` : '';
-  return sec('This week', soon) + sec('Later', later);
+  const done = all.filter(doneTodayRep), current = all.filter(i => !doneTodayRep(i) && !hiddenNow(i)).sort(cmp);
+  const upcoming = all.filter(i => !doneTodayRep(i) && hiddenNow(i)).sort((a, b) => (isSkipping(a) ? a.skipped.hideUntil : startsOn(a)).localeCompare(isSkipping(b) ? b.skipped.hideUntil : startsOn(b)));
+  let h = `<div class="sec-h"><span>Current cycle</span><span class="sec-note">${done.length} of ${current.length + done.length} done</span></div>`;
+  h += current.length + done.length ? `<div class="list">${current.map(i => row(i, { showCat: true })).join('')}${done.map(i => row(i, { doneRep: true, showCat: true })).join('')}</div>` : `<p class="empty small-empty">Nothing out right now 🎉</p>`;
+  if (upcoming.length) h += `<div class="sec-h"><span>Upcoming</span><span class="sec-note">can't be checked off yet</span></div><div class="list">${upcoming.map(upcomingRow).join('')}</div>`;
+  return h;
+}
+function skipNextCycle(it) {
+  const start = startsOn(it), due = addRecur(it.due, it.recur);
+  const n = { ...it, skipped: { due: it.due, hideUntil: it.hideUntil || start }, due };
+  n.hideUntil = restingUntil(n) || due;
+  confirmSheet(`Skip “${it.title}” on ${fmtDate(start)}?`, `It won't show up then. Next time after that: ${fmtDate(n.hideUntil)}.`, `Skip ${fmtDate(start)}`, () => upsertItem(n), false);
+}
+function unskipCycle(it) {
+  if (!it.skipped) return;
+  const n = { ...it, due: it.skipped.due, hideUntil: it.skipped.hideUntil }; delete n.skipped; upsertItem(n);
 }
 
 // ── Category rings (v1.26.1) ────────────────────────────────────────────────
@@ -638,7 +681,7 @@ function catSetRow(k, c, on, group) {
   const sub = c.custom ? 'Your category · tap to edit' : !on && tasks ? `${tasks} task${tasks === 1 ? '' : 's'} hidden` : '';
   return `<div class="swipe reorder-item" data-id="${k}"><div class="cat-row ${on ? '' : 'off'}">
     <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
-    <button class="cat-row-main" ${c.custom ? `data-act="editcat" data-cat="${k}"` : 'disabled'}><span class="cat-e" style="background:color-mix(in srgb, ${ringColor(k)} 18%, transparent)">${c.icon}</span><span class="cat-n">${esc(c.label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>
+    <button class="cat-row-main" ${c.custom ? `data-act="editcat" data-cat="${k}"` : 'disabled'}><span class="cat-e" style="background:color-mix(in srgb, ${ringColor(k)} 18%, transparent)">${c.ic || icHTML(c.icon)}</span><span class="cat-n">${esc(c.label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>
     <button class="rg-tog ${on ? 'on' : ''}" data-act="togglecat" data-cat="${k}" aria-label="${on ? 'Hide' : 'Show'} ${esc(c.label)}"></button></div></div>`;
 }
 function viewCategories() {
@@ -671,7 +714,7 @@ function confirmSheet(title, body, okLabel, onOk, danger = true) {
   s.innerHTML = `<div class="backdrop" data-cs="no"></div>
   <div class="action-sheet" role="dialog" aria-label="${esc(title)}">
     <div class="as-group"><div class="as-h"><b>${esc(title)}</b>${esc(body)}</div>
-      <button class="as-btn ${danger ? 'red' : ''}" data-cs="ok">${esc(okLabel)}</button></div>
+      <button class="as-btn ${danger ? 'red' : 'as-blue'}" data-cs="ok">${esc(okLabel)}</button></div>
     <button class="as-cancel" data-cs="no">Cancel</button></div>`;
   s.classList.remove('hidden');
   s.querySelectorAll('[data-cs]').forEach(b => b.onclick = e => { e.stopPropagation(); closeSheet(); if (b.dataset.cs === 'ok') onOk(); else render(); });
@@ -680,15 +723,42 @@ function openCatEditor(id) {
   const ex = id ? customCats().find(c => c.id === id) : null;
   const st = ex ? { ...ex, places: [...(ex.places || [])] } : { label: '', icon: CAT_EMOJIS[0], color: CAT_COLORS[6], goal: 40, places: ['home'] };
   const s = $('#sheet');
+  // v1.28.1: "Select custom…" — type 1–2 emoji. Typing only updates the preview and counter (no redraw),
+  // so the iPhone keyboard stays up.
+  const openCustomEmoji = () => {
+    const start = CAT_EMOJIS.includes(st.icon) ? '' : st.icon;
+    s.innerHTML = `<div class="backdrop" data-act="close"></div>
+    <form class="panel" id="emoForm">
+      <div class="panel-h"><button type="button" class="link" data-emo-back>‹ Back</button><b>Custom emoji</b><button class="link strong" data-emo-done>Done</button></div>
+      <div class="cat-big" style="background:color-mix(in srgb, ${st.color} 22%, transparent)"></div>
+      <input name="emo" class="emo-input" value="${esc(start)}" placeholder="🙂" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="Custom emoji">
+      <div class="emo-count muted small"></div>
+      <p class="muted small center">Use the emoji key 🌐 on your keyboard. Up to 2 emoji.</p>
+    </form>`;
+    s.classList.remove('hidden');
+    const f = $('#emoForm'), inp = f.emo, big = f.querySelector('.cat-big'), cnt = f.querySelector('.emo-count'), done = f.querySelector('[data-emo-done]');
+    const sync = () => {
+      const g = onlyEmoji(inp.value), v = g.join('');
+      if (inp.value !== v) { inp.value = v; try { inp.setSelectionRange(v.length, v.length); } catch {} }
+      big.innerHTML = g.length ? icHTML(v) : '<span class="muted">?</span>';
+      cnt.textContent = `${g.length} of 2 emoji`;
+      done.disabled = !g.length; done.classList.toggle('off', !g.length);
+      return v;
+    };
+    inp.addEventListener('input', sync); sync();
+    f.querySelector('[data-emo-back]').onclick = () => draw();
+    f.onsubmit = e => { e.preventDefault(); const v = sync(); if (!v) return; st.icon = v; draw(); };
+    setTimeout(() => inp.focus(), 60);
+  };
   const draw = () => {
     s.innerHTML = `<div class="backdrop" data-act="close"></div>
     <form class="panel" id="catForm">
       <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${ex ? 'Edit category' : 'New category'}</b><button class="link strong">${ex ? 'Save' : 'Add'}</button></div>
-      <div class="cat-big" style="background:color-mix(in srgb, ${st.color} 22%, transparent)">${esc(st.icon)}</div>
+      <div class="cat-big" style="background:color-mix(in srgb, ${st.color} 22%, transparent)">${icHTML(st.icon)}</div>
       <input name="label" required value="${esc(st.label)}" placeholder="Name, e.g. Pets" autocomplete="off" maxlength="24">
       <div class="label">Emoji</div>
-      <div class="emo-grid">${CAT_EMOJIS.map(e => `<button type="button" class="${e === st.icon ? 'on' : ''}" data-emo="${e}">${e}</button>`).join('')}</div>
-      <label>Or type any emoji<input name="emoji" maxlength="8" placeholder="🙂" autocomplete="off"></label>
+      <div class="emo-wrap"><div class="emo-grid">${CAT_EMOJIS.map(e => `<button type="button" class="${e === st.icon ? 'on' : ''}" data-emo="${e}">${e}</button>`).join('')}</div>
+        <button type="button" class="emo-custom ${CAT_EMOJIS.includes(st.icon) ? '' : 'on'}" data-custom>${CAT_EMOJIS.includes(st.icon) ? 'Select custom…' : `Custom: ${esc(st.icon)} · Change`}</button></div>
       <div class="label">Ring colour</div>
       <div class="swatches">${CAT_COLORS.map(c => `<button type="button" class="${c === st.color ? 'on' : ''}" data-col="${c}" style="background:${c}" aria-label="Colour"></button>`).join('')}</div>
       <div class="label">Weekly goal</div>
@@ -701,7 +771,7 @@ function openCatEditor(id) {
     const f = $('#catForm');
     const keep = () => { st.label = f.label.value; };
     f.querySelectorAll('[data-emo]').forEach(b => b.onclick = () => { keep(); st.icon = b.dataset.emo; draw(); });
-    f.emoji.oninput = () => { const v = [...new Intl.Segmenter().segment(f.emoji.value.trim())][0]?.segment; if (v && /\p{Extended_Pictographic}/u.test(v)) { keep(); st.icon = v; draw(); } };
+    f.querySelector('[data-custom]').onclick = () => { keep(); openCustomEmoji(); };
     f.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { keep(); st.color = b.dataset.col; draw(); });
     f.querySelectorAll('[data-goal]').forEach(b => b.onclick = () => { keep(); st.goal = Number(b.dataset.goal); draw(); });
     f.querySelectorAll('[data-place]').forEach(b => b.onclick = () => { keep(); const v = b.dataset.place; st.places = st.places.includes(v) ? st.places.filter(x => x !== v) : [...st.places, v]; draw(); });
@@ -1235,7 +1305,7 @@ function openSheet(it, isNew) {
    </div>
    <div class="sub-view" data-view="category">
     <div class="panel-h"><button type="button" class="link" data-back>‹ Back</button><b>Category</b><span class="ph-sp"></span></div>
-    <div class="opt-list">${Object.entries(CATS).map(([k, c]) => `<button type="button" class="opt-row" data-pick-cat="${k}"><span class="ic">${c.icon}</span>${c.label}<span class="ck">✓</span></button>`).join('')}</div>
+    <div class="opt-list">${Object.entries(CATS).map(([k, c]) => `<button type="button" class="opt-row" data-pick-cat="${k}"><span class="ic">${c.ic || c.icon}</span>${c.label}<span class="ck">✓</span></button>`).join('')}</div>
    </div>
    <div class="sub-view" data-view="priority">
     <div class="panel-h"><button type="button" class="link" data-back>‹ Back</button><b>Priority</b><span class="ph-sp"></span></div>
@@ -1268,7 +1338,7 @@ function openSheet(it, isNew) {
     const tile = k => f.querySelector(`.opt-tile[data-open=${k}]`);
     const c = CATS[cat] || BUILTIN_CATS[cat] || { label: 'Shared', icon: '📋' }, catSet = !isNew || cat !== it.cat || touched.has('cat') || !!parsed.cat;
     tile('category').className = 'opt-tile' + (catSet ? ' set' : '');
-    tile('category').innerHTML = `<span class="ti">${CAT_ICONS[cat] || c.icon}</span><span class="tv">${c.label}</span>`;
+    tile('category').innerHTML = `<span class="ti">${CAT_ICONS[cat] || c.ic || c.icon}</span><span class="tv">${c.label}</span>`;
     tile('priority').className = 'opt-tile' + (pri ? ` pri-${pri}` : '');
     tile('priority').innerHTML = `<span class="ti">${pri ? TILE_FLAG_ON : TILE_FLAG}</span><span class="tv">${pri ? PRIORITIES.find(x => x[0] === pri)[1] : 'Priority'}</span>`;
     let sv = '', fixed = cat === 'daily';
@@ -2214,7 +2284,7 @@ document.addEventListener('click', async e => {
   if (e.target.closest('#menuBtn') || e.target.closest('#scrim')) { ui.drawer = !ui.drawer && !e.target.closest('#scrim'); render(); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
   const id = a.closest('.item')?.dataset.id, act = a.dataset.act;
-  if (act === 'toggle') { const it = byId(id); isOpen(it) ? complete(id) : uncomplete(id); }
+  if (act === 'toggle') { const it = byId(id); doneTodayRep(it) ? uncomplete(id) : isOpen(it) ? complete(id) : uncomplete(id); }
   else if (act === 'edit') openSheet({ ...byId(id) }, false);
   else if (act === 'menu') { ui.drawer = true; render(); }
   else if (act === 'pin') { const it = byId(a.closest('.item').dataset.id); upsertItem({ ...it, pinned: !it.pinned }); }
@@ -2236,6 +2306,9 @@ document.addEventListener('click', async e => {
   else if (act === 'reordermode') { ui.reorderMode = !ui.reorderMode; render(); }
   else if (act === 'ringspan') { ui.ringSpan = a.dataset.v; meta.ringSpan = ui.ringSpan; persist(); render(); }
   else if (act === 'ringgoals') openRingGoals();
+  else if (act === 'skipnext') { const it = byId(id); if (it) skipNextCycle(it); }
+  else if (act === 'unskip') { const it = byId(id); if (it) unskipCycle(it); }
+  else if (act === 'locked') { const it = byId(id); if (it) toast(`Opens ${fmtDate(isSkipping(it) ? startsOn(it) : startsOn(it))} — you can check it off then`); }
   else if (act === 'catspan') { ui.catSpan = a.dataset.v; render(); }
   else if (act === 'togglecat') toggleCategory(a.dataset.cat);
   else if (act === 'addcat') openCatEditor(null);

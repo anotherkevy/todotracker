@@ -3,6 +3,28 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.28.0',
+    date: '2026-12-02',
+    highlights: [
+      'Scheduled: Current cycle and Upcoming, with Skip',
+      'Pick up to 2 custom emoji for your own categories',
+      'Centred layout on computers; the ☆ sits next to the category name',
+    ],
+    changes: [
+      'Scheduled now has two sections. Current cycle: repeating tasks that are out now; check them off here, and untick one the same day to undo it (points and due date go back)',
+      'Upcoming: repeating tasks waiting for their next cycle. They can\'t be checked off yet; tap Skip to skip the next cycle (the row greys out), and ↺ to bring it back',
+      'A skipped cycle doesn\'t show on Home, in its category, in reminders or as overdue',
+      'Categories: "Select custom…" under the emoji grid lets you type 1 or 2 emoji for your own category (replaces the old "type any emoji" field, which didn\'t work on iPhone)',
+      'On computers the tasks are centred between the side menu and the right bar; the bar, + and your avatar sit on the right edge',
+      'The ☆ to pin a category now sits right next to its name, on every screen size',
+    ],
+    shots: [
+      { src: 'whatsnew/1.28.0-scheduled.jpg', caption: 'Current cycle and Upcoming' },
+      { src: 'whatsnew/1.28.0-emoji.jpg', caption: 'Custom emoji' },
+      { src: 'whatsnew/1.28.0-wide.jpg', caption: 'Computer layout' },
+    ],
+  },
+  {
     version: '1.27.0',
     date: '2026-12-02',
     highlights: [

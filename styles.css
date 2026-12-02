@@ -779,3 +779,42 @@ button.rl-row:last-child { border-bottom: 0; }
 .swatches button.on { outline: 3px solid var(--card); box-shadow: 0 0 0 5px var(--text); }
 .hh-moved { border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 .on-home .top h1 { white-space: normal; overflow: visible; text-overflow: clip; font-size: 24px; line-height: 1.15; }
+
+/* ── v1.28 ─────────────────────────────────────────────────────────────── */
+/* v1.28.1: custom category emoji (1–2) */
+.ic2 { display: inline-block; white-space: nowrap; font-size: .68em; letter-spacing: -.06em; line-height: 1; vertical-align: middle; }
+.cat-big .ic2 { font-size: 30px; }
+.emo-wrap { background: var(--card); border-radius: 14px; overflow: hidden; }
+.emo-wrap .emo-grid { border-radius: 0; }
+.emo-custom { display: block; width: 100%; border: 0; border-top: .5px solid var(--line); background: none; color: var(--accent); font-weight: 600; font-size: 15px; padding: 12px; }
+.emo-custom.on { background: var(--accent-soft); }
+.panel .emo-input { font-size: 30px !important; text-align: center; letter-spacing: 4px; border: 2px solid var(--accent) !important; padding: 12px !important; }
+.emo-count { text-align: right; margin: -4px 4px 0; }
+.link.off { opacity: .35; pointer-events: none; }
+/* v1.28.2: the category star sits right after the title; the avatar stays on the right */
+.top h1 { flex: 0 1 auto; }
+.top #listPin { flex: none; margin-left: -4px; }
+.top .top-right { margin-left: auto; }
+/* v1.28.2: computers — content centred between the side panel and the right bar; bar, + and avatar on the right edge */
+@media (min-width: 900px) {
+  /* --avail = space between the side panel and the right bar; the column sits in its middle */
+  :root { --rail: 76px; --gutter: 24px; --avail: calc(100vw - var(--side) - var(--rail) - var(--gutter));
+    --col: min(680px, calc(var(--avail) - 64px)); --lead: calc((var(--avail) - var(--col)) / 2); }
+  main { margin-left: calc(var(--side) + var(--lead)); width: var(--col); max-width: none; padding-left: 0; padding-right: 0; }
+  .top { margin-left: var(--side); padding-left: var(--lead); padding-right: var(--gutter); }
+  .top h1 { max-width: calc(var(--col) - 60px); }
+  .top .top-right { position: fixed; right: calc(var(--gutter) + (var(--rail) - 48px) / 2); top: 22px; z-index: 6; }
+  .tabs { left: auto; right: var(--gutter); }
+  #fab.fab { left: auto; right: calc(var(--gutter) + (var(--rail) - 66px) / 2); }
+  .toast, .toast.center, .ptr { left: calc(var(--side) + var(--lead) + var(--col) / 2); }
+}
+/* v1.28.3: Scheduled — Current cycle / Upcoming */
+.sec-note { font-size: 12.5px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.r-ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: #1a9d42; }
+.r-sk { background: color-mix(in srgb, var(--muted) 20%, transparent); color: var(--muted); }
+.lock { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px dashed color-mix(in srgb, var(--muted) 55%, transparent); background: none;
+  display: grid; place-items: center; font-size: 10px; padding: 0; margin-top: 1px; }
+.swipe.skipping .lock, .swipe.skipping .body { opacity: .45; }
+.swipe.skipping .t { text-decoration: line-through; }
+.unskip { border: 0; background: none; color: var(--accent); font-size: 21px; font-weight: 700; line-height: 1; padding: 2px 2px 2px 8px; align-self: center; }
+.as-btn.as-blue { color: var(--accent); }
