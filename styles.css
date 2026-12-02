@@ -409,3 +409,9 @@ html, body { overscroll-behavior-y: none; }
 .ctx-seg button.on span { filter: none; opacity: 1; }
 .sec-count { font-size: 12px; background: var(--card); color: var(--muted); border-radius: 999px; padding: 1px 8px; letter-spacing: 0; }
 .score-mini { margin-bottom: 12px; }
+
+/* v1.17: password recovery */
+.link.forgot { align-self: flex-start; font-size: 14px; margin-top: 2px; }
+.panel input[type=password] { border: 0; background: var(--card); border-radius: 10px; padding: 11px 12px; font-size: 16px; }
+
+.on-settings #fab { display: none; }

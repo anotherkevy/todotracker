@@ -50,6 +50,7 @@ Open the app on your phone; it picks up the new version (close and reopen it if 
 - **★ Pinned** (bottom bar; + is on the right) shows pinned lists and tasks. Tap ☆ on a task, or ☆ in the top bar of a list, to pin it.
 - **Priority:** None (no highlight), Low (blue), Medium (orange), High (red).
 - **Shopping:** sections for Costco / Bulk, Groceries, plus any store you add from the Store dropdown. Refunds/returns are highlighted purple.
+- **Forgot password:** Settings → *Forgot password?* sends a reset email. Tap its link (opens the app and asks for a new password) or type the code from the email into the app.
 - **No surprise deadlines:** tasks only get a due date, time or repeat schedule if you type or pick one.
 - **Smart entry:** type naturally and the add pop-up fills in the details (shown as blue chips under the name; anything you change by hand wins):
   - *List:* "pay rent" → Finance, "vacuum" / "set up lock at home" / "fix faucet" / anything "at home", "around the house" or in a room → Household, "email landlord" → Desk, "call dentist" → Errands (📱), "milk" / "buy …" → Shopping, "… every day" → Daily, Muay Thai / climbing / yoga / Muok → Gym, anything unmatched (added from Now) → General, or say "#desk" / "to my errands list".

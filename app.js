@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -316,6 +316,7 @@ function render() {
     return `<button data-tab="${k}" class="${ui.tab === k ? 'on' : ''}"><span class="ic">${ic}</span><span>${l}</span>${n ? `<i class="badge">${n}</i>` : ''}</button>`;
   }).join('') + `<button data-tab="settings" class="${ui.tab === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span><span>Settings</span></button>`;
   document.body.classList.toggle('drawer-open', ui.drawer);
+  document.body.classList.toggle('on-settings', ui.tab === 'settings');
   // Bottom bar: Now (home) + add button
   $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">${HOME_ICON}</span><span>Home</span></button>
     <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Pinned</span></button>
@@ -665,6 +666,74 @@ async function saveName(name) {
   toast(name ? `Nice to meet you, ${name.split(/\s+/)[0]} 👋` : 'Name cleared'); render();
 }
 
+// ── Password recovery ───────────────────────────────────────────────────────
+// 1) "Forgot password?" → we email a reset message.  2) Either tap its link (opens the app and asks
+// for a new password) or type the 6-digit code from it here — handy in the Home Screen app, since
+// email links open in Safari.
+const appUrl = () => location.origin + location.pathname;
+function recoveryForm() {
+  if (ui.forgot === 'code') return `<form data-act="forgot-code" class="stack">
+      <p class="small">We sent a reset email to <b>${esc(ui.forgotEmail)}</b>. Tap the link in it, or enter the 6-digit code from the email:</p>
+      <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="6-digit code">
+      <input name="pw" type="password" placeholder="New password (at least 6 characters)" autocomplete="new-password">
+      <input name="pw2" type="password" placeholder="Confirm new password" autocomplete="new-password">
+      <div class="row-btns"><button class="primary">Set new password</button><button type="button" data-act="forgot-resend">Resend email</button></div>
+      <p id="rec-msg" class="muted small"></p>
+      <button type="button" class="link forgot" data-act="forgot-cancel">Back to sign in</button></form>`;
+  return `<form data-act="forgot-send" class="stack">
+      <p class="small">Enter your account email and we'll send you a link (and code) to reset your password.</p>
+      <input name="email" type="email" placeholder="Email" autocomplete="email" autocapitalize="off" value="${esc(ui.lastEmail || '')}">
+      <div class="row-btns"><button class="primary">Send reset email</button></div>
+      <p id="rec-msg" class="muted small"></p>
+      <button type="button" class="link forgot" data-act="forgot-cancel">Back to sign in</button></form>`;
+}
+// show a message inside the recovery form without re-rendering (keeps what you typed)
+const recMsg = t => { const m = $('#rec-msg'); if (m) m.textContent = t; else { syncMsg = t; render(); } };
+async function sendRecovery(email) {
+  email = (email || '').trim();
+  if (!/^\S+@\S+\.\S+$/.test(email)) { recMsg('Enter the email you signed up with.'); return; }
+  recMsg('Sending…');
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() });
+  if (error) { recMsg(/rate|seconds|too many/i.test(error.message) ? 'Too many reset emails — please wait a minute and try again.' : error.message); return; }
+  ui.forgot = 'code'; ui.forgotEmail = email; ui.lastEmail = email; syncMsg = ''; render();
+}
+const pwProblem = (a, b) => (a || '').length < 6 ? 'Password must be at least 6 characters.' : a !== b ? 'Passwords don\'t match.' : '';
+async function recoverWithCode(code, pw, pw2) {
+  code = (code || '').replace(/\s/g, '');
+  const bad = !/^\d{6,10}$/.test(code) ? 'Enter the code from the email.' : pwProblem(pw, pw2);
+  if (bad) { recMsg(bad); return; }
+  recMsg('Checking code…');
+  const { error } = await sb.auth.verifyOtp({ email: ui.forgotEmail, token: code, type: 'recovery' });
+  if (error) { recMsg(/expired|invalid/i.test(error.message) ? 'That code is invalid or expired — tap “Resend email” for a new one.' : error.message); return; }
+  await finishNewPassword(pw);
+}
+async function setNewPassword(pw, pw2) {
+  const bad = pwProblem(pw, pw2);
+  if (bad) { $('#newpw-msg').textContent = bad; return; }
+  $('#newpw-msg').textContent = 'Saving…';
+  await finishNewPassword(pw);
+}
+async function finishNewPassword(pw) {
+  const { error } = await sb.auth.updateUser({ password: pw });
+  if (error) { const m = $('#newpw-msg'); if (m) m.textContent = error.message; else recMsg(error.message); return; }
+  ui.forgot = null; syncMsg = ''; closeSheet(); render();
+  toast('Password updated — you\'re signed in ✓');
+}
+function openNewPasswordSheet() {
+  const s = $('#sheet');
+  s.innerHTML = `<div class="backdrop"></div>
+  <form class="panel" data-act="newpw">
+    <div class="panel-h"><button type="button" class="link" data-act="close">Later</button><b>Set a new password</b><button class="link strong">Save</button></div>
+    <p class="muted small">You opened a password reset link${user?.email ? ` for <b>${esc(user.email)}</b>` : ''}. Choose a new password.</p>
+    <input name="pw" type="password" placeholder="New password (at least 6 characters)" autocomplete="new-password">
+    <input name="pw2" type="password" placeholder="Confirm new password" autocomplete="new-password">
+    <button class="primary">Save new password</button>
+    <p id="newpw-msg" class="muted small"></p>
+  </form>`;
+  s.classList.remove('hidden');
+  setTimeout(() => s.querySelector('input[name=pw]')?.focus(), 60);
+}
+
 // ── Settings / sync UI ──────────────────────────────────────────────────────
 function viewSettings() {
   const c = cfg(); const configured = c.url && c.key;
@@ -684,10 +753,12 @@ function viewSettings() {
         <button class="primary">Connect</button></form>`
       : user ? `<p>Signed in as <b>${esc(user.email)}</b></p>
         <div class="row-btns"><button data-act="syncnow">Sync now</button><button data-act="signout">Sign out</button></div>`
+      : ui.forgot ? recoveryForm()
       : `<form data-act="signin" class="stack">
-        <input name="email" type="email" placeholder="Email" autocomplete="email" autocapitalize="off">
+        <input name="email" type="email" placeholder="Email" autocomplete="email" autocapitalize="off" value="${esc(ui.lastEmail || '')}">
         <input name="pw" type="password" placeholder="Password" autocomplete="current-password">
-        <div class="row-btns"><button class="primary">Sign in</button><button type="button" data-act="signup">Create account</button></div></form>`}
+        <div class="row-btns"><button class="primary">Sign in</button><button type="button" data-act="signup">Create account</button></div>
+        <button type="button" class="link forgot" data-act="forgot">Forgot password?</button></form>`}
     ${configured && meta.sbUrl ? '<button class="link" data-act="forgetcfg">Disconnect Supabase project</button>' : ''}
     ${syncMsg ? `<p class="muted small">${esc(syncMsg)}</p>` : ''}
   </div>
@@ -713,6 +784,7 @@ async function initSync() {
   catch { setSync('error', 'Could not load sync library (offline?). Your data is still safe on this device.'); return; }
   const { data } = await sb.auth.getSession(); user = data.session?.user || null;
   sb.auth.onAuthStateChange((_e, s) => {
+    if (_e === 'PASSWORD_RECOVERY') setTimeout(() => { ui.tab = 'settings'; render(); openNewPasswordSheet(); }, 0);
     const was = user?.id; user = s?.user || null;
     if (user && !meta.name && meta.stashedName) { meta.name = meta.stashedName; delete meta.stashedName; persist(); }
     if (user && !user.user_metadata?.name && meta.name) sb.auth.updateUser({ data: { name: meta.name } }).then(r => { if (r.data?.user) { user = r.data.user; render(); } });
@@ -722,6 +794,7 @@ async function initSync() {
     if (!user) { setSync('signedout'); if (was) { stashPersonal(); render(); } }
     if (ui.tab === 'settings') render();
   });
+  if (user && openedFromResetLink) { ui.tab = 'settings'; render(); openNewPasswordSheet(); }
   if (user) { meta.lastUserId = user.id; persist(); await pull(); }
   else { setSync('signedout'); if (items.some(i => !i.demo)) { stashPersonal(); render(); } }
 }
@@ -746,7 +819,7 @@ async function pull() {
   await loadHousehold();
   await pullShared();
   persist(); render();
-  if (fromDemo) { const n = items.filter(i => !i.deleted && CATS[i.cat]).length; ui.tab = 'now'; render(); toast(n ? `Signed in — loaded your ${n} task${n === 1 ? '' : 's'}` : 'Signed in — demo cleared. Tap + to add your first task'); }
+  if (fromDemo && !openedFromResetLink) { const n = items.filter(i => !i.deleted && CATS[i.cat]).length; ui.tab = 'now'; render(); toast(n ? `Signed in — loaded your ${n} task${n === 1 ? '' : 's'}` : 'Signed in — demo cleared. Tap + to add your first task'); }
   await push();
 }
 async function pullShared() {
@@ -1077,6 +1150,9 @@ document.addEventListener('click', async e => {
   else if (act === 'inv-cancel') cancelInvite(a.dataset.id);
   else if (act === 'leave-hh') { if (confirmLeave()) leaveHousehold(); }
   else if (act === 'copy-invite') { navigator.clipboard?.writeText(a.dataset.msg).then(() => toast('Invite message copied'), () => toast('Couldn\'t copy — select the text instead')); }
+  else if (act === 'forgot') { ui.forgot = 'request'; syncMsg = ''; const em = a.closest('form')?.email?.value; if (em) ui.lastEmail = em.trim(); render(); }
+  else if (act === 'forgot-cancel') { ui.forgot = null; syncMsg = ''; render(); }
+  else if (act === 'forgot-resend') { await sendRecovery(ui.forgotEmail); if (ui.forgot === 'code') toast('Reset email sent again'); }
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
   else if (act === 'goal') { upsertItem({ ...prefs(), goal: Number(a.dataset.v) }); }
   else if (act === 'remind-on') enableReminders();
@@ -1110,8 +1186,15 @@ document.addEventListener('submit', async e => {
   if (f.dataset.act === 'savecfg') {
     meta.sbUrl = f.url.value.trim(); meta.sbKey = f.key.value.trim(); persist(); await initSync(); render();
   } else if (f.dataset.act === 'signin') {
+    ui.lastEmail = f.email.value.trim();
     const { error } = await sb.auth.signInWithPassword({ email: f.email.value, password: f.pw.value });
-    syncMsg = error ? error.message : ''; render();
+    syncMsg = error ? (/invalid login/i.test(error.message) ? 'Wrong email or password. Tap “Forgot password?” to reset it.' : error.message) : ''; render();
+  } else if (f.dataset.act === 'forgot-send') {
+    await sendRecovery(f.email.value);
+  } else if (f.dataset.act === 'forgot-code') {
+    await recoverWithCode(f.code.value, f.pw.value, f.pw2.value);
+  } else if (f.dataset.act === 'newpw') {
+    await setNewPassword(f.pw.value, f.pw2.value);
   }
 });
 // ── Pull to refresh: sync with the cloud + check for an app update ─────────
@@ -1202,6 +1285,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { re
 setInterval(() => { if (!document.hidden) pull(); }, 120000);
 
 // ── Boot ────────────────────────────────────────────────────────────────────
+const openedFromResetLink = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search);
 {
   const hasSession = Object.keys(localStorage).some(k => /^sb-.+-auth-token$/.test(k));
   if (!hasSession && items.some(i => !i.demo)) stashPersonal();          // signed out → generic demo view
