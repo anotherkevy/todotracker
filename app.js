@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.23.0';
+const APP_VERSION = '1.23.1';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -861,7 +861,7 @@ const closeSheet = () => { $('#sheet').classList.add('hidden'); $('#sheet').inne
 // Jump to a todo (from the "Added to…" toast) and open it for editing
 function gotoItem(id) {
   const cur = byId(id); if (!cur || !CATS[cur.cat]) return;
-  ui.nav = 'fwd'; ui.tab = cur.cat; ui.openList = null; ui.drawer = false; meta.tab = ui.tab; persist();
+  ui.tab = cur.cat; ui.openList = null; ui.drawer = false; meta.tab = ui.tab; persist();
   render(); window.scrollTo(0, 0);
   openSheet({ ...cur }, false);
 }
@@ -1501,7 +1501,7 @@ function setupBanner() {
 document.addEventListener('click', async e => {
   if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
   const tab = e.target.closest('[data-tab]');
-  if (tab) { ui.nav = tab.dataset.tab === ui.tab ? null : 'fwd'; ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
+  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#settingsBtn')) { ui.tab = 'settings'; ui.drawer = false; render(); return; }
   if (e.target.closest('#menuBtn') || e.target.closest('#scrim')) { ui.drawer = !ui.drawer && !e.target.closest('#scrim'); render(); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
