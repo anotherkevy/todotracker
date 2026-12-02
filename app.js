@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -44,15 +44,14 @@ const CTX = {
   store:  { icon: '🛒', label: 'Store' },
   gym:    { icon: '🏋️', label: 'Gym' },
 };
-const PLACES = [
-  { id: 'home',    label: '🏠 Home',          ctx: ['home', 'laptop', 'phone'], words: ['home', 'house', 'apartment', 'couch', 'apt'] },
-  { id: 'coffee',  label: '☕ Coffee shop',    ctx: ['laptop', 'phone'],         words: ['coffee', 'cafe', 'café', 'starbucks', 'library', 'office', 'work', 'desk', 'laptop'] },
-  { id: 'out',     label: '🚗 Out & about',    ctx: ['out', 'store', 'phone'],   words: ['out', 'car', 'driving', 'errand', 'town', 'downtown', 'around'] },
-  { id: 'store',   label: '🛒 At a store',     ctx: ['store', 'phone'],          words: ['store', 'costco', 'target', 'grocery', 'trader', 'safeway', 'walmart', 'mall', 'shop', 'market'] },
-  { id: 'gym',     label: '🏋️ Gym',            ctx: ['gym', 'phone'],           words: ['gym', 'muok', 'climbing', 'muay thai', 'studio', 'workout'] },
-  { id: 'waiting', label: '⏳ Just my phone',  ctx: ['phone'],                   words: ['waiting', 'line', 'phone', 'commute', 'train', 'bus', 'doctor', 'appointment'] },
+// Home page: proactive suggestions, optionally narrowed to where you are
+const CONTEXTS = [
+  { id: 'all',    icon: '✨', label: 'All' },
+  { id: 'home',   icon: '🏠', label: 'Home',   match: i => ['household', 'daily', 'general'].includes(i.cat) || i.ctx?.includes('home') || i.ctx?.includes('phone') },
+  { id: 'remote', icon: '💻', label: 'Remote', match: i => ['desk', 'finance'].includes(i.cat) || (i.ctx?.includes('phone') && i.cat !== 'shopping') },   // desk + finance (+ calls)
+  { id: 'gym',    icon: '🏋️', label: 'Gym',    match: i => i.cat === 'gym' || i.ctx?.includes('gym') },
+  { id: 'store',  icon: '🛒', label: 'Store',  match: i => i.cat === 'shopping' || i.ctx?.includes('store') },
 ];
-const TIMES = [{ m: 15, l: '15 min' }, { m: 30, l: '30 min' }, { m: 60, l: '1 hr' }, { m: 9999, l: '2 hr+' }];
 const RECURS = [['', 'Does not repeat'], ['1d', 'Every day'], ['2d', 'Every 2 days'], ['3d', 'Every 3 days'],
   ['1w', 'Every week'], ['2w', 'Every 2 weeks'], ['1m', 'Every month'], ['3m', 'Every 3 months'],
   ['6m', 'Every 6 months'], ['12m', 'Every year']];
@@ -306,7 +305,7 @@ const storesInUse = () => {
 };
 
 // ── App state ───────────────────────────────────────────────────────────────
-const ui = { tab: meta.tab || 'now', place: null, mins: 9999 /* time filter hidden for now */, showDone: {}, drawer: false };
+const ui = { tab: meta.tab || 'now', where: meta.where || 'all', showDone: {}, drawer: false };
 const TABS = [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
 const badgeCount = k => !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
@@ -440,34 +439,25 @@ function viewCat(cat) {
 const section = (title, list) => list.length ? `${title ? `<div class="sec-h"><span>${esc(title)}</span></div>` : ''}<div class="list">${list.map(i => row(i)).join('')}</div>` : '';
 
 // ── Proactive "Now" view ────────────────────────────────────────────────────
-function parseFreeText(s) {
-  s = s.toLowerCase(); let place = null, mins = null;
-  for (const p of PLACES) if (p.words.some(w => s.includes(w))) { place = p.id; break; }
-  const m = s.match(/(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|m|min|mins|minutes)\b/);
-  if (m) mins = Math.round(parseFloat(m[1]) * (m[2].startsWith('h') ? 60 : 1));
-  else if (/half (an )?hour/.test(s)) mins = 30;
-  else if (/an hour|1 hour/.test(s)) mins = 60;
-  else if (/few minutes|quick|couple min/.test(s)) mins = 15;
-  else if (/all day|afternoon|morning|evening|free/.test(s)) mins = 9999;
-  return { place, mins };
+// Rank open tasks by how much they deserve attention right now
+function suggestScore(i) {
+  const du = daysUntil(i); let s = 0;
+  if (du !== null) s += du < 0 ? 60 + Math.min(-du, 10) * 2 : du === 0 ? 40 : du === 1 ? 22 : du <= 3 ? 12 : du <= 7 ? 5 : 0;
+  s += ({ high: 30, medium: 15, low: 5 })[i.priority] || 0;
+  if (i.cat === 'daily') s += 18;
+  if (i.pinned) s += 8;
+  if (i.hh && i.assignee === user?.id) s += 6;
+  if (i.mins && i.mins <= 15) s += 3;
+  return s;
 }
-function suggestions(placeId, mins) {
-  const P = PLACES.find(p => p.id === placeId), avail = new Set(P.ctx);
-  const cands = items.filter(i => isOpen(i) && i.cat !== 'shopping'
-    && (i.ctx || []).some(c => avail.has(c))
-    && (!i.recur || i.cat === 'daily' || daysUntil(i) === null || daysUntil(i) <= 1)
-    && (i.mins || 15) <= mins);
-  const score = i => {
-    let s = 10; const du = daysUntil(i);
-    s += ({ high: 30, medium: 15, low: 5 })[i.priority] || 0;
-    if (du !== null) { if (du < 0) s += 40 + Math.min(-du, 10) * 2; else if (du === 0) s += 30; else if (du === 1) s += 15; else if (du <= 7) s += 5; }
-    if (i.cat === 'daily') s += 20;
-    return s;
-  };
-  cands.sort((a, b) => score(b) - score(a));
-  const plan = [], rest = []; let used = 0;
-  for (const c of cands) { const m = c.mins || 15; if (used + m <= mins) { plan.push(c); used += m; } else rest.push(c); }
-  return { plan, rest, used, avail };
+function suggestionsFor(where) {
+  const c = CONTEXTS.find(x => x.id === where) || CONTEXTS[0];
+  return items.filter(i => isOpen(i) && CATS[i.cat] && !i.deleted
+      && !(i.hh && i.assignee && i.assignee !== user?.id)                    // someone else's shared task
+      && !(i.recur && i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) > 2) // repeating chore not due yet
+      && (where === 'store' ? true : i.cat !== 'shopping')                    // shopping only when at a store
+      && (!c.match || c.match(i)))
+    .sort((a, b) => suggestScore(b) - suggestScore(a) || cmp(a, b));
 }
 function scoreMini() {
   const s = scoreStats(), pct = Math.max(0, Math.min(100, Math.round(100 * s.today / s.goal)));
@@ -486,32 +476,31 @@ function alertArea() {
     ${a.all.length > 4 ? `<button class="link alert-more" data-act="alertsall">${showAll ? 'Show less' : `Show all ${a.all.length}`}</button>` : ''}</div>`;
 }
 function viewNow() {
-  let h = alertArea() + scoreMini() + `<div class="label">Where are you?</div>
-    <div class="chips">${PLACES.map(p => `<button class="pill ${ui.place === p.id ? 'on' : ''}" data-act="place" data-v="${p.id}">${p.label}</button>`).join('')}</div>
-`;
+  const where = ui.where, c = CONTEXTS.find(x => x.id === where) || CONTEXTS[0];
+  let h = `<div class="ctx-seg" role="tablist">${CONTEXTS.map(x => `<button role="tab" class="${x.id === where ? 'on' : ''}" data-act="where" data-v="${x.id}"><span>${x.icon}</span>${x.label}</button>`).join('')}</div>`;
+  h += scoreMini();
+  if (where === 'all') h += alertArea();
+  if (where === 'store') return h + storeSuggestions();
 
-  if (!ui.place) {
-    const open = items.filter(isOpen);
-    const overdue = []; // shown in the alert area above
-    const todayL = open.filter(i => i.cat !== 'daily' && daysUntil(i) === 0);
-    const daily = open.filter(i => i.cat === 'daily');
-    h += `<div class="sec-h"><span>Today at a glance</span></div>`;
-    if (!todayL.length && !daily.length && !attention().all.length) h += `<p class="empty">You're all caught up 🎉</p>`;
-    else if (!todayL.length && !daily.length) h += `<p class="empty small">Nothing else due today.</p>`;
-    if (overdue.length) h += `<div class="sec-h small"><span>Overdue</span></div><div class="list">${overdue.map(i => row(i, { showCat: true })).join('')}</div>`;
-    if (todayL.length) h += `<div class="sec-h small"><span>Due today</span></div><div class="list">${todayL.map(i => row(i, { showCat: true })).join('')}</div>`;
-    if (daily.length) h += `<div class="sec-h small"><span>Daily habits left</span></div><div class="list">${daily.map(i => row(i, { showCat: true })).join('')}</div>`;
-    return h;
+  const shownInAlerts = where === 'all' ? new Set(attention().all.slice(0, ui.showAlerts ? 999 : 4).map(i => i.id)) : new Set();
+  const list = suggestionsFor(where).filter(i => !shownInAlerts.has(i.id));
+  const limit = ui.moreSugg ? 30 : 6;
+  h += `<div class="sec-h"><span>${where === 'all' ? 'Suggested for you' : `Suggested · ${c.label}`}</span>${list.length ? `<span class="sec-count">${list.length}</span>` : ''}</div>`;
+  if (!list.length) return h + `<p class="empty">${where === 'all' ? "You're all caught up 🎉" : `Nothing to do for ${c.label.toLowerCase()} right now 🎉`}</p>`;
+  h += `<div class="list">${list.slice(0, limit).map(i => row(i, { showCat: true })).join('')}</div>`;
+  if (list.length > 6) h += `<button class="link alert-more" data-act="moresugg">${ui.moreSugg ? 'Show fewer' : `Show ${Math.min(list.length, 30) - 6} more`}</button>`;
+  return h;
+}
+function storeSuggestions() {
+  const shop = suggestionsFor('store').filter(i => i.cat === 'shopping'), other = suggestionsFor('store').filter(i => i.cat !== 'shopping');
+  let h = '';
+  if (!shop.length && !other.length) return `<div class="sec-h"><span>Suggested · Store</span></div><p class="empty">Your shopping list is empty 🎉</p>`;
+  const groups = {}; shop.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
+  for (const st of storesInUse()) {
+    const g = (groups[st] || []).sort((a, b) => (b.refund ? 1 : 0) - (a.refund ? 1 : 0));
+    if (g.length) h += `<div class="sec-h"><span>${esc(st)} · ${g.length}</span></div><div class="list">${g.map(i => row(i)).join('')}</div>`;
   }
-  const { plan, rest, used, avail } = suggestions(ui.place, ui.mins);
-  const shop = items.filter(i => i.cat === 'shopping' && isOpen(i));
-  if (avail.has('store') && shop.length) {
-    const stores = [...new Set(shop.map(i => i.store).filter(Boolean))];
-    h += `<button class="card-link" data-act="goto" data-v="shopping">🛒 <b>${shop.length} thing${shop.length > 1 ? 's' : ''} on your shopping list</b>${stores.length ? `<span>${esc(stores.join(', '))}</span>` : ''}</button>`;
-  }
-  if (!plan.length && !rest.length) return h + `<p class="empty">Nothing fits here right now. Enjoy the free time ☕</p>`;
-  const all = plan.concat(rest);
-  h += `<div class="sec-h"><span>You can knock out · ${all.length}</span></div><div class="list">${all.map(i => row(i, { showCat: true })).join('')}</div>`;
+  if (other.length) h += `<div class="sec-h"><span>Also while you're out</span></div><div class="list">${other.map(i => row(i, { showCat: true })).join('')}</div>`;
   return h;
 }
 
@@ -1100,8 +1089,8 @@ document.addEventListener('click', async e => {
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }
   else if (act === 'close') closeSheet();
-  else if (act === 'place') { ui.place = ui.place === a.dataset.v ? null : a.dataset.v; render(); }
-  else if (act === 'mins') { ui.mins = Number(a.dataset.v); render(); }
+  else if (act === 'where') { ui.where = a.dataset.v; ui.moreSugg = false; meta.where = ui.where; persist(); render(); }
+  else if (act === 'moresugg') { ui.moreSugg = !ui.moreSugg; render(); }
   else if (act === 'goto') { ui.tab = a.dataset.v; render(); }
   else if (act === 'showdone') { ui.showDone[a.dataset.cat] = !ui.showDone[a.dataset.cat]; render(); }
   else if (act === 'clearcart') { items.filter(i => i.cat === 'shopping' && i.done && !i.deleted).forEach(i => upsertItem({ ...i, deleted: true }, { silent: true })); render(); }

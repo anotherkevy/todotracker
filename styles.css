@@ -399,3 +399,13 @@ html, body { overscroll-behavior-y: none; }
 .share-link:active { background: var(--card); }
 .share-link u { text-decoration: none; color: var(--accent); }
 .share-link .face { width: 20px; height: 20px; font-size: 10px; box-shadow: 0 0 0 2px var(--bg); }
+
+/* v1.16: Home page — context selector + suggestions */
+.ctx-seg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; background: var(--card); border-radius: 14px; padding: 4px; margin: 2px 0 12px; }
+.ctx-seg button { border: 0; background: none; border-radius: 10px; padding: 7px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--muted);
+  display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.ctx-seg button span { font-size: 18px; line-height: 1; filter: grayscale(1); opacity: .7; }
+.ctx-seg button.on { background: var(--accent-soft); color: var(--accent); }
+.ctx-seg button.on span { filter: none; opacity: 1; }
+.sec-count { font-size: 12px; background: var(--card); color: var(--muted); border-radius: 999px; padding: 1px 8px; letter-spacing: 0; }
+.score-mini { margin-bottom: 12px; }
