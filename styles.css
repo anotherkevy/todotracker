@@ -562,3 +562,52 @@ body.reordering .tabs, body.reordering #fab { opacity: .4; pointer-events: none;
   #fab.fab { left: calc(var(--side) + 32px + var(--col) + 24px + (var(--rail) - 66px) / 2); right: auto; bottom: 28px; }
   .toast, .toast.center, .ptr { left: calc(var(--side) + 32px + var(--col) / 2); }
 }
+
+/* ── v1.25 ───────────────────────────────────────────────────────────────── */
+/* v1.25.6: Scheduled count in the side menu is a quiet grey number, not a red badge */
+#drawerNav .badge.count { background: none; color: var(--muted); font-weight: 500; font-size: 13px; }
+/* v1.25.2: repeat chips — the less common ones appear after "More…" */
+.repeat-chips .more-only { display: none; }
+.repeat-chips.all .more-only { display: inline-flex; }
+.repeat-chips.all .rep-more { display: none; }
+.rep-chip, .rep-more, .ntf-chip { border: 0; background: var(--card); }
+.rep-chip.on, .ntf-chip.on { background: var(--accent); color: #fff; font-weight: 600; }
+.rep-more { color: var(--accent); }
+.ntf-custom { margin-top: 8px; }
+/* v1.25.7: delete choices for a repeating task */
+.action-sheet { position: absolute; left: 10px; right: 10px; bottom: calc(env(safe-area-inset-bottom) + 10px); max-width: 520px; margin: 0 auto; animation: up .25s ease-out; }
+.as-group { background: color-mix(in srgb, var(--card) 96%, transparent); border-radius: 14px; overflow: hidden; text-align: center; }
+.as-h { padding: 14px 16px; font-size: 13px; color: var(--muted); border-bottom: .5px solid var(--line); }
+.as-h b { display: block; color: var(--text); font-size: 14px; margin-bottom: 2px; }
+.as-btn { display: block; width: 100%; border: 0; border-bottom: .5px solid var(--line); background: none; padding: 15px; font-size: 18px; color: var(--bad); }
+.as-btn:last-child { border-bottom: 0; }
+.as-cancel { display: block; width: 100%; margin-top: 8px; border: 0; border-radius: 14px; background: var(--card); padding: 15px; font-size: 18px; font-weight: 600; color: var(--accent); }
+@media (min-width: 600px) { .action-sheet { top: 50%; bottom: auto; transform: translateY(-50%); width: 360px; animation: fade .2s; } }
+/* v1.25.8: Coming up box on Home */
+.coming-area { background: color-mix(in srgb, var(--accent) 7%, var(--card)); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: var(--radius); padding: 10px; margin: 4px 0 12px; }
+.coming-h { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 4px 8px; font-weight: 700; color: var(--accent); font-size: 15px; }
+.coming-area .list { margin: 0; }
+/* v1.25.9: who a list is shared with, on its card */
+.lc-who { display: flex; align-items: center; gap: 6px; }
+.lc-who .face { width: 20px; height: 20px; font-size: 10px; }
+/* v1.25.11: What's new */
+.setrow { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; text-align: left; font-size: 16px; color: var(--text); }
+.wn-pop { gap: 6px; padding-top: 20px; }
+.wn-pop h3 { margin: 4px 0 0; font-size: 21px; }
+.wn-pop ul { margin: 6px 0 12px; padding-left: 20px; line-height: 1.45; }
+.wn-tag { align-self: flex-start; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 12px; border-radius: 999px; padding: 3px 10px; }
+.wn-btns { display: flex; gap: 8px; }
+.wn-btns button { flex: 1; border: 0; border-radius: 12px; padding: 13px; font-size: 16px; font-weight: 600; }
+.wn-b1 { background: var(--accent); color: #fff; } .wn-b2 { background: var(--card); color: var(--accent); }
+.wn-ver ul { margin: 8px 0 10px; padding-left: 20px; line-height: 1.45; font-size: 15px; }
+.wn-vh { display: flex; justify-content: space-between; align-items: baseline; }
+.wn-vh b { font-size: 18px; }
+.wn-new { background: var(--warn); color: #fff; font-size: 11px; border-radius: 6px; padding: 1px 6px; vertical-align: middle; margin-left: 4px; }
+.wn-shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.wn-shot { flex: none; width: 132px; border: 0; background: none; padding: 0; text-align: left; }
+.wn-shot img { width: 132px; height: 230px; object-fit: cover; object-position: top; border-radius: 10px; border: .5px solid var(--line); display: block; }
+.wn-shot span { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.3; }
+.shot-view { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; gap: 10px; }
+.shot-view img { max-width: 100%; max-height: 82vh; border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.4); }
+.shot-view p { color: #fff; margin: 0; font-size: 14px; text-align: center; }

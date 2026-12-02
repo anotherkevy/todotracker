@@ -108,6 +108,8 @@ create table if not exists public.lists (
   owner_id uuid not null default auth.uid() references auth.users on delete cascade,
   name text not null, stores jsonb not null default '[]',
   created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+-- v1.25: a list belongs to Shopping or General
+alter table public.lists add column if not exists kind text not null default 'shopping';
 create table if not exists public.list_members (
   list_id uuid not null references public.lists on delete cascade,
   user_id uuid not null default auth.uid() references auth.users on delete cascade,

@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.24.0';
+const APP_VERSION = '1.25.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -16,9 +16,11 @@ const DEFAULT_STORES = ['Costco / Bulk', 'Groceries'];
 const LS_ITEMS = 'lifetodo.items.v1';
 const LS_META = 'lifetodo.meta';
 const LS_DIRTY = 'lifetodo.dirty';
+const LS_SEEN = 'lifetodo.seenVersion'; // v1.25.11: last app version opened on this device (for "What's new")
 const LS_STASH = 'lifetodo.stash'; // your tasks, set aside on this device while signed out (restored on sign-in)
 
 const CATS = {
+  general:   { label: 'General',   icon: '📋', ctx: ['home', 'laptop'], add: 'Add anything…' },   // v1.25.10: first category
   errands:   { label: 'Errands',   icon: '🚗', ctx: ['out'], add: 'Add an errand…' },
   shopping:  { label: 'Shopping',  icon: '🛒', ctx: ['store'], add: 'Add item (e.g. milk @costco)…' },
   household: { label: 'Household', icon: '🧹', ctx: ['home'], add: 'Add a household task…' },
@@ -26,7 +28,6 @@ const CATS = {
   gym:       { label: 'Gym',       icon: '🏋️', ctx: ['gym'], add: 'Add a workout or class…' },
   finance:   { label: 'Finance',   icon: '💵', ctx: ['laptop'], add: 'Add a bill or money task…' },
   desk:      { label: 'Desk',      icon: '💻', ctx: ['laptop'], add: 'Add a desk / laptop task…' },
-  general:   { label: 'General',   icon: '📋', ctx: ['home', 'laptop'], add: 'Add anything…' },
 };
 // Home icon (the start page)
 const HOME_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -132,6 +133,27 @@ function isOpen(it) {
   return !it.done;
 }
 const daysUntil = it => it.due ? diffDays(today(), it.due) : null;
+// ── v1.25: repeating tasks rest after check-off until their next cycle ───────
+// showDate: when a repeating task should reappear before its due date.
+//   "Notify me" set → that many days early; Finance → start of the due week (weekly / every 2 weeks)
+//   or the 1st of the due month (monthly or longer); everything else → on the due date.
+const hasNotify = it => it.notify !== null && it.notify !== undefined && it.notify !== '';
+function showDate(it) {
+  if (!it.due) return null;
+  if (hasNotify(it)) return addDays(it.due, -Number(it.notify));
+  if (it.cat === 'finance' && it.recur) {
+    const { n, unit } = it.recur;
+    if (unit === 'month') return it.due.slice(0, 8) + '01';
+    if (unit === 'week' || (unit === 'day' && n >= 7)) return addDays(it.due, -((parseD(it.due).getDay() + 6) % 7));
+  }
+  return it.due;
+}
+const isRepeating = it => !!it.recur && it.cat !== 'daily';
+const hiddenNow = it => isRepeating(it) && !it.deleted && !!it.hideUntil && today() < it.hideUntil;
+const restingUntil = it => { const d = showDate(it); return d && d > today() ? d : null; };
+// "Coming up": a task with Notify me, between its notify date and the day before it's due
+const isComingUp = it => hasNotify(it) && it.due && isOpen(it) && !hiddenNow(it) && it.cat !== 'daily'
+  && today() >= addDays(it.due, -Number(it.notify)) && today() < it.due;
 function streak(it) {
   const h = new Set(it.history || []); let d = today(), s = 0;
   if (!h.has(d)) d = addDays(d, -1);
@@ -154,6 +176,7 @@ function complete(id) {
     while (nx <= today()) nx = addRecur(nx, n.recur);
     n.due = nx; n.lastDone = today();
     n.history = [...(n.history || []), today()].slice(-60);
+    n.hideUntil = restingUntil(n);   // v1.25.5: rest until the next cycle
   } else {
     n.done = true; n.doneAt = new Date().toISOString();
     if (n.hh && user) n.doneBy = user.id;
@@ -162,7 +185,7 @@ function complete(id) {
   upsertItem(n);
   const ptsAfter = dayPoints(today()), gained = ptsAfter - ptsBefore, goal = dailyGoal();
   const reached = ptsBefore < goal && ptsAfter >= goal;
-  const nextTxt = n.recur && n.cat !== 'daily' ? ` · next ${fmtDate(n.due)}` : '';
+  const nextTxt = n.recur && n.cat !== 'daily' ? ` · Next: ${fmtDate(n.due)}` : '';
   const cel = reached
     ? { icon: '🎉', title: 'Productive day!', sub: `${ptsAfter} pts · goal reached` }
     : { icon: '✓', title: n.title, sub: `+${gained} pts${nextTxt}` };
@@ -228,7 +251,7 @@ function scoreStats() {
 }
 const dayPoints = d => scoreStats().net(d);
 function attention() {
-  const open = items.filter(i => isOpen(i) && CATS[i.cat] && !(i.hh && i.assignee && i.assignee !== user?.id));
+  const open = items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && !(i.hh && i.assignee && i.assignee !== user?.id));
   const overdue = open.filter(i => i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) < 0);
   const high = open.filter(i => i.priority === 'high' && !overdue.includes(i));
   return { overdue, high, all: [...overdue.sort(cmp), ...high.sort(cmp)] };
@@ -241,8 +264,34 @@ function uncomplete(id) {
 }
 function removeItem(id) {
   const it = byId(id); if (!it) return; const before = { ...it };
+  if (isRepeating(it)) { openRepeatDelete(it); return; }   // v1.25.7
   upsertItem({ ...it, deleted: true });
   toast(`Deleted “${it.title}”`, () => upsertItem({ ...before, deleted: false }));
+}
+// v1.25.7: a repeating task asks whether to skip this occurrence or delete the whole series
+function openRepeatDelete(it) {
+  const s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-rd="cancel"></div>
+  <div class="action-sheet" role="dialog" aria-label="Delete repeating task">
+    <div class="as-group"><div class="as-h"><b>Delete “${esc(it.title)}”?</b>It repeats ${esc(recurLabel(it.recur))}.</div>
+      <button class="as-btn" data-rd="skip">Skip this one</button>
+      <button class="as-btn" data-rd="all">Delete all future</button></div>
+    <button class="as-cancel" data-rd="cancel">Cancel</button>
+  </div>`;
+  s.classList.remove('hidden');
+  s.querySelectorAll('[data-rd]').forEach(b => b.onclick = e => {
+    e.stopPropagation(); const what = b.dataset.rd; closeSheet();
+    const before = JSON.parse(JSON.stringify(it));
+    if (what === 'skip') {
+      const n = { ...it }; let nx = addRecur(n.due || today(), n.recur);
+      while (nx <= today()) nx = addRecur(nx, n.recur);
+      n.due = nx; n.hideUntil = restingUntil(n);
+      upsertItem(n); toast(`Skipped · Next: ${fmtDate(n.due)}`, () => upsertItem(before));
+    } else if (what === 'all') {
+      upsertItem({ ...it, deleted: true });
+      toast(`Deleted “${it.title}”`, () => upsertItem({ ...before, deleted: false }));
+    } else render();   // put a swiped row back
+  });
 }
 
 // ── UI helpers ──────────────────────────────────────────────────────────────
@@ -282,7 +331,7 @@ function dueChip(du, time) {
   if (du <= 6) return `<span class="chip">${parseD(addDays(today(), du)).toLocaleDateString(undefined, { weekday: 'short' })}${t}</span>`;
   return `<span class="chip">${fmtDate(addDays(today(), du))}${t}</span>`;
 }
-function row(it, { showCat = false, inList = null, lists = false, reorder = false } = {}) {
+function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false } = {}) {
   const open = isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
   if (it.hh || it.sl) {
@@ -291,6 +340,7 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   }
   if (showCat) m.push(`<span>${CATS[it.cat].icon} ${CATS[it.cat].label}</span>`);
   if (it.cat === 'daily') { const s = streak(it); if (s) m.push(`<span>🔥 ${s} day${s > 1 ? 's' : ''}</span>`); }
+  else if (dueIn && du > 0) m.push(`<span class="chip warn">${du === 1 ? 'Due tomorrow' : du <= 7 ? `Due in ${du} days` : `Due ${fmtDate(it.due)}`}</span>`);
   else if (open || it.recur) m.push(dueChip(du, it.dueTime));
   if (it.recur && it.cat !== 'daily') m.push(`<span>↻ ${esc(recurLabel(it.recur))}</span>`);
   if (it.amount) m.push(`<span>${money(it.amount)}</span>`);
@@ -326,15 +376,17 @@ const storesInUse = () => {
 
 // ── App state ───────────────────────────────────────────────────────────────
 const ui = { tab: meta.tab || 'now', where: meta.where || 'all', showDone: {}, drawer: false, openList: null, listsExpanded: false };
-const TABS = [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
-const badgeCount = k => !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
+const SCHED_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`;
+const TABS = [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ['scheduled', SCHED_ICON, 'Scheduled'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
+const scheduledItems = () => items.filter(i => isRepeating(i) && !i.deleted && CATS[i.cat] && !(i.hh && hh && i.hh !== hh.id)).sort(cmp);
+const badgeCount = k => k === 'scheduled' ? scheduledItems().length : !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && !hiddenNow(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
 function render() {
   // Side drawer (mobile: slides in from ☰; desktop: always-visible sidebar)
   $('#drawerNav').innerHTML = TABS.map(([k, ic, l]) => {
     const n = badgeCount(k);
-    return `<button data-tab="${k}" class="${ui.tab === k ? 'on' : ''}"><span class="ic">${ic}</span><span>${l}</span>${n ? `<i class="badge">${n}</i>` : ''}</button>`
-      + (k === 'score' ? '<hr class="nav-div">' : '');   // v1.24.6: separate categories from Home / Pinned / Activity
+    return `<button data-tab="${k}" class="${ui.tab === k ? 'on' : ''}"><span class="ic">${ic}</span><span>${l}</span>${n ? `<i class="badge ${k === 'scheduled' ? 'count' : ''}">${n}</i>` : ''}</button>`
+      + (k === 'scheduled' ? '<hr class="nav-div">' : '');   // v1.24.6: separate categories from Home / Pinned / Activity
   }).join('') + `<button data-tab="settings" class="${ui.tab === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span><span>Settings</span></button>`;
   document.body.classList.toggle('drawer-open', ui.drawer);
   document.body.classList.toggle('on-settings', ui.tab === 'settings');
@@ -353,6 +405,8 @@ function render() {
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
   else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = banner + viewScore(); }
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = banner + viewPinned(); }
+  else if (ui.tab === 'scheduled') { $('#title').textContent = 'Scheduled'; v.innerHTML = viewScheduled(); }
+  else if (ui.tab === 'whatsnew') { $('#title').textContent = "What's new"; v.innerHTML = viewWhatsNew(); }
   else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = (ui.tab === 'household' || ui.tab === 'shopping' ? inviteBanner() : '') + banner + viewCat(ui.tab); }
   // Page-transition slide: forward (into a page) slides left, back slides right.
   if (ui.nav) { v.classList.remove('view-fwd', 'view-back'); void v.offsetWidth; v.classList.add(ui.nav === 'back' ? 'view-back' : 'view-fwd'); ui.nav = null; }
@@ -368,7 +422,7 @@ function togglePinList(cat) {
 }
 function viewPinned() {
   const lists = pinnedLists();
-  const tasks = items.filter(i => i.pinned && !i.deleted && CATS[i.cat]);
+  const tasks = items.filter(i => i.pinned && !i.deleted && CATS[i.cat] && !hiddenNow(i));
   const open = tasks.filter(isOpen).sort(cmp), closed = tasks.filter(i => !isOpen(i));
   const canReorderLists = lists.length > 1, canReorderTasks = open.length > 1;
   const canReorder = canReorderLists || canReorderTasks;
@@ -406,6 +460,15 @@ function pinnedOrdered(open) {
   const order = prefs().pinnedOrder || [];
   const rank = id => { const i = order.indexOf(id); return i < 0 ? 1e9 : i; };
   return [...open].sort((a, b) => rank(a.id) - rank(b.id) || cmp(a, b));
+}
+
+// ── Scheduled (v1.25.6): every repeating task by its next date ──────────────
+function viewScheduled() {
+  const all = scheduledItems(), wk = addDays(today(), 6);
+  const soon = all.filter(i => !i.due || i.due <= wk), later = all.filter(i => i.due && i.due > wk);
+  if (!all.length) return `<p class="empty">No repeating tasks yet.<br><span class="small">Pick a repeat in the Schedule menu when adding a task — it shows up here.</span></p>`;
+  const sec = (t, l) => l.length ? `<div class="sec-h"><span>${t}</span></div><div class="list">${l.map(i => row(i, { showCat: true })).join('')}</div>` : '';
+  return sec('This week', soon) + sec('Later', later);
 }
 
 // ── Activity page ──────────────────────────────────────────────────────────────
@@ -451,7 +514,7 @@ function viewScore() {
 // ── Category views ──────────────────────────────────────────────────────────
 function viewCat(cat) {
   const all = items.filter(i => i.cat === cat && !i.deleted && (cat !== 'household' || !i.hh || i.hh === hh?.id));
-  const open = all.filter(isOpen).sort(cmp);
+  const open = all.filter(i => isOpen(i) && !hiddenNow(i)).sort(cmp);
   const closed = all.filter(i => !isOpen(i));
   let h = '';
 
@@ -464,38 +527,49 @@ function viewCat(cat) {
     h += shoppingListsSection();
     h += shoppingTodos(open, closed);
   } else {
+    if (cat === 'general') {   // v1.25.9: lists at the top, loose to-dos below
+      if (ui.openList && listById(ui.openList) && listKind(listById(ui.openList)) === 'general') return listDetailView(listById(ui.openList));
+      h += shoppingListsSection('general');
+      h += `<div class="sec-h"><span>To-dos${open.length ? ` · ${open.length}` : ''}</span><button class="link" data-act="new" data-cat="general">+ Add</button></div>`;
+      if (!open.length) h += `<p class="empty small-empty">Nothing here yet 🎉</p>`;
+    }
     if (cat === 'finance') {
       const soon = open.filter(i => i.amount && i.due && daysUntil(i) <= 30).reduce((s, i) => s + Number(i.amount), 0);
       if (soon) h += `<div class="summary"><span>Due in the next 30 days: <b>${money(soon)}</b></span></div>`;
     }
     const now = open.filter(i => !i.due || daysUntil(i) <= 7), later = open.filter(i => i.due && daysUntil(i) > 7);
-    h += section(later.length ? 'Up next' : '', now) + (later.length ? section('Later', later) : '');
+    const sect = (t, l) => cat === 'general' ? (l.length ? `${t ? `<div class="sec-h"><span>${esc(t)}</span></div>` : ''}<div class="list">${l.map(i => row(i, { lists: true })).join('')}</div>` : '') : section(t, l);
+    h += sect(later.length ? 'Up next' : '', now) + (later.length ? sect('Later', later) : '');
     if (closed.length) {
       const showing = ui.showDone[cat];
       h += `<div class="sec-h"><button class="link" data-act="showdone" data-cat="${cat}">${showing ? 'Hide' : 'Show'} completed (${closed.length})</button></div>`;
       if (showing) h += `<div class="list">${closed.sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, 40).map(i => row(i)).join('')}</div>`;
     }
   }
-  if (!all.length && cat !== 'shopping' && cat !== '_list') h += `<p class="empty">Nothing here yet. Tap + to add one.</p>`;
+  if (!all.length && cat !== 'shopping' && cat !== 'general' && cat !== '_list') h += `<p class="empty">Nothing here yet. Tap + to add one.</p>`;
   if (cat === 'household') h += shareCard();   // small, low-key option at the bottom
   return h;
 }
 const section = (title, list) => list.length ? `${title ? `<div class="sec-h"><span>${esc(title)}</span></div>` : ''}<div class="list">${list.map(i => row(i)).join('')}</div>` : '';
 
-// ── Shopping lists (named collections that reference shopping todos) ─────────
-// A list is a `_list` record holding name, stores and itemIds. Items stay single
-// shopping todos, so an item in several lists is one item — checking it checks all.
+// ── Lists (named collections of to-dos, in Shopping or General) ─────────────
+// A list is a `_list` record holding name, kind, stores and itemIds. Items stay single
+// to-dos, so an item in several lists is one item — checking it checks all.
+// v1.25: `kind` is the category the list belongs to ('shopping' | 'general'); missing = 'shopping'.
+const LIST_KINDS = ['shopping', 'general'];
+const listKind = l => l?.kind || 'shopping';
 const privateListDefs = () => items.filter(i => i.cat === '_list' && !i.deleted);
-function shoppingLists() {
-  const priv = privateListDefs().map(l => ({ ...l, shared: false }));
-  const shared = sharedLists.map(l => ({ id: l.id, name: l.name, stores: l.stores || [], shared: true, ownerId: l.ownerId, members: l.members || [], invites: l.invites || [], createdAt: l.createdAt,
-    itemIds: items.filter(i => i.sl === l.id && i.cat === 'shopping' && !i.deleted).map(i => i.id) }));
-  return [...priv, ...shared].sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
+function shoppingLists(kind) {
+  const priv = privateListDefs().map(l => ({ ...l, kind: listKind(l), shared: false }));
+  const shared = sharedLists.map(l => ({ id: l.id, name: l.name, kind: listKind(l), stores: l.stores || [], shared: true, ownerId: l.ownerId, members: l.members || [], invites: l.invites || [], createdAt: l.createdAt,
+    itemIds: items.filter(i => i.sl === l.id && i.cat === listKind(l) && !i.deleted).map(i => i.id) }));
+  return [...priv, ...shared].filter(l => !kind || l.kind === kind).sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
 }
 const listById = id => shoppingLists().find(l => l.id === id);
-const listItemsOf = l => l.shared
-  ? items.filter(i => i.sl === l.id && i.cat === 'shopping' && !i.deleted)
-  : (l.itemIds || []).map(byId).filter(i => i && i.cat === 'shopping' && !i.deleted);
+// hidden = a checked-off repeating item waiting for its next cycle (v1.25.5)
+const listItemsOf = l => (l.shared
+  ? items.filter(i => i.sl === l.id && i.cat === listKind(l) && !i.deleted)
+  : (l.itemIds || []).map(byId).filter(i => i && i.cat === listKind(l) && !i.deleted)).filter(i => !hiddenNow(i));
 function listProgress(l) { const its = listItemsOf(l); const done = its.filter(i => !isOpen(i)).length; return { its, done, total: its.length }; }
 function addListItem(listId, itemId) {
   const l = listById(listId); if (!l) return; const it = byId(itemId); if (!it) return;
@@ -508,14 +582,14 @@ function removeListItem(listId, itemId) {
     const it = byId(itemId); if (!it) return;
     // drop it from the shared list for everyone (tombstone), but keep it as a personal to-do
     const stamp = new Date(Date.now() - 3000).toISOString();
-    if (sb && user) sb.from('list_items').upsert({ list_id: listId, id: itemId, updated_at: stamp, data: { id: itemId, cat: 'shopping', title: it.title, deleted: true, updatedAt: stamp } }, { onConflict: 'list_id,id' }).then(() => {});
+    if (sb && user) sb.from('list_items').upsert({ list_id: listId, id: itemId, updated_at: stamp, data: { id: itemId, cat: it.cat, title: it.title, deleted: true, updatedAt: stamp } }, { onConflict: 'list_id,id' }).then(() => {});
     upsertItem({ ...it, sl: null });
   } else {
     const def = items.find(i => i.id === listId && i.cat === '_list'); if (def) upsertItem({ ...def, itemIds: (def.itemIds || []).filter(x => x !== itemId) });
   }
 }
-function newShoppingList(name, stores, itemIds) {
-  const l = { id: 'sl-' + uid(), cat: '_list', name: name.trim() || 'Shopping list', stores: stores || [], itemIds: itemIds || [], createdAt: new Date().toISOString() };
+function newShoppingList(name, stores, itemIds, kind = 'shopping') {
+  const l = { id: 'sl-' + uid(), cat: '_list', kind, name: name.trim() || (kind === 'general' ? 'List' : 'Shopping list'), stores: kind === 'shopping' ? (stores || []) : [], itemIds: itemIds || [], createdAt: new Date().toISOString() };
   upsertItem(l); return l;
 }
 
@@ -531,10 +605,10 @@ function shoppingTodos(open, closed) {
   if (closed.length) h += `<div class="sec-h"><span>In the cart (${closed.length})</span><button class="link" data-act="clearcart">Clear</button></div><div class="list">${closed.map(i => row(i)).join('')}</div>`;
   return h;
 }
-function shoppingListsSection() {
-  const all = shoppingLists();
-  let h = `<div class="sec-h"><span>Lists</span><button class="link" data-act="newlist">+ New list</button></div>`;
-  if (!all.length) return h + `<p class="empty small-empty">No lists yet. Group items into a list — e.g. a Costco run or a party menu.</p>`;
+function shoppingListsSection(kind = 'shopping') {
+  const all = shoppingLists(kind);
+  let h = `<div class="sec-h"><span>Lists</span><button class="link" data-act="newlist" data-kind="${kind}">+ New list</button></div>`;
+  if (!all.length) return h + `<p class="empty small-empty">${kind === 'general' ? 'No lists yet. Group to-dos into a list — e.g. a trip or a project — and share it.' : 'No lists yet. Group items into a list — e.g. a Costco run or a party menu.'}</p>`;
   const prog = l => listProgress(l), done = l => { const p = prog(l); return p.total > 0 && p.done === p.total; };
   const frac = l => { const p = prog(l); return p.total ? p.done / p.total : 0; };
   // least-complete first, then newest created
@@ -549,24 +623,30 @@ function shoppingListsSection() {
 }
 function listCard(l) {
   const { done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
-  const stores = (l.stores || []).join(' · ');
+  const stores = listKind(l) === 'shopping' ? (l.stores || []).join(' · ') : '';
+  const others = l.shared ? (l.members || []).filter(m => m.user_id !== user?.id) : [];
+  const who = l.shared ? `<div class="lc-stores lc-who"><span class="faces">${(l.members || []).map(face).join('')}</span>${others.length ? `Shared with ${esc(others.map(memberFirst).join(', '))}` : 'Shared'}</div>` : '';
   return `<button class="list-card" data-act="openlist" data-id="${l.id}">
     <div class="lc-top"><b>${esc(l.name)}</b><span class="lc-count">${done}/${total}</span></div>
-    ${stores ? `<div class="lc-stores">${esc(stores)}</div>` : ''}
+    ${stores ? `<div class="lc-stores">${esc(stores)}</div>` : ''}${who}
     <div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div></button>`;
 }
 function listDetailView(l) {
   const { its, done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
-  let h = `<button class="link back" data-act="backlist">‹ Shopping</button>
+  const kind = listKind(l);
+  let h = `<button class="link back" data-act="backlist">‹ ${CATS[kind].label}</button>
     <div class="list-detail-h"><h2>${esc(l.name)}</h2><button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="Edit list">⋯</button></div>
     ${(l.stores || []).length ? `<div class="lc-stores">${esc((l.stores || []).join(' · '))}</div>` : ''}
     <div class="summary"><div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div><span>${done} of ${total} checked off${pct >= 100 && total ? ' · all done 🎉' : ''}</span></div>
     <div class="sec-h"><span>Items</span><button class="link" data-act="addtolist" data-id="${l.id}">+ Add items</button></div>`;
   if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap “Add items”.</p>` + listShareLink(l);
   const open = its.filter(isOpen), closed = its.filter(i => !isOpen(i));
-  const groups = {}; open.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
-  const keys = Object.keys(groups).sort((a, b) => DEFAULT_STORES.indexOf(a) - DEFAULT_STORES.indexOf(b) || a.localeCompare(b));
-  for (const st of keys) h += `<div class="store-h">${esc(st)} · ${groups[st].length}</div><div class="list">${groups[st].map(i => row(i, { inList: l.id })).join('')}</div>`;
+  if (kind !== 'shopping') { if (open.length) h += `<div class="list">${open.sort(cmp).map(i => row(i, { inList: l.id })).join('')}</div>`; }
+  else {
+    const groups = {}; open.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
+    const keys = Object.keys(groups).sort((a, b) => DEFAULT_STORES.indexOf(a) - DEFAULT_STORES.indexOf(b) || a.localeCompare(b));
+    for (const st of keys) h += `<div class="store-h">${esc(st)} · ${groups[st].length}</div><div class="list">${groups[st].map(i => row(i, { inList: l.id })).join('')}</div>`;
+  }
   if (closed.length) h += `<div class="store-h">Checked off · ${closed.length}</div><div class="list">${closed.map(i => row(i, { inList: l.id })).join('')}</div>`;
   return h + listShareLink(l);
 }
@@ -615,16 +695,16 @@ async function removeListMember(listId, uid) {
   if (error) { toast('Couldn\'t remove: ' + error.message); return; }
   await loadSharedLists(); render(); openListShareSheet(listById(listId)); toast('Removed from list');
 }
-function openListSheet(existing) {
-  const l = existing, stores = storesInUse();
+function openListSheet(existing, kindArg) {
+  const l = existing, stores = storesInUse(), kind = l ? listKind(l) : (kindArg || 'shopping'), shop = kind === 'shopping';
   const sel = new Set(l ? (l.stores || []) : []);
   const s = $('#sheet');
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
   <form class="panel" id="listForm">
-    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${l ? 'Edit list' : 'New shopping list'}</b><button class="link strong">${l ? 'Save' : 'Create'}</button></div>
-    <label>Name<input name="name" required value="${esc(l ? l.name : '')}" placeholder="e.g. Costco run" autocomplete="off"></label>
-    <div><div class="label">Stores (optional)</div><div class="chips">${stores.map(st => `<label class="pill check-pill"><input type="checkbox" name="stores" value="${esc(st)}" ${sel.has(st) ? 'checked' : ''}>${esc(st)}</label>`).join('')}</div></div>
-    <label>Add a store<input name="newstore" placeholder="e.g. Target" autocomplete="off"></label>
+    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${l ? 'Edit list' : shop ? 'New shopping list' : 'New list'}</b><button class="link strong">${l ? 'Save' : 'Create'}</button></div>
+    <label>Name<input name="name" required value="${esc(l ? l.name : '')}" placeholder="${shop ? 'e.g. Costco run' : 'e.g. Japan trip'}" autocomplete="off"></label>
+    ${shop ? `<div><div class="label">Stores (optional)</div><div class="chips">${stores.map(st => `<label class="pill check-pill"><input type="checkbox" name="stores" value="${esc(st)}" ${sel.has(st) ? 'checked' : ''}>${esc(st)}</label>`).join('')}</div></div>
+    <label>Add a store<input name="newstore" placeholder="e.g. Target" autocomplete="off"></label>` : ''}
     ${l ? '<button type="button" class="danger" data-act="deletelist" data-id="' + l.id + '">Delete list</button>' : ''}
   </form>`;
   s.classList.remove('hidden');
@@ -632,20 +712,21 @@ function openListSheet(existing) {
   f.onsubmit = e => {
     e.preventDefault();
     const stores = [...f.querySelectorAll('input[name=stores]:checked')].map(x => x.value);
-    const ns = f.newstore.value.trim(); if (ns && !stores.includes(ns)) stores.push(ns);
-    if (l) { closeSheet(); upsertItem({ ...l, name: f.name.value.trim() || l.name, stores }); }
-    else { closeSheet(); const nl = newShoppingList(f.name.value, stores); ui.openList = nl.id; render(); }
+    const ns = f.newstore?.value.trim(); if (ns && !stores.includes(ns)) stores.push(ns);
+    if (l) { closeSheet(); if (l.shared) { sb?.from('lists').update({ name: f.name.value.trim() || l.name, stores }).eq('id', l.id).then(() => loadSharedLists().then(render)); } else upsertItem({ ...items.find(i => i.id === l.id), name: f.name.value.trim() || l.name, stores }); }
+    else { closeSheet(); const nl = newShoppingList(f.name.value, stores, [], kind); ui.openList = nl.id; render(); }
   };
   if (!l) setTimeout(() => f.name.focus(), 50);
 }
 function openAddToListSheet(l) {
   const inList = new Set(listItemsOf(l).map(i => i.id));
-  const pickable = items.filter(i => i.cat === 'shopping' && !i.deleted && isOpen(i) && !inList.has(i.id) && !(l.shared && i.sl && i.sl !== l.id));
+  const kind = listKind(l);
+  const pickable = items.filter(i => i.cat === kind && !i.deleted && isOpen(i) && !hiddenNow(i) && !inList.has(i.id) && !(l.shared && i.sl && i.sl !== l.id) && !(kind === 'general' && i.hh));
   const s = $('#sheet');
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
   <form class="panel" id="addToList">
     <div class="panel-h"><button type="button" class="link" data-act="close">Done</button><b>Add to ${esc(l.name)}</b><span></span></div>
-    <label>New item<div class="quick-add-row"><input name="newitem" placeholder="e.g. Paper towels" autocomplete="off" enterkeyhint="done"><button type="submit" class="add">Add</button></div></label>
+    <label>New item<div class="quick-add-row"><input name="newitem" placeholder="${kind === 'shopping' ? 'e.g. Paper towels' : 'e.g. Book flights'}" autocomplete="off" enterkeyhint="done"><button type="submit" class="add">Add</button></div></label>
     ${pickable.length ? `<div class="label">Existing todos</div><div class="list">${pickable.map(i => `<div class="pick-row"><span>${esc(i.title)}${i.store ? ` <i class="muted">· ${esc(i.store)}</i>` : ''}</span><button type="button" class="pick-add" data-add="${i.id}" aria-label="Add">+</button></div>`).join('')}</div>` : ''}
   </form>`;
   s.classList.remove('hidden');
@@ -654,10 +735,10 @@ function openAddToListSheet(l) {
     e.preventDefault(); const t = f.newitem.value.trim(); if (!t) return;
     const norm = s => s.trim().toLowerCase().replace(/s$/, '');
     // reuse an existing open to-do of the same name so the item links across lists (check once = checked everywhere)
-    let existing = items.find(i => i.cat === 'shopping' && !i.deleted && isOpen(i) && norm(i.title) === norm(t));
+    let existing = items.find(i => i.cat === kind && !i.deleted && isOpen(i) && norm(i.title) === norm(t));
     if (existing && l.shared && existing.sl && existing.sl !== l.id) existing = null;  // can't live in two shared lists
     if (existing) addListItem(l.id, existing.id);
-    else { const it = newItem('shopping', t, { store: (l.stores || [])[0] || 'Groceries' }); upsertItem(it, { silent: true }); addListItem(l.id, it.id); }
+    else { const it = newItem(kind, t, kind === 'shopping' ? { store: (l.stores || [])[0] || 'Groceries' } : {}); upsertItem(it, { silent: true }); addListItem(l.id, it.id); }
     f.newitem.value = ''; render(); openAddToListSheet(listById(l.id)); setTimeout(() => $('#addToList [name=newitem]')?.focus(), 0);
   };
   f.querySelectorAll('[data-add]').forEach(btn => btn.onclick = () => { addListItem(l.id, btn.dataset.add); render(); openAddToListSheet(listById(l.id)); });
@@ -677,7 +758,7 @@ function suggestScore(i) {
 }
 function suggestionsFor(where) {
   const c = CONTEXTS.find(x => x.id === where) || CONTEXTS[0];
-  return items.filter(i => isOpen(i) && CATS[i.cat] && !i.deleted
+  return items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && !i.deleted
       && !(i.hh && i.assignee && i.assignee !== user?.id)                    // someone else's shared task
       && !(i.recur && i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) > 2) // repeating chore not due yet
       && (where === 'store' ? true : i.cat !== 'shopping')                    // shopping only when at a store
@@ -706,9 +787,14 @@ function viewNow() {
   let h = scoreMini();
   h += `<div class="ctx-seg" role="tablist">${CONTEXTS.map(x => `<button role="tab" class="${x.id === where ? 'on' : ''}" data-act="where" data-v="${x.id}"><span>${x.icon}</span>${x.label}</button>`).join('')}</div>`;
   if (where === 'all') h += alertArea();
+  // v1.25.8: tasks with "Notify me" show in Coming up from their notify date until due
+  const alerted = new Set(attention().all.map(i => i.id));
+  const coming = items.filter(i => isComingUp(i) && CATS[i.cat] && !alerted.has(i.id) && !(i.hh && i.assignee && i.assignee !== user?.id)).sort(cmp);
+  if (where === 'all' && coming.length) h += `<div class="coming-area"><div class="coming-h"><span>🔔 Coming up</span><span class="alert-count">${coming.length}</span></div>
+    <div class="list">${coming.map(i => row(i, { showCat: true, dueIn: true })).join('')}</div></div>`;
   if (where === 'store') return h + storeSuggestions();
 
-  const shownInAlerts = where === 'all' ? new Set(attention().all.slice(0, ui.showAlerts ? 999 : 4).map(i => i.id)) : new Set();
+  const shownInAlerts = where === 'all' ? new Set([...attention().all.slice(0, ui.showAlerts ? 999 : 4).map(i => i.id), ...coming.map(i => i.id)]) : new Set();
   const list = suggestionsFor(where).filter(i => !shownInAlerts.has(i.id));
   const limit = ui.moreSugg ? 30 : 6;
   h += `<div class="sec-h"><span>${where === 'all' ? 'Suggested for you' : `Suggested · ${c.label}`}</span>${list.length ? `<span class="sec-count">${list.length}</span>` : ''}</div>`;
@@ -727,7 +813,7 @@ function storeSuggestions() {
     if (g.length) h += `<div class="sec-h"><span>${esc(st)} · ${g.length}</span></div><div class="list">${g.map(i => row(i)).join('')}</div>`;
   }
   if (other.length) h += `<div class="sec-h"><span>Also while you're out</span></div><div class="list">${other.map(i => row(i, { showCat: true })).join('')}</div>`;
-  const lists = shoppingLists().filter(l => listProgress(l).total > listProgress(l).done);
+  const lists = shoppingLists('shopping').filter(l => listProgress(l).total > listProgress(l).done);
   if (lists.length) h += `<div class="sec-h"><span>Your lists</span></div><div class="list-cards">${lists.map(listCard).join('')}</div>`;
   return h;
 }
@@ -740,6 +826,23 @@ const TILE_FLAG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const TILE_FLAG_ON = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4" fill="none"/><path d="M5 4h11l-2 4 2 4H5"/></svg>';
 const TILE_CAL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M4 10h16"/><circle cx="12" cy="15.5" r="1.4" fill="currentColor"/></svg>';
 const PRIORITY_PTS = { low: '+5 pts', medium: '+10 pts', high: '+15 pts' };
+// v1.25.2: repeat chips (third value = only shown after "More…")
+const REPEAT_CHIPS = [['', 'Never'], ['1d', 'Daily'], ['2d', 'Every 2 days', 1], ['3d', 'Every 3 days', 1], ['1w', 'Weekly'], ['2w', 'Every 2 weeks'],
+  ['1m', 'Monthly'], ['3m', 'Every 3 months', 1], ['6m', 'Every 6 months', 1], ['12m', 'Yearly', 1]];
+// v1.25.8: "Notify me" — days before the due date
+const NOTIFY_CHIPS = [['0', 'On the day'], ['1', '1 day before'], ['3', '3 days before'], ['7', '1 week before']];
+// v1.25.1: line icons for the Category button (white on blue, blue on light — they follow currentColor)
+const CI = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+const CAT_ICONS = {
+  errands: `<svg ${CI}><path d="M5 17h14v-5l-2-5H7l-2 5z"/><path d="M5 12h14"/><circle cx="8" cy="17" r="2"/><circle cx="16" cy="17" r="2"/></svg>`,
+  shopping: `<svg ${CI}><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path d="M3 4h2l2.4 11h10.8L20 8H6.2"/></svg>`,
+  household: `<svg ${CI}><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg>`,
+  daily: `<svg ${CI}><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
+  gym: `<svg ${CI}><path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/></svg>`,
+  finance: `<svg ${CI}><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M7 9.5v5M17 9.5v5"/></svg>`,
+  desk: `<svg ${CI}><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>`,
+  general: `<svg ${CI}><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg>`,
+};
 function openSheet(it, isNew) {
   const s = $('#sheet');
   const t = today(), dow = new Date().getDay();
@@ -784,7 +887,11 @@ function openSheet(it, isNew) {
     <div><div class="label">Date</div><div class="chips">${DATE_CHIPS.map(([l, d]) => `<button type="button" class="pill date-chip" data-date="${d}">${l}</button>`).join('')}</div></div>
     <div class="two"><label>Pick a date<input type="date" name="due" value="${it.due || ''}"></label>
       <label>Time<input type="time" name="time" value="${it.dueTime || ''}"></label></div>
-    <label data-hide="shopping">Repeats<select name="recur">${RECURS.map(([c, l]) => `<option value="${c}" ${recurToCode(it.recur) === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <div><div class="label">Repeats</div><input type="hidden" name="recur" value="${recurToCode(it.recur)}">
+      <div class="chips repeat-chips">${REPEAT_CHIPS.map(([c, l, more]) => `<button type="button" class="pill rep-chip ${more ? 'more-only' : ''}" data-rep="${c}">${l}</button>`).join('')}<button type="button" class="pill rep-chip rep-custom hidden" data-rep="__custom"></button><button type="button" class="pill rep-more" data-rep-more>More…</button></div></div>
+    <div class="notify-row"><div class="label">Notify me</div><input type="hidden" name="notify" value="${hasNotify(it) ? Number(it.notify) : ''}">
+      <div class="chips">${NOTIFY_CHIPS.map(([v, l]) => `<button type="button" class="pill ntf-chip" data-ntf="${v}">${l}</button>`).join('')}<button type="button" class="pill ntf-chip" data-ntf="custom">Custom…</button></div>
+      <label class="ntf-custom hidden">Days before<input type="number" inputmode="numeric" min="0" max="365" name="notifyDays" placeholder="e.g. 10"></label></div>
     <button type="button" class="primary" data-back>Done</button>
    </div>
   </form>`;
@@ -802,13 +909,14 @@ function openSheet(it, isNew) {
     const tile = k => f.querySelector(`.opt-tile[data-open=${k}]`);
     const c = CATS[cat], catSet = !isNew || cat !== it.cat || touched.has('cat') || !!parsed.cat;
     tile('category').className = 'opt-tile' + (catSet ? ' set' : '');
-    tile('category').innerHTML = `<span class="ti">${c.icon}</span><span class="tv">${c.label}</span>`;
+    tile('category').innerHTML = `<span class="ti">${CAT_ICONS[cat] || c.icon}</span><span class="tv">${c.label}</span>`;
     tile('priority').className = 'opt-tile' + (pri ? ` pri-${pri}` : '');
     tile('priority').innerHTML = `<span class="ti">${pri ? TILE_FLAG_ON : TILE_FLAG}</span><span class="tv">${pri ? PRIORITIES.find(x => x[0] === pri)[1] : 'Priority'}</span>`;
     let sv = '', fixed = cat === 'daily';
     if (fixed) sv = 'Every day';
-    else if (due) sv = fmtDue(due, time) + (rc && cat !== 'shopping' ? ' ↻' : '');
-    else if (rc && cat !== 'shopping') sv = recurLabel(rc).replace(/^./, x => x.toUpperCase());
+    else if (due && rc && isNew && due === today() && !time) sv = recurLabel(rc).replace(/^./, x => x.toUpperCase());
+    else if (due) sv = fmtDue(due, time) + (rc ? ' ↻' : '');
+    else if (rc) sv = recurLabel(rc).replace(/^./, x => x.toUpperCase());
     else if (time) sv = fmtTime(time);
     tile('schedule').className = 'opt-tile' + (sv ? ' set' : '') + (fixed ? ' fixed' : '');
     tile('schedule').innerHTML = `<span class="ti">${TILE_CAL}</span><span class="tv">${sv || 'Schedule'}</span>`;
@@ -816,6 +924,15 @@ function openSheet(it, isNew) {
     f.querySelectorAll('[data-pick-cat]').forEach(b => b.classList.toggle('on', b.dataset.pickCat === cat));
     f.querySelectorAll('[data-pick-pri]').forEach(b => b.classList.toggle('on', b.dataset.pickPri === pri));
     f.querySelectorAll('.date-chip').forEach(b => b.classList.toggle('on', b.dataset.date === due));
+    const code = f.recur.value, known = REPEAT_CHIPS.some(x => x[0] === code);
+    f.querySelectorAll('.rep-chip[data-rep]').forEach(b => b.classList.toggle('on', b.dataset.rep === code));
+    const cust = f.querySelector('.rep-custom'); cust.classList.toggle('hidden', known); cust.classList.toggle('on', !known);
+    if (!known && rc) cust.textContent = recurLabel(rc).replace(/^./, x => x.toUpperCase());
+    if (REPEAT_CHIPS.some(x => x[0] === code && x[2])) f.querySelector('.repeat-chips').classList.add('all');
+    const nv = f.notify.value, std = NOTIFY_CHIPS.some(x => x[0] === nv);
+    f.querySelectorAll('.ntf-chip').forEach(b => b.classList.toggle('on', b.dataset.ntf === 'custom' ? (nv !== '' && !std) || ntfCustom : (b.dataset.ntf === nv && !ntfCustom)));
+    f.querySelector('.ntf-custom').classList.toggle('hidden', !(ntfCustom || (nv !== '' && !std)));
+    f.querySelector('.notify-row').style.display = due && cat !== 'daily' ? '' : 'none';
   };
   const showView = v => { if (v) f.dataset.view = v; else delete f.dataset.view; f.scrollTop = 0; };
   f.querySelectorAll('.opt-tile').forEach(b => b.onclick = () => {
@@ -826,7 +943,17 @@ function openSheet(it, isNew) {
   f.querySelectorAll('[data-pick-cat]').forEach(b => b.onclick = () => { f.cat.value = b.dataset.pickCat; touched.add('cat'); sync(); showView(null); });
   f.querySelectorAll('[data-pick-pri]').forEach(b => b.onclick = () => { f.priority.value = b.dataset.pickPri; touched.add('priority'); updateTiles(); showView(null); });
   f.querySelectorAll('.date-chip').forEach(b => b.onclick = () => { f.due.value = b.dataset.date; touched.add('due'); updateTiles(); });
-  f.querySelector('[data-sched-clear]').onclick = () => { f.due.value = ''; f.time.value = ''; f.recur.value = ''; ['due', 'time', 'recur'].forEach(k => touched.add(k)); updateTiles(); };
+  let ntfCustom = false;
+  if (hasNotify(it) && !NOTIFY_CHIPS.some(x => x[0] === String(it.notify))) f.notifyDays.value = it.notify;
+  f.querySelectorAll('.rep-chip[data-rep]').forEach(b => b.onclick = () => { if (b.dataset.rep === '__custom') return; f.recur.value = b.dataset.rep; touched.add('recur'); updateTiles(); });
+  f.querySelector('[data-rep-more]').onclick = () => f.querySelector('.repeat-chips').classList.toggle('all');
+  f.querySelectorAll('.ntf-chip').forEach(b => b.onclick = () => {
+    if (b.dataset.ntf === 'custom') { ntfCustom = true; f.notify.value = f.notifyDays.value; setTimeout(() => f.notifyDays.focus(), 0); }
+    else { ntfCustom = false; f.notify.value = f.notify.value === b.dataset.ntf ? '' : b.dataset.ntf; }   // tap again to turn off
+    updateTiles();
+  });
+  f.notifyDays.addEventListener('input', () => { f.notify.value = f.notifyDays.value === '' ? '' : String(Math.max(0, Math.min(365, parseInt(f.notifyDays.value) || 0))); });
+  f.querySelector('[data-sched-clear]').onclick = () => { f.due.value = ''; f.time.value = ''; f.recur.value = ''; f.notify.value = ''; ntfCustom = false; ['due', 'time', 'recur'].forEach(k => touched.add(k)); updateTiles(); };
   ['due', 'time', 'recur'].forEach(k => f.elements[k].addEventListener('change', updateTiles));
   f.querySelector('[data-act=moreopts]').onclick = () => f.classList.toggle('expanded');
   const nsWrap = f.querySelector('.newstore');
@@ -906,8 +1033,10 @@ function openSheet(it, isNew) {
       n.hh = hh.id; n.createdBy = n.createdBy || user.id; if (!isNew) n.movedFromPersonal = true;
     }
     if (n.cat === 'daily') { n.recur = null; n.due = null; n.dueTime = null; }
-    if (n.cat === 'shopping') n.recur = null;
     if (n.dueTime && !n.due) n.due = today();
+    if (n.recur && !n.due && n.cat !== 'daily') n.due = today();   // v1.25.3: a repeat with no date starts today
+    n.notify = n.due && n.cat !== 'daily' && f.notify.value !== '' ? Number(f.notify.value) : null;
+    if (isRepeating(n) && n.hideUntil) n.hideUntil = restingUntil(n); else delete n.hideUntil;   // re-time a resting repeat after edits
     closeSheet(); upsertItem(n);
     if (isNew && n.cat !== ui.tab) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`, null, { tapTo: () => gotoItem(n.id) });
   };
@@ -1077,7 +1206,7 @@ async function loadSharedLists() {
       sb.from('lists').select('*').eq('id', id).maybeSingle(),
       sb.from('list_members').select('user_id,name,email').eq('list_id', id).order('joined_at'),
       sb.from('list_invites').select('id,email').eq('list_id', id).is('accepted_at', null)]);
-    if (l) out.push({ id, name: l.name, stores: l.stores || [], ownerId: l.owner_id, createdAt: l.created_at, members: members || [], invites: invites || [] });
+    if (l) out.push({ id, name: l.name, kind: l.kind || 'shopping', stores: l.stores || [], ownerId: l.owner_id, createdAt: l.created_at, members: members || [], invites: invites || [] });
   }
   sharedLists = out; meta.sharedLists = out; persist();
   for (const l of sharedLists) { const me = l.members.find(m => m.user_id === user.id), nm = profileName(); if (me && nm && me.name !== nm) sb.from('list_members').update({ name: nm }).eq('list_id', l.id).eq('user_id', user.id).then(() => {}); }
@@ -1099,7 +1228,7 @@ async function shareList(local, addIds = [], inviteEmails = []) {
   if (!listId) {
     if (!addIds.length && !inviteEmails.length) { toast('Pick someone to share with'); return; }
     listId = crypto.randomUUID();
-    let { error } = await sb.from('lists').insert({ id: listId, name: local.name, stores: local.stores || [] });
+    let { error } = await sb.from('lists').insert({ id: listId, name: local.name, stores: local.stores || [], kind: listKind(local) });
     if (!error) ({ error } = await sb.from('list_members').insert({ list_id: listId, name: profileName() || null, email: (user.email || '').toLowerCase() }));
     if (error) { toast('Couldn\'t share: ' + error.message); return; }
     listItemsOf(local).forEach(it => upsertItem({ ...it, sl: listId, createdBy: it.createdBy || user.id, movedFromPersonal: !it.sl }, { silent: true }));
@@ -1114,7 +1243,7 @@ async function acceptListInvite(inv) {
   const { error } = await sb.from('list_members').insert({ list_id: inv.list_id, name: profileName() || null, email: (user.email || '').toLowerCase() });
   if (error) { toast('Couldn\'t join: ' + error.message); return; }
   await sb.from('list_invites').update({ accepted_at: new Date().toISOString() }).eq('id', inv.id);
-  await loadSharedLists(); await pullSharedLists(); persist(); ui.tab = 'shopping'; ui.openList = inv.list_id; render(); push();
+  await loadSharedLists(); await pullSharedLists(); persist(); ui.tab = listKind(sharedLists.find(x => x.id === inv.list_id)); ui.openList = inv.list_id; render(); push();
   toast(`You're now sharing “${inv.list_name || 'the list'}”`);
 }
 async function declineListInvite(inv) { await sb.from('list_invites').delete().eq('id', inv.id); myListInvites = myListInvites.filter(i => i.id !== inv.id); render(); }
@@ -1122,7 +1251,7 @@ async function cancelListInvite(listId, id) { await sb.from('list_invites').dele
 async function leaveList(listId) {
   const l = sharedLists.find(x => x.id === listId); if (!l) return;
   const copyIds = []; items.filter(i => i.sl === listId && !i.deleted).forEach(i => { const n = { ...i, id: uid() }; delete n.sl; delete n.assignee; delete n.createdBy; delete n.movedFromPersonal; upsertItem(n, { silent: true }); copyIds.push(n.id); });
-  if (copyIds.length) newShoppingList(l.name, l.stores, copyIds);
+  if (copyIds.length) newShoppingList(l.name, l.stores, copyIds, listKind(l));
   items = items.filter(i => i.sl !== listId);
   await sb.from('list_members').delete().eq('list_id', listId).eq('user_id', user.id);
   sharedLists = sharedLists.filter(x => x.id !== listId); meta.sharedLists = sharedLists;
@@ -1161,6 +1290,7 @@ function viewSettings() {
   <div class="card"><h3>Backup</h3>
     <p class="muted">Download a copy of everything, or restore from a backup file. Restoring merges with what's here; it never wipes anything.</p>
     <div class="row-btns"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json" data-act="import" hidden></label></div></div>
+  <button class="card setrow" data-act="whatsnew"><span>What's new</span><span class="muted">v${APP_VERSION} ›</span></button>
   <p class="muted small center">Life Todo v${APP_VERSION} · data schema v${ITEM_SCHEMA}</p>`;
 }
 
@@ -1378,7 +1508,7 @@ function face(m) {
 function inviteBanner() {
   let h = myInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🏠 ${esc(i.inviter_name || 'Someone')} invited you to share their Household</b><span>You'll both see and add Household tasks, and can assign them to each other.</span></div>
     <div class="sb-btns"><button class="primary" data-act="inv-accept" data-id="${i.id}">Accept</button><button data-act="inv-decline" data-id="${i.id}">Decline</button></div></div>`).join('');
-  h += myListInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🛒 ${esc(i.inviter_name || 'Someone')} shared the list “${esc(i.list_name || 'Shopping')}” with you</b><span>You'll both see, add and check off its items.</span></div>
+  h += myListInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>👥 ${esc(i.inviter_name || 'Someone')} shared the list “${esc(i.list_name || 'Shopping')}” with you</b><span>You'll both see, add and check off its items.</span></div>
     <div class="sb-btns"><button class="primary" data-act="list-inv-accept" data-id="${i.id}">Accept</button><button data-act="list-inv-decline" data-id="${i.id}">Decline</button></div></div>`).join('');
   return h;
 }
@@ -1466,6 +1596,48 @@ async function testReminder() {
 async function checkPush() {
   if (!pushSupported()) return;
   try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); pushOn = !!sub && Notification.permission === 'granted'; } catch {}
+}
+
+// ── What's new (v1.25.11) ───────────────────────────────────────────────────
+// changelog.js (window.LIFETODO_CHANGELOG) lists releases newest first. Each device remembers the last
+// version it opened; the first open of a newer version shows a popup with what changed since then.
+const CHANGELOG = () => (window.LIFETODO_CHANGELOG || []);
+const verCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); } return 0; };
+const shortVer = v => String(v).replace(/\.0$/, '');
+const fmtLong = s => parseD(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+function checkWhatsNew() {
+  let seen = null; try { seen = localStorage.getItem(LS_SEEN); } catch {}
+  try { localStorage.setItem(LS_SEEN, APP_VERSION); } catch {}
+  ui.newSince = seen;
+  if (!seen || verCmp(APP_VERSION, seen) <= 0) return;       // first install or nothing new: no popup
+  const fresh = CHANGELOG().filter(e => verCmp(e.version, seen) > 0 && verCmp(e.version, APP_VERSION) <= 0);
+  if (!fresh.length) return;
+  const bullets = fresh.flatMap(e => e.highlights || []).slice(0, 6);
+  setTimeout(() => {
+    if (!$('#sheet').classList.contains('hidden')) return;       // don't cover a reset-password prompt etc.
+    const s = $('#sheet');
+    s.innerHTML = `<div class="backdrop" data-act="close"></div>
+    <div class="panel wn-pop" role="dialog" aria-label="What's new">
+      <span class="wn-tag">Updated to v${esc(shortVer(APP_VERSION))}</span><h3>What's new</h3>
+      <ul>${bullets.map(b => `<li>${esc(b)}</li>`).join('')}</ul>
+      <div class="wn-btns"><button class="wn-b2" data-act="close">Dismiss</button><button class="wn-b1" data-act="whatsnew">Learn more</button></div>
+    </div>`;
+    s.classList.remove('hidden');
+  }, 500);
+}
+function viewWhatsNew() {
+  const since = ui.newSince;
+  return `<button class="link back" data-act="whatsnew-back">‹ Back</button>` + CHANGELOG().map(e => `<div class="card wn-ver">
+    <div class="wn-vh"><b>v${esc(shortVer(e.version))}${since && verCmp(e.version, since) > 0 ? ' <span class="wn-new">NEW</span>' : ''}</b><span class="muted small">${e.date ? fmtLong(e.date) : ''}</span></div>
+    <ul>${(e.changes || e.highlights || []).map(c => `<li>${esc(c)}</li>`).join('')}</ul>
+    ${(e.shots || []).length ? `<div class="wn-shots">${e.shots.map(sh => `<button class="wn-shot" data-act="shot" data-src="${esc(sh.src)}" data-cap="${esc(sh.caption || '')}"><img src="${esc(sh.src)}" alt="${esc(sh.caption || '')}" loading="lazy"><span>${esc(sh.caption || '')}</span></button>`).join('')}</div>` : ''}
+  </div>`).join('') || '<p class="empty">No release notes yet.</p>';
+}
+function openShot(src, cap) {
+  const s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-act="close"></div><div class="shot-view" data-act="close"><img src="${esc(src)}" alt="${esc(cap || '')}">${cap ? `<p>${esc(cap)}</p>` : ''}</div>`;
+  s.classList.remove('hidden');
 }
 
 // ── Backup ──────────────────────────────────────────────────────────────────
@@ -1589,13 +1761,13 @@ document.addEventListener('click', async e => {
   else if (act === 'remind-test') testReminder();
   else if (act === 'remind-hour') toggleReminderHour(Number(a.dataset.v));
   else if (act === 'new') {
-    if (!a.dataset.cat && ui.tab === 'shopping' && ui.openList && listById(ui.openList)) { openAddToListSheet(listById(ui.openList)); return; }
+    if (!a.dataset.cat && LIST_KINDS.includes(ui.tab) && ui.openList && listById(ui.openList)) { openAddToListSheet(listById(ui.openList)); return; }
     const cat = a.dataset.cat || (CATS[ui.tab] ? ui.tab : 'general'); // from Now/Pinned/Activity, unmatched tasks land in General
     ui.drawer = false; render();
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }
-  else if (act === 'newlist') openListSheet(null);
-  else if (act === 'openlist') { ui.nav = 'fwd'; ui.tab = 'shopping'; ui.openList = a.dataset.id; meta.tab = 'shopping'; meta.lastCat = 'shopping'; persist(); render(); window.scrollTo(0, 0); }
+  else if (act === 'newlist') openListSheet(null, a.dataset.kind || 'shopping');
+  else if (act === 'openlist') { const k = listKind(listById(a.dataset.id)); ui.nav = 'fwd'; ui.tab = k; ui.openList = a.dataset.id; meta.tab = k; meta.lastCat = k; persist(); render(); window.scrollTo(0, 0); }
   else if (act === 'backlist') { ui.nav = 'back'; ui.openList = null; render(); }
   else if (act === 'editlist') openListSheet(listById(a.dataset.id));
   else if (act === 'deletelist') { const l = listById(a.dataset.id); closeSheet(); if (l) { upsertItem({ ...l, deleted: true }); ui.openList = null; render(); toast(`Deleted list “${l.name}”`, () => upsertItem({ ...l, deleted: false })); } }
@@ -1611,6 +1783,9 @@ document.addEventListener('click', async e => {
   else if (act === 'moresugg') { ui.moreSugg = !ui.moreSugg; render(); }
   else if (act === 'togglelists') { ui.listsExpanded = !ui.listsExpanded; render(); }
   else if (act === 'goto') { ui.tab = a.dataset.v; render(); }
+  else if (act === 'whatsnew') { closeSheet(); if (ui.tab !== 'whatsnew') ui.prevTab = ui.tab; ui.nav = 'fwd'; ui.tab = 'whatsnew'; ui.drawer = false; render(); window.scrollTo(0, 0); }
+  else if (act === 'whatsnew-back') { ui.nav = 'back'; ui.tab = ui.prevTab && ui.prevTab !== 'whatsnew' ? ui.prevTab : 'now'; render(); window.scrollTo(0, 0); }
+  else if (act === 'shot') openShot(a.dataset.src, a.dataset.cap);
   else if (act === 'showdone') { ui.showDone[a.dataset.cat] = !ui.showDone[a.dataset.cat]; render(); }
   else if (act === 'clearcart') { items.filter(i => i.cat === 'shopping' && i.done && !i.deleted).forEach(i => upsertItem({ ...i, deleted: true }, { silent: true })); render(); }
   else if (act === 'export') exportBackup();
@@ -1814,5 +1989,6 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
 }
 render();
+checkWhatsNew();
 initSync();
 checkPush();

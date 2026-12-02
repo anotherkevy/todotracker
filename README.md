@@ -39,7 +39,7 @@ The dot next to ⚙︎ shows sync status: grey = local only, green = synced, ora
 > Without Supabase, tasks live only in that one installed app. Turn on sync to be safe.
 
 ## Shipping an update
-Replace the changed files in the GitHub repo (or `git push`). Bump `CACHE` in `sw.js` and `APP_VERSION` in `app.js`.
+Replace the changed files in the GitHub repo (or `git push`). Bump `CACHE` in `sw.js` and `APP_VERSION` in `app.js`, and add an entry (plus screenshots in `whatsnew/`) to `changelog.js`.
 Open the app on your phone; it picks up the new version (close and reopen it if you still see the old one).
 
 ## Using the app
@@ -58,6 +58,10 @@ Open the app on your phone; it picks up the new version (close and reopen it if 
   - *When:* today, tonight, tomorrow, Monday / next Friday, this weekend, end of week/month, in 2 weeks, Dec 12, 4/15, the 1st; times like 3p, 3:30pm, noon, morning.
   - *Repeats:* every week / month / Monday / 3 days, biweekly, quarterly. *Priority:* urgent / asap / important / "!" → High, "low priority" / someday → Low. *Amount:* "$120". *Qty:* "2 milk", "eggs x2".
   - The saved name drops the parsed bits ("buy toothbrush at grocery store" → "Toothbrush").
+- **Repeating tasks (v1.25):** pick a repeat with the chips in the Schedule menu (Never · Daily · Weekly · Every 2 weeks · Monthly · More…). Shopping items can repeat too ("milk every week"). When you check one off it rests until its next cycle — on its due date by default; Finance bills come back at the start of their due week (weekly) or due month (monthly or longer). The **Scheduled** page in the side menu lists every repeating task. Deleting one asks whether to **Skip this one** or **Delete all future**.
+- **Notify me (v1.25):** in the Schedule menu, choose how many days early a task should show up. From then until it's due it sits in **🔔 Coming up** on Home, and your first reminder that day mentions it.
+- **Lists in General (v1.25):** General has lists like Shopping (e.g. "Japan trip"), each with progress and its own *Share* link for collaborators.
+- **What's new (v1.25):** after an update the app shows what changed since the version you last opened; *Learn more* (or Settings → What's new) lists recent versions with screenshots. Release notes live in `changelog.js` and `whatsnew/`.
 - **Pull down** at the top of any page to sync with the cloud and check for an app update.
 - **Shared Household:** Household → *Share* → invite by email. When they sign in with that email they'll see an invite to accept; then Household tasks sync between you (live). Shared tasks show who added them ("by Lara") and who they're assigned to (👤). Start a task with a name to assign it — "Lara cleans up carpet stains" → *Clean up carpet stains*, assigned to Lara (also "Lara's turn to vacuum", "for Lara", "@Lara"). Points go to whoever checks a task off; missed-deadline penalties only hit the assignee. Leaving keeps a personal copy.
 - **Swipe left** on any task to delete it (Undo appears briefly).

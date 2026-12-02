@@ -33,21 +33,31 @@ function local(tz: string) {
 // so new lists added in the app (like Gym) are included automatically.
 // deno-lint-ignore no-explicit-any
 const isTask = (i: any) => typeof i.cat === "string" && !i.cat.startsWith("_");
+const addDays = (s: string, n: number) => { const [y, m, d] = s.split("-").map(Number); const t = new Date(Date.UTC(y, m - 1, d + n)); return t.toISOString().slice(0, 10); };
+const fmtD = (s: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }); };
+// v1.25: a checked-off repeating task rests until `hideUntil`; "Notify me" (`notify` = days before due)
+// adds it to the first reminder of its notify date as "coming up".
 // deno-lint-ignore no-explicit-any
-function summarize(items: any[], date: string) {
+const hasNotify = (i: any) => i.notify !== null && i.notify !== undefined && i.notify !== "";
+// deno-lint-ignore no-explicit-any
+function summarize(items: any[], date: string, firstOfDay = true) {
   const open = items.filter((i) => !i.deleted && isTask(i) &&
-    (i.cat === "daily" ? !(i.history || []).includes(date) : i.recur ? true : !i.done));
+    (i.cat === "daily" ? !(i.history || []).includes(date) : i.recur ? true : !i.done) &&
+    !(i.recur && i.cat !== "daily" && i.hideUntil && date < i.hideUntil));
+  const coming = firstOfDay ? open.filter((i) => i.cat !== "daily" && hasNotify(i) && i.due && Number(i.notify) > 0 && addDays(i.due, -Number(i.notify)) === date) : [];
   const overdue = open.filter((i) => i.cat !== "daily" && i.due && i.due < date);
   const dueToday = open.filter((i) => i.cat !== "daily" && i.due === date);
-  const high = open.filter((i) => i.priority === "high" && !overdue.includes(i) && !dueToday.includes(i));
+  const high = open.filter((i) => i.priority === "high" && !overdue.includes(i) && !dueToday.includes(i) && !coming.includes(i));
   const parts = [
+    coming.length && `${coming.length} coming up`,
     overdue.length && `${overdue.length} overdue`,
     dueToday.length && `${dueToday.length} due today`,
     high.length && `${high.length} high priority`,
   ].filter(Boolean);
   if (!parts.length) return null;
   const fmtT = (t: string) => { const [h, m] = t.split(":").map(Number); return ` ${h % 12 || 12}${m ? ":" + String(m).padStart(2, "0") : ""}${h < 12 ? "am" : "pm"}`; };
-  const top = [...overdue, ...dueToday, ...high].slice(0, 3).map((i) => `• ${i.title}${i.due === date && i.dueTime ? fmtT(i.dueTime) : ""}`).join("\n");
+  const top = [...coming, ...overdue, ...dueToday, ...high].slice(0, 3)
+    .map((i) => `• ${i.title}${coming.includes(i) ? ` — due ${fmtD(i.due)}` : i.due === date && i.dueTime ? fmtT(i.dueTime) : ""}`).join("\n");
   return { title: `Life Todo: ${parts.join(" · ")}`, body: top, badge: overdue.length + high.length, url: "./" };
 }
 
@@ -64,7 +74,8 @@ async function sendToUser(userId: string, subs: any[], force = false) {
   }
   let sent = 0;
   for (const s of subs) {
-    const msg = summarize(items, local(s.tz).date) ||
+    const now = local(s.tz), first = force || now.hour === Math.min(...((s.hours || []).length ? s.hours : [now.hour]));
+    const msg = summarize(items, now.date, first) ||
       (force ? { title: "Life Todo", body: "You're all caught up 🎉 Reminders are working.", badge: 0, url: "./" } : null);
     if (!msg) continue;
     try {
