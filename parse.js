@@ -89,8 +89,8 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
   // 4. Repeats
   take(/\b(every ?day|daily|each day|every morning|every night|nightly|each morning|each night)\b/i, () => { out.daily = true; });
   take(new RegExp(`\\bevery\\s+${WD}s?\\b`, 'i'), (m, w) => {
-    out.recur = { n: 1, unit: 'week' };
-    const i = wdIndex(w); out.due = ymd(addDays(today, ((i - today.getDay() + 7) % 7)));
+    const i = wdIndex(w);
+    out.recur = { n: 1, unit: 'week', wd: i };   // v1.30.8: remember the day out.due = ymd(addDays(today, ((i - today.getDay() + 7) % 7)));
   });
   take(/\b(?:every\s+other\s+week|biweekly|bi-weekly|every 2 weeks|every two weeks|fortnightly)\b/i, () => { out.recur = { n: 2, unit: 'week' }; });
   take(/\bevery\s+(\d+|two|three|four|six)\s+(day|week|month)s?\b/i, (m, n, u) => {

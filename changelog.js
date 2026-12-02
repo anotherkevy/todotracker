@@ -3,6 +3,34 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.30.0',
+    date: '2026-12-02',
+    highlights: [
+      'Custom repeats: any number of days, weeks, months or years, on the day you pick',
+      'Rings fill up when a category has nothing to do',
+      'Swipe from the left edge for the side menu, swipe right to go back',
+      'Smarter Recommended order',
+    ],
+    changes: [
+      'Repeats: "More…" opens a wheel to pick every 1–30 days, weeks, months or years',
+      'Weekly repeats can land on a chosen weekday; monthly ones on a date ("on the 5th") or a weekday ("on the first Saturday")',
+      'Typing "every Monday" now remembers the day too',
+      'A category with nothing to do shows a full ring marked "All clear". It adds no points, but keeps the streak going',
+      'Recommended: tasks with no due date rank like ones due in a few days; tasks due more than a week out sit at the bottom',
+      'Swipe right from the left edge to open the side menu (swipe left to close it); swipe right anywhere else to go back',
+      'The greeting only uses your name when it wishes you something, like "Good morning, Kevin"',
+      '"Where are you?" now says "Tasks are sorted by relevance to your chosen location"',
+      'Side menu: a divider above Settings, matching the one under Scheduled, and Settings highlights with rounded corners',
+      'More breathing room in small empty messages',
+    ],
+    shots: [
+      { src: 'whatsnew/1.30.0-repeat.jpg', caption: 'Custom repeat' },
+      { src: 'whatsnew/1.30.0-schedule.jpg', caption: 'Repeat on a day' },
+      { src: 'whatsnew/1.30.0-rings.jpg', caption: 'All clear rings' },
+      { src: 'whatsnew/1.30.0-place.jpg', caption: 'Where are you?' },
+    ],
+  },
+  {
     version: '1.29.0',
     date: '2026-12-02',
     highlights: [

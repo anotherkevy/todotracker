@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.29.0';
+const APP_VERSION = '1.30.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -154,10 +154,57 @@ const addMonths = (s, n) => {
   d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return ymd(d);
 };
 const diffDays = (a, b) => Math.round((parseD(b) - parseD(a)) / 86400000);
-const addRecur = (s, r) => r.unit === 'month' ? addMonths(s, r.n) : addDays(s, r.unit === 'week' ? r.n * 7 : r.n);
-const recurFromCode = c => { if (!c) return null; const n = parseInt(c), u = c.slice(-1); return { n, unit: u === 'm' ? 'month' : u === 'w' ? 'week' : 'day' }; };
-const recurToCode = r => r ? `${r.n}${r.unit[0]}` : '';
-const recurLabel = r => (RECURS.find(x => x[0] === recurToCode(r)) || [, `every ${r.n} ${r.unit}s`])[1].toLowerCase();
+// v1.30.8: a repeat is { n, unit } plus optionally wd (weekday 0–6) for weeks, or md (day of month) / nth + wd for months.
+// Years are months × 12. Old repeats have none of the extra fields and behave as before.
+const WD_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const NTH_NAMES = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', '-1': 'last' };
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th');
+const dim = (y, m) => new Date(y, m + 1, 0).getDate();
+function nthWeekday(y, m, nth, wd) {   // m: 0–11; nth 1–4 or -1 (last)
+  if (nth === -1) { const last = new Date(y, m, dim(y, m)); last.setDate(last.getDate() - ((last.getDay() - wd + 7) % 7)); return ymd(last); }
+  const first = new Date(y, m, 1); first.setDate(1 + ((wd - first.getDay() + 7) % 7) + (nth - 1) * 7); return ymd(first);
+}
+const onMonthDay = (y, m, md) => ymd(new Date(y, m, Math.min(md, dim(y, m))));
+// the first date on or after s that fits the repeat's day
+function alignRecur(s, r) {
+  if (!r) return s;
+  if (r.unit === 'week' && r.wd !== undefined) return addDays(s, (r.wd - parseD(s).getDay() + 7) % 7);
+  if (r.unit === 'month' && (r.md || r.nth)) {
+    const d = parseD(s); let y = d.getFullYear(), m = d.getMonth();
+    for (let i = 0; i < 3; i++) { const c = r.md ? onMonthDay(y, m, r.md) : nthWeekday(y, m, r.nth, r.wd); if (c >= s) return c; m++; if (m > 11) { m = 0; y++; } }
+  }
+  return s;
+}
+function addRecur(s, r) {
+  if (r.unit === 'month') {
+    if (r.md || r.nth) { const d = parseD(s), t = new Date(d.getFullYear(), d.getMonth() + r.n, 1); return r.md ? onMonthDay(t.getFullYear(), t.getMonth(), r.md) : nthWeekday(t.getFullYear(), t.getMonth(), r.nth, r.wd); }
+    return addMonths(s, r.n);
+  }
+  const nx = addDays(s, r.unit === 'week' ? r.n * 7 : r.n);
+  return r.unit === 'week' && r.wd !== undefined ? alignRecur(nx, r) : nx;
+}
+// form code: "3w", "1m", "12m", plus "@w6" (weekday), "@d5" (day of month) or "@n1w6" / "@n-1w6" (nth weekday)
+function recurFromCode(c) {
+  if (!c) return null;
+  const [base, day] = c.split('@'), n = parseInt(base), u = base.slice(-1);
+  const r = { n, unit: u === 'm' ? 'month' : u === 'w' ? 'week' : 'day' };
+  let m;
+  if (day && (m = /^w(\d)$/.exec(day))) r.wd = +m[1];
+  else if (day && (m = /^d(\d+)$/.exec(day))) r.md = +m[1];
+  else if (day && (m = /^n(-?\d)w(\d)$/.exec(day))) { r.nth = +m[1]; r.wd = +m[2]; }
+  return r;
+}
+const recurToCode = r => !r ? '' : `${r.n}${r.unit[0]}` + (r.unit === 'week' && r.wd !== undefined ? `@w${r.wd}` : r.unit === 'month' && r.md ? `@d${r.md}` : r.unit === 'month' && r.nth ? `@n${r.nth}w${r.wd}` : '');
+function recurLabel(r) {
+  const { n, unit } = r;
+  let base = unit === 'month' && n % 12 === 0 ? (n === 12 ? 'every year' : `every ${n / 12} years`)
+    : n === 1 ? `every ${unit}` : `every ${n} ${unit}s`;
+  if (unit === 'day' && n === 1) base = 'every day';
+  if (unit === 'week' && r.wd !== undefined) base += ` on ${WD_NAMES[r.wd]}`;
+  else if (unit === 'month' && r.md) base += ` on the ${ordinal(r.md)}`;
+  else if (unit === 'month' && r.nth) base += ` on the ${NTH_NAMES[r.nth]} ${WD_NAMES[r.wd]}`;
+  return base;
+}
 const fmtDate = s => parseD(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const fmtTime = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`; };
 function fmtDue(d, t) {
@@ -216,7 +263,8 @@ function complete(id) {
       const late = []; for (let d = addDays(n.due, 1); d < today() && late.length < 90; d = addDays(d, 1)) late.push(d);
       n.missed = [...(n.missed || []), ...late].slice(-180);
     }
-    const anchor = n.cat === 'finance' && n.due ? n.due : today();
+    const fixedDay = n.recur.wd !== undefined || n.recur.md || n.recur.nth;   // v1.30.8: set repeat day → keep the cadence from the due date
+    const anchor = (n.cat === 'finance' || fixedDay) && n.due ? n.due : today();
     let nx = addRecur(anchor, n.recur);
     while (nx <= today()) nx = addRecur(nx, n.recur);
     n.due = nx; n.lastDone = today();
@@ -447,13 +495,15 @@ const badgeCount = k => k === 'scheduled' ? scheduledItems().length : !CATS[k] ?
 
 function render() {
   applyCatPrefs();
+  try { recordAllClear(); } catch {}
+  trackHistory();
   if (!['now', 'pinned', 'score', 'scheduled', 'settings', 'whatsnew', 'categories'].includes(ui.tab) && !CATS[ui.tab]) { ui.tab = 'now'; ui.openList = null; }
   // Side drawer (mobile: slides in from ☰; desktop: always-visible sidebar)
   $('#drawerNav').innerHTML = TABS().map(([k, ic, l]) => {
     const n = badgeCount(k);
     return `<button data-tab="${k}" class="${ui.tab === k ? 'on' : ''}"><span class="ic">${ic}</span><span>${l}</span>${n ? `<i class="badge ${k === 'scheduled' ? 'count' : ''}">${n}</i>` : ''}</button>`
       + (k === 'scheduled' ? '<hr class="nav-div">' : '');   // v1.24.6: separate categories from Home / Pinned / Activity
-  }).join('') + `<button data-tab="settings" class="${ui.tab === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span><span>Settings</span></button>`;
+  }).join('') + `<hr class="nav-div"><button data-tab="settings" class="${ui.tab === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span><span>Settings</span></button>`;
   document.body.classList.toggle('drawer-open', ui.drawer);
   document.body.classList.toggle('on-settings', ui.tab === 'settings' || ui.tab === 'categories');
   document.body.classList.toggle('settings-main', ui.tab === 'settings');   // v1.29.1: no avatar on the main Settings page
@@ -597,6 +647,20 @@ function spanPoints(pbd, cat, sp, upTo) {
   let sum = 0; for (let d = sp.start; d <= sp.end && d <= upTo; d = addDays(d, 1)) sum += (pbd[d] && pbd[d][cat]) || 0;
   return sum;
 }
+// v1.30.5: a category is "all clear" when it has nothing open for you right now
+const isAllClear = cat => !items.some(i => i.cat === cat && !i.deleted && isOpen(i) && !hiddenNow(i) && !((i.hh || i.sl) && i.assignee && i.assignee !== user?.id));
+const clearDays = cat => ((prefs().allClear || {})[cat] || []);
+// remember today's all-clear categories (synced in prefs) so past all-clear days keep streaks going
+function recordAllClear() {
+  if (items.some(i => i.demo)) return;
+  const t = today(), cur = prefs().allClear || {}, next = { ...cur }; let changed = false;
+  for (const cat of Object.keys(CATS)) {
+    if (!isAllClear(cat)) continue;
+    const l = cur[cat] || []; if (l.includes(t)) continue;
+    next[cat] = [...l, t].slice(-400); changed = true;
+  }
+  if (changed) upsertItem({ ...prefs(), allClear: next }, { silent: true });
+}
 function ringStats(kind = 'week', ref = today()) {
   const pbd = catPointsByDay(), t = today(), sp = spanOf(kind, ref);
   const elapsed = Math.min(sp.len, diffDays(sp.start, t) + 1);
@@ -604,22 +668,25 @@ function ringStats(kind = 'week', ref = today()) {
   const frac = kind === 'day' ? (new Date().getHours() >= 18 ? 1 : 0) : (elapsed - 1) / sp.len;
   return ringGoals().map(r => {
     const goal = Math.max(1, Math.round(r.goal * sp.factor)), pts = spanPoints(pbd, r.cat, sp, t);
-    const status = pts >= goal ? 'done' : kind !== 'day' && pts < goal * frac ? 'behind' : 'ok';   // v1.27.6: days are never "behind"
-    // streak: consecutive spans that hit the goal (the current one counts once it's reached)
-    let streak = pts >= goal ? 1 : 0, p = spanOf(kind, prevSpanRef(kind, sp));
-    for (let i = 0; i < 400; i++) { const g = Math.max(1, Math.round(r.goal * p.factor)); if (spanPoints(pbd, r.cat, p, t) >= g) { streak++; p = spanOf(kind, prevSpanRef(kind, p)); } else break; }
-    return { ...r, color: ringColor(r.cat), goalSpan: goal, pts, status, streak, left: Math.max(0, diffDays(t, sp.end)) };
+    // v1.30.5: nothing to do in this category right now → the current ring shows full ("All clear"); no points are added
+    const clear = pts < goal && sp.start <= t && t <= sp.end && isAllClear(r.cat);
+    const status = pts >= goal ? 'done' : clear ? 'clear' : kind !== 'day' && pts < goal * frac ? 'behind' : 'ok';   // v1.27.6: days are never "behind"
+    // streak: consecutive spans that hit the goal or were all clear (the current one counts once it's reached / clear)
+    const ac = clearDays(r.cat), clearIn = span => ac.some(d => d >= span.start && d <= span.end);
+    let streak = pts >= goal || clear ? 1 : 0, p = spanOf(kind, prevSpanRef(kind, sp));
+    for (let i = 0; i < 400; i++) { const g = Math.max(1, Math.round(r.goal * p.factor)); if (spanPoints(pbd, r.cat, p, t) >= g || clearIn(p)) { streak++; p = spanOf(kind, prevSpanRef(kind, p)); } else break; }
+    return { ...r, color: ringColor(r.cat), goalSpan: goal, pts, status, clear, streak, left: Math.max(0, diffDays(t, sp.end)) };
   });
 }
-const STATUS_LABEL = { done: 'Done ✓', ok: 'On track', behind: 'Behind' };
-const statusPill = (r, kind) => kind === 'day' ? (r.status === 'done' ? '<span class="rpill rp-done">Done today</span>' : '')
+const STATUS_LABEL = { clear: 'All clear ✓', done: 'Done ✓', ok: 'On track', behind: 'Behind' };
+const statusPill = (r, kind) => kind === 'day' ? (r.status === 'done' ? '<span class="rpill rp-done">Done today</span>' : r.status === 'clear' ? '<span class="rpill rp-clear">All clear ✓</span>' : '')
   : `<span class="rpill rp-${r.status}">${STATUS_LABEL[r.status]}</span>`;
 const streakLabel = (n, kind) => n ? `🔥 ${n}${kind === 'day' ? 'd' : kind === 'week' ? (n > 1 ? ' wks' : ' wk') : ' mo'}` : '';
 function ringsSVG(list, size = 220, stroke = 20, gap = 5) {
   const c = size / 2;
   return `<svg class="rings-svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">${list.map((r, i) => {
     const rad = c - stroke / 2 - 2 - i * (stroke + gap); if (rad <= stroke / 2) return '';
-    const C = 2 * Math.PI * rad, f = Math.max(0, Math.min(1, r.goalSpan ? r.pts / r.goalSpan : 0));
+    const C = 2 * Math.PI * rad, f = r.clear ? 1 : Math.max(0, Math.min(1, r.goalSpan ? r.pts / r.goalSpan : 0));
     return `<circle cx="${c}" cy="${c}" r="${rad}" fill="none" stroke="${r.color}" stroke-opacity=".18" stroke-width="${stroke}"/>
       ${f > 0 ? `<circle cx="${c}" cy="${c}" r="${rad}" fill="none" stroke="${r.color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${(C * f).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 ${c} ${c})"/>` : ''}`;
   }).join('')}</svg>`;
@@ -634,7 +701,8 @@ function viewRings() {
   if (kind === 'week') {   // Mon–Sun strip of small rings, each day against the day goal
     const pbd = catPointsByDay();
     h += `<div class="card ring-week">${[...Array(7)].map((_, i) => { const d = addDays(sp.start, i);
-      const l = big.map(r => ({ ...r, goalSpan: Math.max(1, Math.round(r.goal / 7)), pts: d <= t ? ((pbd[d] || {})[r.cat] || 0) : 0 }));
+      const l = big.map(r => { const pts = d <= t ? ((pbd[d] || {})[r.cat] || 0) : 0, g = Math.max(1, Math.round(r.goal / 7));
+        return { ...r, goalSpan: g, pts, clear: pts < g && (d === t ? isAllClear(r.cat) : d < t && clearDays(r.cat).includes(d)) }; });
       return `<div class="rw-day ${d === t ? 'today' : ''}"><span>${parseD(d).toLocaleDateString(undefined, { weekday: 'narrow' })}</span>${ringsSVG(l, 44, 5, 1.5)}</div>`; }).join('')}</div>`;
   }
   const closed = kind === 'day' ? big.filter(r => r.status === 'done') : [];
@@ -1117,6 +1185,7 @@ function dueReason(i) {
 function recommend(i, behind, place) {
   const du = daysUntil(i), why = []; let s = 0;
   if (du !== null && i.cat !== 'daily') s += du < 0 ? 60 + Math.min(-du, 10) * 2 : du === 0 ? 40 : du === 1 ? 22 : du <= 3 ? 12 : du <= 7 ? 5 : 0;
+  else if (du === null && i.cat !== 'daily') s += 12;   // v1.30.4: no deadline ≈ due in a few days
   if (mineShared(i)) { s += 35; why.push(['me', 'Assigned to you']); }
   const dr = dueReason(i); if (dr) why.push(dr);
   if (behind?.has(i.cat)) { s += 12; why.push(['cu', `Catch up · ${CATS[i.cat].label}`]); }
@@ -1125,7 +1194,8 @@ function recommend(i, behind, place) {
   if (i.cat === 'daily') s += 18;
   if (i.pinned) s += 8;
   if (place?.match(i)) s += 25;
-  return { s, why };
+  const far = du !== null && du > 7 && i.cat !== 'daily';   // v1.30.4: due more than a week out → always at the bottom
+  return { s, why, far };
 }
 const suggestScore = i => recommend(i, null, null).s;
 const notNowToday = id => (meta.notNow || {})[id] === today();
@@ -1190,7 +1260,7 @@ function openPlacePicker(fromPrompt) {
   const s = $('#sheet');
   s.innerHTML = `<div class="backdrop" data-pp="close"></div>
   <div class="panel place-sheet" role="dialog" aria-label="Where are you?"><h4>${fromPrompt ? 'Where are you now?' : 'Where are you?'}</h4>
-    <p class="muted small center">Tasks you can do there move to the top</p>
+    <p class="muted small center pp-sub">Tasks are sorted by relevance to your chosen location</p>
     <div class="place-opts">${CONTEXTS.map(c => { const was = fromPrompt && c.id === ui.where, on = !fromPrompt && c.id === ui.where;
       return `<button class="place-opt ${on ? 'on' : ''} ${was ? 'was' : ''}" ${was ? 'disabled' : ''} data-pp="${c.id}"><span class="po-ic" style="background:${c.grad}">${c.icon}</span><span class="po-t"><b>${esc(c.label)}</b><small>${was ? 'You were here' : esc(c.sub)}</small></span></button>`; }).join('')}</div></div>`;
   s.classList.remove('hidden');
@@ -1226,7 +1296,7 @@ function viewNow() {
       && !(i.recur && i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) > 2)
       && i.cat !== 'shopping')
     .map(i => ({ i, ...recommend(i, behind, place) }))
-    .sort((a, b) => b.s - a.s || cmp(a.i, b.i));
+    .sort((a, b) => (a.far ? 1 : 0) - (b.far ? 1 : 0) || b.s - a.s || cmp(a.i, b.i));
   if (place) {
     const here = scored.filter(x => place.match(x.i)), rest = scored.filter(x => !place.match(x.i));
     h += here.length ? recSection(`Recommended ${c.at}`, here, 'here') : `<p class="empty small-empty">Nothing to do ${esc(c.at)} right now 🎉</p>`;
@@ -1258,8 +1328,9 @@ const TILE_FLAG_ON = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="curre
 const TILE_CAL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M4 10h16"/><circle cx="12" cy="15.5" r="1.4" fill="currentColor"/></svg>';
 const PRIORITY_PTS = { low: '+5 pts', medium: '+10 pts', high: '+15 pts' };
 // v1.25.2: repeat chips (third value = only shown after "More…")
-const REPEAT_CHIPS = [['', 'Never'], ['1d', 'Daily'], ['2d', 'Every 2 days', 1], ['3d', 'Every 3 days', 1], ['1w', 'Weekly'], ['2w', 'Every 2 weeks'],
-  ['1m', 'Monthly'], ['3m', 'Every 3 months', 1], ['6m', 'Every 6 months', 1], ['12m', 'Yearly', 1]];
+// v1.30.8: the common repeats as chips; anything else comes from the Custom repeat wheel (More…)
+const REPEAT_CHIPS = [['', 'Never'], ['1d', 'Daily'], ['1w', 'Weekly'], ['2w', 'Every 2 weeks'], ['1m', 'Monthly']];
+const WHEEL_UNITS = [['d', 'days', 'day'], ['w', 'weeks', 'week'], ['m', 'months', 'month'], ['y', 'years', 'year']];
 // v1.25.8: "Notify me" — days before the due date
 const NOTIFY_CHIPS = [['0', 'On the day'], ['1', '1 day before'], ['3', '3 days before'], ['7', '1 week before']];
 // v1.25.1: line icons for the Category button (white on blue, blue on light — they follow currentColor)
@@ -1318,11 +1389,24 @@ function openSheet(it, isNew) {
     <div class="two"><label>Pick a date<input type="date" name="due" value="${it.due || ''}"></label>
       <label>Time<input type="time" name="time" value="${it.dueTime || ''}"></label></div>
     <div><div class="label">Repeats</div><input type="hidden" name="recur" value="${recurToCode(it.recur)}">
-      <div class="chips repeat-chips">${REPEAT_CHIPS.map(([c, l, more]) => `<button type="button" class="pill rep-chip ${more ? 'more-only' : ''}" data-rep="${c}">${l}</button>`).join('')}<button type="button" class="pill rep-chip rep-custom hidden" data-rep="__custom"></button><button type="button" class="pill rep-more" data-rep-more>More…</button></div></div>
+      <div class="chips repeat-chips">${REPEAT_CHIPS.map(([c, l]) => `<button type="button" class="pill rep-chip" data-rep="${c}">${l}</button>`).join('')}<button type="button" class="pill rep-chip rep-custom hidden" data-rep="__custom"></button><button type="button" class="pill rep-more" data-rep-more>More…</button></div></div>
     <div class="notify-row"><div class="label">Notify me</div><input type="hidden" name="notify" value="${hasNotify(it) ? Number(it.notify) : ''}">
       <div class="chips">${NOTIFY_CHIPS.map(([v, l]) => `<button type="button" class="pill ntf-chip" data-ntf="${v}">${l}</button>`).join('')}<button type="button" class="pill ntf-chip" data-ntf="custom">Custom…</button></div>
       <label class="ntf-custom hidden">Days before<input type="number" inputmode="numeric" min="0" max="365" name="notifyDays" placeholder="e.g. 10"></label></div>
     <button type="button" class="primary" data-back>Done</button>
+   </div>
+   <div class="sub-view" data-view="repeat">
+    <div class="panel-h"><button type="button" class="link" data-rc-back>‹ Back</button><b>Custom repeat</b><button type="button" class="link strong" data-rc-done>Done</button></div>
+    <div class="rc-sum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span class="rc-sum-t"></span></div>
+    <div class="wheel"><div class="wheel-band"></div>
+      <div class="wheel-col" data-wheel="n">${[...Array(30)].map((_, k) => `<div class="wheel-item">${k + 1}</div>`).join('')}</div>
+      <div class="wheel-col" data-wheel="u">${WHEEL_UNITS.map(u => `<div class="wheel-item">${u[1]}</div>`).join('')}</div></div>
+    <div class="opt-list rc-dayrow"><button type="button" class="opt-row" data-rc-day><span class="rc-day-t"></span><span class="chev">›</span></button></div>
+    <p class="muted small rc-note"></p>
+   </div>
+   <div class="sub-view" data-view="repday">
+    <div class="panel-h"><button type="button" class="link" data-rd-back>‹ Back</button><b>Repeat on</b><span class="ph-sp"></span></div>
+    <div class="opt-list rd-list"></div>
    </div>
   </form>`;
   s.classList.remove('hidden');
@@ -1358,7 +1442,6 @@ function openSheet(it, isNew) {
     f.querySelectorAll('.rep-chip[data-rep]').forEach(b => b.classList.toggle('on', b.dataset.rep === code));
     const cust = f.querySelector('.rep-custom'); cust.classList.toggle('hidden', known); cust.classList.toggle('on', !known);
     if (!known && rc) cust.textContent = recurLabel(rc).replace(/^./, x => x.toUpperCase());
-    if (REPEAT_CHIPS.some(x => x[0] === code && x[2])) f.querySelector('.repeat-chips').classList.add('all');
     const nv = f.notify.value, std = NOTIFY_CHIPS.some(x => x[0] === nv);
     f.querySelectorAll('.ntf-chip').forEach(b => b.classList.toggle('on', b.dataset.ntf === 'custom' ? (nv !== '' && !std) || ntfCustom : (b.dataset.ntf === nv && !ntfCustom)));
     f.querySelector('.ntf-custom').classList.toggle('hidden', !(ntfCustom || (nv !== '' && !std)));
@@ -1376,7 +1459,57 @@ function openSheet(it, isNew) {
   let ntfCustom = false;
   if (hasNotify(it) && !NOTIFY_CHIPS.some(x => x[0] === String(it.notify))) f.notifyDays.value = it.notify;
   f.querySelectorAll('.rep-chip[data-rep]').forEach(b => b.onclick = () => { if (b.dataset.rep === '__custom') return; f.recur.value = b.dataset.rep; touched.add('recur'); updateTiles(); });
-  f.querySelector('[data-rep-more]').onclick = () => f.querySelector('.repeat-chips').classList.toggle('all');
+  // v1.30.8: Custom repeat — a two-column wheel (1–30 × days / weeks / months / years) and, for weeks and months, a repeat day
+  const rc = { n: 1, u: 'w', day: null };   // day: { wd } | { md } | { nth, wd }
+  const rcRecur = () => { const r = { n: rc.u === 'y' ? rc.n * 12 : rc.n, unit: rc.u === 'd' ? 'day' : rc.u === 'w' ? 'week' : 'month' }; if (rc.u === 'w' || rc.u === 'm') Object.assign(r, rc.day || {}); return r; };
+  const rcBase = () => f.due.value || today();
+  const rcDefaultDay = () => { const d = parseD(rcBase()); return rc.u === 'w' ? { wd: d.getDay() } : rc.u === 'm' ? { md: d.getDate() } : null; };
+  const wheelEls = () => [f.querySelector('[data-wheel=n]'), f.querySelector('[data-wheel=u]')];
+  const ITEM_H = 44;
+  const rcPaint = () => {
+    if ((rc.u === 'w' && rc.day?.wd === undefined) || (rc.u === 'm' && !rc.day?.md && !rc.day?.nth) || rc.u === 'd' || rc.u === 'y') rc.day = rcDefaultDay();
+    if (rc.u === 'w' && rc.day && (rc.day.md || rc.day.nth)) rc.day = rcDefaultDay();
+    if (rc.u === 'm' && rc.day && rc.day.wd !== undefined && !rc.day.nth) rc.day = rcDefaultDay();
+    const r = rcRecur(), lbl = recurLabel(r).replace(/^./, x => x.toUpperCase());
+    f.querySelector('.rc-sum-t').textContent = lbl;
+    const row = f.querySelector('.rc-dayrow'); row.classList.toggle('hidden', !(rc.u === 'w' || rc.u === 'm'));
+    f.querySelector('.rc-day-t').textContent = rc.u === 'w' ? `On ${WD_NAMES[r.wd]}` : r.md ? `On the ${ordinal(r.md)}` : r.nth ? `On the ${NTH_NAMES[r.nth]} ${WD_NAMES[r.wd]}` : '';
+    const start = alignRecur(rcBase(), r);
+    f.querySelector('.rc-note').textContent = `Starts ${parseD(start).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}.`;
+    wheelEls().forEach((c, k) => c.querySelectorAll('.wheel-item').forEach((it, idx) => it.classList.toggle('on', idx === (k === 0 ? rc.n - 1 : WHEEL_UNITS.findIndex(u => u[0] === rc.u)))));
+  };
+  const openRepeat = () => {
+    const r = recurFromCode(f.recur.value) || { n: 1, unit: 'week' };
+    if (r.unit === 'month' && r.n % 12 === 0 && !r.md && !r.nth) { rc.n = r.n / 12; rc.u = 'y'; } else { rc.n = Math.min(30, r.n); rc.u = r.unit[0]; }
+    rc.day = r.wd !== undefined || r.md || r.nth ? { ...(r.wd !== undefined ? { wd: r.wd } : {}), ...(r.md ? { md: r.md } : {}), ...(r.nth ? { nth: r.nth } : {}) } : null;
+    showView('repeat'); rcPaint();
+    const [cn, cu] = wheelEls(); cn.scrollTop = (rc.n - 1) * ITEM_H; cu.scrollTop = WHEEL_UNITS.findIndex(u => u[0] === rc.u) * ITEM_H;
+  };
+  wheelEls().forEach((col, k) => { let tmr; col.addEventListener('scroll', () => { clearTimeout(tmr); tmr = setTimeout(() => {
+    const idx = Math.max(0, Math.min(col.children.length - 1, Math.round(col.scrollTop / ITEM_H)));
+    if (k === 0) rc.n = idx + 1; else { const nu = WHEEL_UNITS[idx][0]; if (nu !== rc.u) { rc.u = nu; rc.day = null; } }
+    rcPaint(); }, 90); }, { passive: true });
+    col.addEventListener('click', e => { const it = e.target.closest('.wheel-item'); if (!it) return; col.scrollTo({ top: [...col.children].indexOf(it) * ITEM_H, behavior: 'smooth' }); }); });
+  f.querySelector('[data-rep-more]').onclick = openRepeat;
+  f.querySelector('.rep-custom').onclick = openRepeat;
+  f.querySelector('[data-rc-back]').onclick = () => showView('schedule');
+  f.querySelector('[data-rc-done]').onclick = () => {
+    const r = rcRecur(); f.recur.value = recurToCode(r); touched.add('recur');
+    const base = rcBase(), start = alignRecur(base, r);
+    if (start !== f.due.value) { f.due.value = start; touched.add('due'); }
+    updateTiles(); showView('schedule');
+  };
+  f.querySelector('[data-rc-day]').onclick = () => {
+    const d = parseD(rcBase()), wd = d.getDay(), nthN = Math.ceil(d.getDate() / 7), isLast = d.getDate() + 7 > dim(d.getFullYear(), d.getMonth());
+    const opts = rc.u === 'w' ? [1, 2, 3, 4, 5, 6, 0].map(x => [{ wd: x }, WD_NAMES[x]])
+      : [[{ md: d.getDate() }, `On the ${ordinal(d.getDate())}`], ...(nthN <= 4 ? [[{ nth: nthN, wd }, `On the ${NTH_NAMES[nthN]} ${WD_NAMES[wd]}`]] : []), ...(isLast ? [[{ nth: -1, wd }, `On the last ${WD_NAMES[wd]}`]] : [])];
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const list = f.querySelector('.rd-list');
+    list.innerHTML = opts.map(([v, l], k) => `<button type="button" class="opt-row ${same(v, rc.day) ? 'on' : ''}" data-rd="${k}">${esc(l)}<span class="ck">✓</span></button>`).join('');
+    list.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { rc.day = opts[+b.dataset.rd][0]; showView('repeat'); rcPaint(); });
+    showView('repday');
+  };
+  f.querySelector('[data-rd-back]').onclick = () => showView('repeat');
   f.querySelectorAll('.ntf-chip').forEach(b => b.onclick = () => {
     if (b.dataset.ntf === 'custom') { ntfCustom = true; f.notify.value = f.notifyDays.value; setTimeout(() => f.notifyDays.focus(), 0); }
     else { ntfCustom = false; f.notify.value = f.notify.value === b.dataset.ntf ? '' : b.dataset.ntf; }   // tap again to turn off
@@ -1534,7 +1667,9 @@ function greeting() {
     }
     part = list[meta.greet.i];
   }
-  return name ? `${part}, ${name}` : part;
+  // v1.30.6: your name only when the greeting wishes you something
+  const WISH = /^(Good (morning|afternoon|evening)|Welcome home|Safe travels)$/;
+  return name && WISH.test(part) ? `${part}, ${name}` : part;
 }
 async function saveName(name) {
   name = name.trim(); meta.name = name; persist();
@@ -2432,6 +2567,67 @@ document.addEventListener('touchend', () => {
   else setPtr(0, { animate: true });
 });
 document.addEventListener('touchcancel', () => { if (ptr?.active) setPtr(0, { animate: true }); ptr = null; });
+
+// ── v1.30.9: swipe gestures (phones and tablets) ────────────────────────────
+// Edge swipe (from the left 24px) drags the side panel in; a right swipe anywhere else goes back.
+const navKey = () => `${ui.tab}|${ui.openList || ''}|${ui.catPage || ''}`;
+function trackHistory() {
+  const k = navKey();
+  if (ui.lastKey && ui.lastKey !== k && !ui.skipHist) { (ui.hist ||= []).push(ui.lastKey); if (ui.hist.length > 20) ui.hist.shift(); }
+  ui.skipHist = false; ui.lastKey = k;
+}
+function goBack() {
+  const before = navKey();
+  if (ui.openList) ui.openList = null;
+  else if (ui.catPage) ui.catPage = null;
+  else if (ui.tab === 'whatsnew') ui.tab = ui.prevTab && ui.prevTab !== 'whatsnew' ? ui.prevTab : 'now';
+  else if (ui.tab === 'categories') ui.tab = 'settings';
+  else {
+    const h = ui.hist || []; while (h.length && h[h.length - 1] === before) h.pop();
+    const k = h.pop(); if (!k) return false;
+    const [tab, list, cat] = k.split('|'); ui.tab = tab; ui.openList = list || null; ui.catPage = cat || null;
+  }
+  const h = ui.hist || []; if (h.length && h[h.length - 1] === navKey()) h.pop();
+  ui.skipHist = true; ui.nav = 'back'; ui.drawer = false; meta.tab = ui.tab; persist(); render(); window.scrollTo(0, 0);
+  return true;
+}
+let gest = null;
+const GEST_EDGE = 24, GEST_BACK = 70;
+const gestBlocked = t => window.innerWidth >= 900 || !$('#sheet').classList.contains('hidden') || reorder || refreshing
+  || t.closest('input, textarea, select, .wn-shots, .ring-week, .wheel, .drag-handle');
+document.addEventListener('touchstart', e => {
+  gest = null; if (e.touches.length !== 1 || gestBlocked(e.target)) return;
+  const x = e.touches[0].clientX, y = e.touches[0].clientY;
+  gest = { x, y, dx: 0, dy: 0, mode: ui.drawer ? 'close' : x <= GEST_EDGE ? 'edge' : 'back', active: false, t: Date.now() };
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!gest) return;
+  gest.dx = e.touches[0].clientX - gest.x; gest.dy = e.touches[0].clientY - gest.y;
+  if (!gest.active) {
+    if (Math.abs(gest.dy) > 12 && Math.abs(gest.dy) > Math.abs(gest.dx)) { gest = null; return; }   // vertical: scrolling / pull to refresh
+    if (Math.abs(gest.dx) < 12) return;
+    if ((gest.mode === 'close' && gest.dx > 0) || (gest.mode !== 'close' && gest.dx < 0)) { gest = null; return; }   // wrong way (swipe-left-to-delete lives here)
+    gest.active = true; ptr = null; swipe = null;
+  }
+  if (gest.mode === 'edge' || gest.mode === 'close') {
+    const d = $('#drawer'), w = d.offsetWidth, off = gest.mode === 'edge' ? Math.min(0, -w + gest.dx) : Math.min(0, gest.dx);
+    d.style.transition = 'none'; d.style.transform = `translateX(${off}px)`;
+    const sc = $('#scrim'); sc.style.transition = 'none'; sc.style.opacity = String(1 + off / w); sc.style.pointerEvents = 'none';
+  }
+}, { passive: true });
+function gestEnd() {
+  const g = gest; gest = null; if (!g || !g.active) return;
+  suppressClick = true; setTimeout(() => suppressClick = false, 300);
+  const d = $('#drawer'), sc = $('#scrim'), w = d.offsetWidth, fast = Date.now() - g.t < 250 && Math.abs(g.dx) > 40;
+  if (g.mode === 'edge' || g.mode === 'close') {
+    [d, sc].forEach(x => { x.style.transition = ''; x.style.transform = ''; x.style.opacity = ''; x.style.pointerEvents = ''; });
+    ui.drawer = g.mode === 'edge' ? (g.dx > w / 3 || fast) : !(-g.dx > w / 3 || fast);
+    render(); return;
+  }
+  if (g.dx > GEST_BACK && Math.abs(g.dy) < g.dx * 0.6) goBack();
+}
+document.addEventListener('touchend', gestEnd);
+document.addEventListener('touchcancel', () => { if (gest?.active) { gest.dx = 0; gestEnd(); } gest = null; });
 
 // ── Swipe left to delete (touch or mouse) ───────────────────────────────────
 let swipe = null, suppressClick = false;
