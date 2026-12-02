@@ -159,3 +159,21 @@ create policy "li accept" on public.list_invites for update to authenticated usi
 create policy "li delete" on public.list_invites for delete to authenticated using (private.is_list_member(list_id) or email = public.my_email());
 create policy "litems rw" on public.list_items for all to authenticated using (private.is_list_member(list_id)) with check (private.is_list_member(list_id));
 alter publication supabase_realtime add table public.list_items;
+
+-- ── Avatars (v1.26) ───────────────────────────────────────────────────────
+-- Chosen avatar { initials, color, pattern, photo } copied onto member rows so collaborators see it.
+alter table public.household_members add column if not exists avatar jsonb;
+alter table public.list_members add column if not exists avatar jsonb;
+-- Profile photos: public read; each signed-in user can only write inside avatars/<their user id>/
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values ('avatars', 'avatars', true, 1048576, array['image/jpeg','image/png','image/webp'])
+  on conflict (id) do nothing;
+drop policy if exists "avatar upload own" on storage.objects;
+create policy "avatar upload own" on storage.objects for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+drop policy if exists "avatar update own" on storage.objects;
+create policy "avatar update own" on storage.objects for update to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+drop policy if exists "avatar delete own" on storage.objects;
+create policy "avatar delete own" on storage.objects for delete to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);

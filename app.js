@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.25.0';
+const APP_VERSION = '1.26.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -471,11 +471,122 @@ function viewScheduled() {
   return sec('This week', soon) + sec('Later', later);
 }
 
+// ── Category rings (v1.26.1) ────────────────────────────────────────────────
+// Points per category over a day / week (Mon–Sun) / month, against a weekly goal per category
+// (day goal = weekly ÷ 7, month goal = weekly × days in month ÷ 7). Built on completionsByDay().
+const RING_COLORS = { finance: '#34c759', gym: '#ff2d55', errands: '#ff9f0a', household: '#0a84ff', general: '#5e5ce6', shopping: '#30b0c7', desk: '#8e8e93', daily: '#ffcc00' };
+const DEFAULT_RINGS = [['finance', 30, 1], ['gym', 40, 1], ['errands', 40, 1], ['household', 60, 1], ['general', 30, 1], ['shopping', 15, 1], ['desk', 30, 0], ['daily', 140, 0]];
+function ringGoals() {
+  const saved = prefs().ringGoals || [], out = [];
+  saved.forEach(r => { if (CATS[r.cat] && !out.some(x => x.cat === r.cat)) out.push({ cat: r.cat, goal: Math.max(5, Number(r.goal) || 5), on: !!r.on }); });
+  DEFAULT_RINGS.forEach(([cat, goal, on]) => { if (CATS[cat] && !out.some(x => x.cat === cat)) out.push({ cat, goal, on: !!on }); });
+  Object.keys(CATS).forEach(cat => { if (!out.some(x => x.cat === cat)) out.push({ cat, goal: 30, on: false }); });
+  return out;
+}
+const weekStartOf = d => addDays(d, -((parseD(d).getDay() + 6) % 7));
+const monthStartOf = d => d.slice(0, 8) + '01';
+const daysInMonth = d => { const x = parseD(d); return new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate(); };
+function catPointsByDay() {
+  const m = {}, e = completionsByDay();
+  for (const d in e) for (const c of e[d]) { (m[d] ||= {})[c.cat] = (m[d][c.cat] || 0) + c.pts; }
+  return m;
+}
+// one span = { start, end, goal factor }
+function spanOf(kind, ref) {
+  if (kind === 'day') return { start: ref, end: ref, len: 1, factor: 1 / 7 };
+  if (kind === 'month') { const st = monthStartOf(ref), n = daysInMonth(ref); return { start: st, end: addDays(st, n - 1), len: n, factor: n / 7 }; }
+  const st = weekStartOf(ref); return { start: st, end: addDays(st, 6), len: 7, factor: 1 };
+}
+const prevSpanRef = (kind, sp) => addDays(sp.start, -1);
+function spanPoints(pbd, cat, sp, upTo) {
+  let sum = 0; for (let d = sp.start; d <= sp.end && d <= upTo; d = addDays(d, 1)) sum += (pbd[d] && pbd[d][cat]) || 0;
+  return sum;
+}
+function ringStats(kind = 'week', ref = today()) {
+  const pbd = catPointsByDay(), t = today(), sp = spanOf(kind, ref);
+  const elapsed = Math.min(sp.len, diffDays(sp.start, t) + 1);
+  // pace counts only finished days, so a new week / month doesn't start out "behind"
+  const frac = kind === 'day' ? (new Date().getHours() >= 18 ? 1 : 0) : (elapsed - 1) / sp.len;
+  return ringGoals().map(r => {
+    const goal = Math.max(1, Math.round(r.goal * sp.factor)), pts = spanPoints(pbd, r.cat, sp, t);
+    const status = pts >= goal ? 'done' : pts < goal * frac ? 'behind' : 'ok';
+    // streak: consecutive spans that hit the goal (the current one counts once it's reached)
+    let streak = pts >= goal ? 1 : 0, p = spanOf(kind, prevSpanRef(kind, sp));
+    for (let i = 0; i < 400; i++) { const g = Math.max(1, Math.round(r.goal * p.factor)); if (spanPoints(pbd, r.cat, p, t) >= g) { streak++; p = spanOf(kind, prevSpanRef(kind, p)); } else break; }
+    return { ...r, color: RING_COLORS[r.cat] || '#8e8e93', goalSpan: goal, pts, status, streak, left: Math.max(0, diffDays(t, sp.end)) };
+  });
+}
+const STATUS_LABEL = { done: 'Done ✓', ok: 'On track', behind: 'Behind' };
+const streakLabel = (n, kind) => n ? `🔥 ${n}${kind === 'day' ? 'd' : kind === 'week' ? (n > 1 ? ' wks' : ' wk') : ' mo'}` : '';
+function ringsSVG(list, size = 220, stroke = 20, gap = 5) {
+  const c = size / 2;
+  return `<svg class="rings-svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">${list.map((r, i) => {
+    const rad = c - stroke / 2 - 2 - i * (stroke + gap); if (rad <= stroke / 2) return '';
+    const C = 2 * Math.PI * rad, f = Math.max(0, Math.min(1, r.goalSpan ? r.pts / r.goalSpan : 0));
+    return `<circle cx="${c}" cy="${c}" r="${rad}" fill="none" stroke="${r.color}" stroke-opacity=".18" stroke-width="${stroke}"/>
+      ${f > 0 ? `<circle cx="${c}" cy="${c}" r="${rad}" fill="none" stroke="${r.color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${(C * f).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 ${c} ${c})"/>` : ''}`;
+  }).join('')}</svg>`;
+}
+function viewRings() {
+  const kind = ui.ringSpan || meta.ringSpan || 'week', all = ringStats(kind), on = all.filter(r => r.on), big = on.slice(0, 4), t = today();
+  const sp = spanOf(kind, t);
+  const sub = kind === 'day' ? parseD(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+    : kind === 'week' ? `${fmtDate(sp.start)} – ${fmtDate(sp.end)} · day ${diffDays(sp.start, t) + 1} of 7`
+    : `${parseD(t).toLocaleDateString(undefined, { month: 'long' })} · day ${parseD(t).getDate()} of ${sp.len}`;
+  let h = `<div class="seg3" role="tablist">${['day', 'week', 'month'].map(k => `<button class="${k === kind ? 'on' : ''}" data-act="ringspan" data-v="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>`;
+  if (kind === 'week') {   // Mon–Sun strip of small rings, each day against the day goal
+    const pbd = catPointsByDay();
+    h += `<div class="card ring-week">${[...Array(7)].map((_, i) => { const d = addDays(sp.start, i);
+      const l = big.map(r => ({ ...r, goalSpan: Math.max(1, Math.round(r.goal / 7)), pts: d <= t ? ((pbd[d] || {})[r.cat] || 0) : 0 }));
+      return `<div class="rw-day ${d === t ? 'today' : ''}"><span>${parseD(d).toLocaleDateString(undefined, { weekday: 'narrow' })}</span>${ringsSVG(l, 44, 5, 1.5)}</div>`; }).join('')}</div>`;
+  }
+  h += big.length ? `<div class="card rings-hero">${ringsSVG(big, 220, 20, 5)}<div class="muted small">${esc(sub)}</div></div>
+    <div class="card ring-legend">${big.map(r => `<div class="rl-row"><span class="rl-dot" style="background:${r.color}"></span><b>${CATS[r.cat].icon} ${CATS[r.cat].label}</b><span class="rpill rp-${r.status}">${STATUS_LABEL[r.status]}</span>${r.streak ? `<span class="rl-streak">${streakLabel(r.streak, kind)}</span>` : ''}<span class="rl-pts" style="color:${r.color}">${r.pts}/${r.goalSpan}</span></div>`).join('')}</div>`
+    : `<p class="empty small">Turn on a ring in Edit goals to start tracking.</p>`;
+  h += `<div class="sec-h"><span>All categories</span><button class="link" data-act="ringgoals">Edit goals</button></div>
+    <div class="ring-grid">${on.map(r => `<button class="ring-mini" data-tab="${r.cat}">${ringsSVG([r], 58, 9, 0)}<b>${CATS[r.cat].icon} ${CATS[r.cat].label}</b><small>${r.pts}/${r.goalSpan}</small><span class="rpill rp-${r.status}">${STATUS_LABEL[r.status]}</span></button>`).join('')}</div>`;
+  return h;
+}
+// Home card: this week's rings + the most-behind category
+function ringsHome() {
+  const st = ringStats('week').filter(r => r.on), big = st.slice(0, 4), s = scoreStats();
+  if (!big.length) return scoreMini();
+  const behind = st.filter(r => r.status === 'behind').sort((a, b) => a.pts / a.goalSpan - b.pts / b.goalSpan)[0];
+  let h = `<button class="score-mini ring-home" data-tab="score">${ringsSVG(big, 84, 9, 2.5)}
+    <div class="rh-txt"><div class="rh-top"><b>This week</b><span class="rate rate-${s.rating.k}">${s.today} / ${s.goal} pts today</span></div>
+    <div class="rh-list">${big.map(r => `<span><i style="background:${r.color}"></i>${CATS[r.cat].label} ${r.pts}/${r.goalSpan}${r.status === 'done' ? ' ✓' : ''}</span>`).join('')}</div></div></button>`;
+  if (behind) h += `<button class="behind-line" data-tab="${behind.cat}">⚠️ <b>Behind on ${CATS[behind.cat].label}</b> — ${behind.pts} of ${behind.goalSpan} pts with ${behind.left} day${behind.left === 1 ? '' : 's'} left · <u>See ${CATS[behind.cat].label} tasks ›</u></button>`;
+  return h;
+}
+function openRingGoals() {
+  const goals = ringGoals().map(r => ({ ...r }));
+  const s = $('#sheet');
+  const draw = () => {
+    s.innerHTML = `<div class="backdrop" data-act="close"></div>
+    <div class="panel" id="ringGoals">
+      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Weekly goals</b><button class="link strong" data-rg="save">Save</button></div>
+      <div class="list">${goals.map((r, i) => `<div class="rg-row"><span class="rl-dot" style="background:${RING_COLORS[r.cat] || '#8e8e93'}"></span><span class="rg-name">${CATS[r.cat].icon} ${CATS[r.cat].label}</span>
+        <button class="rg-step" data-rg="dec" data-i="${i}" aria-label="Less">−</button><b class="rg-val">${r.goal} pts</b><button class="rg-step" data-rg="inc" data-i="${i}" aria-label="More">+</button>
+        <button class="rg-tog ${r.on ? 'on' : ''}" data-rg="tog" data-i="${i}" aria-label="${r.on ? 'Turn off' : 'Turn on'}"></button></div>`).join('')}</div>
+      <p class="muted small">Points per week. The day goal is a seventh of it and the month goal scales with the month. The first 4 rings turned on are the big rings. A ring is behind when it's under the pace for the day, week or month.</p>
+    </div>`;
+    s.querySelectorAll('[data-rg]').forEach(b => b.onclick = () => {
+      const i = Number(b.dataset.i), k = b.dataset.rg;
+      if (k === 'dec') goals[i].goal = Math.max(5, goals[i].goal - 5);
+      else if (k === 'inc') goals[i].goal = Math.min(500, goals[i].goal + 5);
+      else if (k === 'tog') goals[i].on = !goals[i].on;
+      else if (k === 'save') { closeSheet(); upsertItem({ ...prefs(), ringGoals: goals }); toast('Goals saved'); return; }
+      draw();
+    });
+  };
+  s.classList.remove('hidden'); draw();
+}
+
 // ── Activity page ──────────────────────────────────────────────────────────────
 function viewScore() {
   const s = scoreStats(), t = today(), pct = Math.max(0, Math.min(100, Math.round(100 * s.today / s.goal)));
   const RR = 52, C = 2 * Math.PI * RR;
-  let h = `<div class="score-hero card">
+  let h = viewRings() + `<div class="sec-h"><span>Daily score</span></div><div class="score-hero card">
     <svg viewBox="0 0 120 120" class="ring"><circle cx="60" cy="60" r="${RR}" class="ring-bg"/><circle cx="60" cy="60" r="${RR}" class="ring-fg rf-${s.rating.k}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"/></svg>
     <div class="ring-txt"><b class="${s.today < 0 ? 'neg' : ''}">${s.today}</b><span>of ${s.goal} pts</span></div>
     <div class="hero-rate rate rate-${s.rating.k}">${s.rating.label}</div>
@@ -673,9 +784,9 @@ function openListShareSheet(list) {
       <p class="muted small">Everyone added sees and checks off this list together. Open an item to assign it to someone.</p>
       ${list.shared && list.members.length ? `<div class="label">Members</div><div class="member-rows">${list.members.map(m => {
           const me = m.user_id === user?.id, removing = state.removing === m.user_id;
-          return `<div class="member-row"><button type="button" class="member-chip" data-member="${m.user_id}"><span class="av-sm" style="background:${avatarColor(m.name || m.email || m.user_id)}">${esc(initialsOf(m.name || m.email))}</span><span>${esc(m.name || m.email)}${me ? ' <i class="muted">(you)</i>' : ''}</span></button>${removing && !me && isOwner ? `<button type="button" class="danger-sm" data-removemember="${m.user_id}">Remove</button>` : ''}</div>`;
+          return `<div class="member-row"><button type="button" class="member-chip" data-member="${m.user_id}">${(a => `<span class="av-sm" style="background:${a.bg}">${avInner(a)}</span>`)(lookOf(m.user_id))}<span>${esc(m.name || m.email)}${me ? ' <i class="muted">(you)</i>' : ''}</span></button>${removing && !me && isOwner ? `<button type="button" class="danger-sm" data-removemember="${m.user_id}">Remove</button>` : ''}</div>`;
         }).join('')}</div>` : ''}
-      ${shareable.length ? `<div class="label">Share with</div><div class="avatar-grid">${shareable.map(c => `<button type="button" class="avatar-pick ${state.sel.has(c.id) ? 'on' : ''}" data-sel="${c.id}"><span class="av-big" style="background:${avatarColor(c.name || c.email || c.id)}">${esc(initialsOf(c.name || c.email))}</span><span class="av-name">${esc(memberFirstName(c))}</span></button>`).join('')}</div>` : ''}
+      ${shareable.length ? `<div class="label">Share with</div><div class="avatar-grid">${shareable.map(c => `<button type="button" class="avatar-pick ${state.sel.has(c.id) ? 'on' : ''}" data-sel="${c.id}">${(a => `<span class="av-big" style="background:${a.bg}">${avInner(a)}</span>`)(lookOf(c.id))}<span class="av-name">${esc(memberFirstName(c))}</span></button>`).join('')}</div>` : ''}
       <label>Invite by email<input name="email" type="email" placeholder="their@email.com" autocapitalize="off" autocomplete="off" value="${esc(state.email)}"></label>
       ${invites.length ? `<div class="label">Pending</div><div class="list">${invites.map(i => `<div class="log-row"><span>✉️ ${esc(i.email)}</span><button type="button" class="link" data-act="list-invite-cancel" data-list="${list.id}" data-id="${i.id}">Cancel</button></div>`).join('')}</div>` : ''}
       ${list.shared && isOwner ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : (list.shared ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : '')}
@@ -754,6 +865,7 @@ function suggestScore(i) {
   if (i.cat === 'daily') s += 18;
   if (i.pinned) s += 8;
   if (i.hh && i.assignee === user?.id) s += 6;
+  if (ui.behindCats?.has(i.cat)) s += 8;   // v1.26.1: nudge toward rings that are behind this week
   return s;
 }
 function suggestionsFor(where) {
@@ -783,8 +895,9 @@ function alertArea() {
     ${a.all.length > 4 ? `<button class="link alert-more" data-act="alertsall">${showAll ? 'Show less' : `Show all ${a.all.length}`}</button>` : ''}</div>`;
 }
 function viewNow() {
+  try { ui.behindCats = new Set(ringStats('week').filter(r => r.on && r.status === 'behind').map(r => r.cat)); } catch { ui.behindCats = null; }
   const where = ui.where, c = CONTEXTS.find(x => x.id === where) || CONTEXTS[0];
-  let h = scoreMini();
+  let h = ringsHome();
   h += `<div class="ctx-seg" role="tablist">${CONTEXTS.map(x => `<button role="tab" class="${x.id === where ? 'on' : ''}" data-act="where" data-v="${x.id}"><span>${x.icon}</span>${x.label}</button>`).join('')}</div>`;
   if (where === 'all') h += alertArea();
   // v1.25.8: tasks with "Notify me" show in Coming up from their notify date until due
@@ -1058,16 +1171,40 @@ function gotoItem(id) {
 const profileName = () => (user?.user_metadata?.name || meta.name || '').trim();
 // Profile circle: initials on a color picked from the name (stable per name)
 const AVATAR_COLORS = ['#e2602f', '#3a86c8', '#2e9d63', '#8e5bd0', '#d0457a', '#c98a12', '#13867f', '#5b6bd8'];
+// v1.26.2: chosen avatar = { initials, color, pattern, photo }; anyone without one keeps automatic initials + colour
+const AV_PRESET_COLORS = ['#3a86c8', '#2e9d63', '#e2602f', '#8e5bd0', '#d0457a', '#c98a12', '#13867f', '#5b6bd8', '#1c1c1e', '#ff6b6b'];
+const AV_PATTERNS = {
+  solid: c => c,
+  soft: c => `linear-gradient(135deg, ${c}, color-mix(in srgb, ${c} 45%, #fff))`,
+  sunset: c => `linear-gradient(135deg, ${c}, #ff9f0a)`,
+  stripes: c => `repeating-linear-gradient(45deg, ${c} 0 18%, color-mix(in srgb, ${c} 72%, #fff) 18% 36%)`,
+  dots: c => `radial-gradient(color-mix(in srgb, #fff 45%, ${c}) 18%, transparent 21%) 0 0 / 34% 34%, ${c}`,
+  waves: c => `radial-gradient(circle at 50% 125%, color-mix(in srgb, ${c} 60%, #fff) 32%, transparent 33%), radial-gradient(circle at 50% -25%, color-mix(in srgb, ${c} 70%, #000) 32%, transparent 33%), ${c}`,
+};
+const myAvatar = () => (user?.user_metadata?.avatar || meta.avatar || null);
+// how a person renders: { initials, bg, photo }
+function avatarLook(style, name, seed) {
+  const st = style && typeof style === 'object' ? style : {};
+  const color = AV_PRESET_COLORS.includes(st.color) || /^#[0-9a-f]{6}$/i.test(st.color || '') ? st.color : avatarColor(seed || name);
+  const bg = (AV_PATTERNS[st.pattern] || AV_PATTERNS.solid)(color);
+  return { initials: (st.initials || initialsOf(name)).slice(0, 2).toUpperCase(), bg, photo: st.photo || null };
+}
+const avInner = a => a.photo ? `<img src="${esc(a.photo)}" alt="" loading="lazy">` : esc(a.initials);
+function lookOf(uid) {
+  if (uid && uid === user?.id) return avatarLook(myAvatar(), memberFullNameAny(uid), memberFullNameAny(uid) || uid);
+  const all = [...(hh?.members || []), ...sharedLists.flatMap(l => l.members || [])];
+  const m = all.find(x => x.user_id === uid);
+  return avatarLook(m?.avatar, memberFullNameAny(uid), memberFullNameAny(uid) || uid);
+}
 function renderAvatar() {
   const el = $('#avatar'); if (!el) return;
-  // Signed out → generic person icon. Signed in → initials from your name (or email if no name yet).
+  // Signed out → generic person icon (unless an avatar was set on this device). Signed in → your avatar.
   const name = user ? (profileName() || (user.email || '').split('@')[0]) : '';
   const words = name.split(/\s+/).filter(Boolean);
   const initials = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || '').slice(0, 1);
-  const seed = name || user?.email || '';
   if (initials) {
-    let h = 0; for (const ch of seed.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    el.textContent = initials.toUpperCase(); el.style.background = AVATAR_COLORS[h % AVATAR_COLORS.length]; el.classList.remove('anon');
+    const a = avatarLook(myAvatar(), name, name || user?.email || '');
+    el.innerHTML = avInner(a); el.style.background = a.bg; el.classList.remove('anon'); el.classList.toggle('has-photo', !!a.photo);
   } else {
     el.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><circle cx="12" cy="8.2" r="4.2"/><path d="M4.2 20.2c0-4.1 3.5-6.6 7.8-6.6s7.8 2.5 7.8 6.6z"/></svg>';
     el.style.background = ''; el.classList.add('anon');
@@ -1086,8 +1223,71 @@ async function saveName(name) {
     if (error) { toast('Saved on this device — couldn\'t update your account: ' + error.message); render(); return; }
     user = data.user;
     if (hh) sb.from('household_members').update({ name }).eq('household_id', hh.id).eq('user_id', user.id).then(() => loadHousehold().then(render));
+    if (sharedLists.length) sb.from('list_members').update({ name }).eq('user_id', user.id).then(() => loadSharedLists().then(render));
   }
-  toast(name ? `Nice to meet you, ${name.split(/\s+/)[0]} 👋` : 'Name cleared'); render();
+  ui.editingName = false;
+  toast(name ? `Profile updated — hi, ${name.split(/\s+/)[0]} 👋` : 'Name cleared'); render();
+}
+
+// ── Avatar editor (v1.26.2) ─────────────────────────────────────────────────
+function openAvatarEditor() {
+  const name = profileName() || (user?.email || '').split('@')[0];
+  const cur = myAvatar() || {};
+  const st = { initials: cur.initials || initialsOf(name), color: cur.color || avatarLook(null, name, name || user?.email || '').bg, pattern: cur.pattern || 'solid', photo: cur.photo || null, busy: false };
+  if (!AV_PRESET_COLORS.includes(st.color)) st.color = AV_PRESET_COLORS[0];
+  const s = $('#sheet');
+  const draw = () => {
+    const a = avatarLook(st, name, name);
+    s.innerHTML = `<div class="backdrop" data-act="close"></div>
+    <div class="panel" id="avEdit">
+      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Avatar</b><button class="link strong" data-av="done">${st.busy ? 'Saving…' : 'Done'}</button></div>
+      <div class="av-preview" style="background:${a.bg}">${avInner(a)}</div>
+      <label>Initials<input name="initials" maxlength="2" value="${esc(st.initials)}" autocapitalize="characters" autocomplete="off"></label>
+      <div><div class="label">Colour</div><div class="av-swatches">${AV_PRESET_COLORS.map(c => `<button class="av-sw ${c === st.color ? 'on' : ''}" data-av="color" data-v="${c}" style="background:${c}" aria-label="Colour"></button>`).join('')}</div></div>
+      <div><div class="label">Pattern</div><div class="av-swatches">${Object.keys(AV_PATTERNS).map(k => `<button class="av-sw av-pat ${k === st.pattern ? 'on' : ''}" data-av="pattern" data-v="${k}" style="background:${AV_PATTERNS[k](st.color)}" aria-label="${k}"></button>`).join('')}</div></div>
+      <div><div class="label">Photo</div>${user ? `<div class="av-photo-btns">
+        <label class="btn">Choose photo<input type="file" accept="image/*" data-av="file" hidden></label>
+        <label class="btn">Take photo<input type="file" accept="image/*" capture="user" data-av="file" hidden></label>
+        ${st.photo ? '<button class="btn danger-txt" data-av="nophoto">Remove photo</button>' : ''}</div>` : '<p class="muted small">Sign in to add a photo.</p>'}</div>
+    </div>`;
+    const f = s.querySelector('#avEdit');
+    f.querySelector('[name=initials]').oninput = e => { st.initials = e.target.value.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2); const p = f.querySelector('.av-preview'); if (!st.photo) p.textContent = st.initials || '?'; };
+    f.querySelectorAll('[data-av=color]').forEach(b => b.onclick = () => { st.color = b.dataset.v; draw(); });
+    f.querySelectorAll('[data-av=pattern]').forEach(b => b.onclick = () => { st.pattern = b.dataset.v; draw(); });
+    f.querySelector('[data-av=nophoto]')?.addEventListener('click', () => { st.photo = null; draw(); });
+    f.querySelectorAll('[data-av=file]').forEach(inp => inp.onchange = async () => {
+      const file = inp.files?.[0]; if (!file) return;
+      st.busy = true; draw();
+      try { st.photo = await uploadAvatarPhoto(file); } catch (e) { toast('Couldn\'t upload photo: ' + (e.message || e)); }
+      st.busy = false; draw();
+    });
+    f.querySelector('[data-av=done]').onclick = async () => { if (st.busy) return; closeSheet(); await saveAvatar({ initials: st.initials || initialsOf(name), color: st.color, pattern: st.pattern, photo: st.photo || null }); };
+  };
+  s.classList.remove('hidden'); draw();
+}
+// shrink to a 256px square JPEG in the browser, then upload to the public `avatars` bucket
+async function uploadAvatarPhoto(file) {
+  if (!sb || !user) throw new Error('sign in first');
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('not an image')); i.src = URL.createObjectURL(file); });
+  const side = Math.min(img.naturalWidth, img.naturalHeight), c = document.createElement('canvas'); c.width = c.height = 256;
+  c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  const path = `${user.id}/avatar-${Date.now()}.jpg`;
+  const { error } = await sb.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', upsert: true });
+  if (error) throw error;
+  return sb.storage.from('avatars').getPublicUrl(path).data.publicUrl;
+}
+async function saveAvatar(av) {
+  meta.avatar = av; persist();
+  if (sb && user) {
+    const { data, error } = await sb.auth.updateUser({ data: { avatar: av } });
+    if (error) { toast('Saved on this device — couldn\'t update your account: ' + error.message); render(); return; }
+    user = data.user;
+    // copy onto your member rows so the people you share with see it
+    if (hh) sb.from('household_members').update({ avatar: av }).eq('household_id', hh.id).eq('user_id', user.id).then(() => loadHousehold().then(render));
+    if (sharedLists.length) sb.from('list_members').update({ avatar: av }).eq('user_id', user.id).then(() => loadSharedLists().then(render));
+  }
+  toast('Avatar updated'); render();
 }
 
 // ── Password recovery ───────────────────────────────────────────────────────
@@ -1173,14 +1373,11 @@ const memberFullNameAny = uid => {
   return m ? (m.name || m.email || '') : '';
 };
 // the avatar (initials + color) a person renders as
-function avatarOf(uid) {
-  const name = memberFullNameAny(uid), seed = name || uid || '';
-  return { initials: initialsOf(name), color: avatarColor(seed) };
-}
-// small initials avatar used on the assignee chip
+function avatarOf(uid) { const a = lookOf(uid); return { initials: a.photo ? uid : a.initials, color: a.bg }; }
+// small avatar used on the assignee chip
 function assigneeAvatar(uid) {
-  const a = avatarOf(uid);
-  return `<span class="av-xs" style="background:${a.color}" title="${esc(memberNameAny(uid))}">${esc(a.initials)}</span>`;
+  const a = lookOf(uid);
+  return `<span class="av-xs" style="background:${a.bg}" title="${esc(memberNameAny(uid))}">${avInner(a)}</span>`;
 }
 // Spell out the name only when another assignable person renders the same avatar
 function assigneeNeedsName(it) {
@@ -1191,8 +1388,8 @@ function assigneeNeedsName(it) {
 }
 function knownCollaborators() {
   const m = new Map();
-  (hh?.members || []).forEach(x => { if (x.user_id && x.user_id !== user?.id) m.set(x.user_id, { id: x.user_id, name: x.name, email: x.email }); });
-  sharedLists.forEach(l => (l.members || []).forEach(x => { if (x.user_id && x.user_id !== user?.id) m.set(x.user_id, { id: x.user_id, name: x.name, email: x.email }); }));
+  (hh?.members || []).forEach(x => { if (x.user_id && x.user_id !== user?.id) m.set(x.user_id, { id: x.user_id, name: x.name, email: x.email, avatar: x.avatar }); });
+  sharedLists.forEach(l => (l.members || []).forEach(x => { if (x.user_id && x.user_id !== user?.id) m.set(x.user_id, { id: x.user_id, name: x.name, email: x.email, avatar: x.avatar }); }));
   return [...m.values()];
 }
 async function loadSharedLists() {
@@ -1204,7 +1401,7 @@ async function loadSharedLists() {
   for (const id of ids) {
     const [{ data: l }, { data: members }, { data: invites }] = await Promise.all([
       sb.from('lists').select('*').eq('id', id).maybeSingle(),
-      sb.from('list_members').select('user_id,name,email').eq('list_id', id).order('joined_at'),
+      sb.from('list_members').select('user_id,name,email,avatar').eq('list_id', id).order('joined_at'),
       sb.from('list_invites').select('id,email').eq('list_id', id).is('accepted_at', null)]);
     if (l) out.push({ id, name: l.name, kind: l.kind || 'shopping', stores: l.stores || [], ownerId: l.owner_id, createdAt: l.created_at, members: members || [], invites: invites || [] });
   }
@@ -1262,29 +1459,36 @@ async function leaveList(listId) {
 function viewSettings() {
   const c = cfg(); const configured = c.url && c.key;
   const n = items.filter(i => !i.deleted && CATS[i.cat]).length;
-  return `<div class="card"><h3>Account</h3>
-    <form data-act="savename" class="stack">
-      <label class="field-label">Your name<input name="name" value="${esc(profileName())}" placeholder="e.g. Kevin" autocomplete="given-name" autocapitalize="words"></label>
-      <div class="row-btns"><button class="primary">Save name</button></div></form>
-    <p class="muted small">Used for the greeting on your Home page${user ? ' and saved to your account' : ''}.</p>
-  </div>
-  <div class="card">
-    <h3>Cloud sync ${syncLabel()}</h3>
-    <p class="muted">Your ${n} tasks are saved on this device. Turn on sync to back them up and share them between your iPhone and computer.</p>
-    ${!configured ? `<form data-act="savecfg" class="stack">
+  // v1.26.2: one Account card — profile (tap ✎ to rename, tap the avatar to edit it) + cloud sync
+  const name = profileName(), a = avatarLook(myAvatar(), name || (user?.email || '').split('@')[0], name || user?.email || '');
+  const showName = !!user || !!name || !configured;
+  const nameBlock = ui.editingName || !name
+    ? `<form data-act="savename" class="acct-name-edit"><input name="name" value="${esc(name)}" placeholder="Add your name" autocomplete="given-name" autocapitalize="words" ${ui.editingName ? 'autofocus' : ''}><button class="primary">${name ? 'Done' : 'Save'}</button></form>`
+    : `<div class="acct-name"><b>${esc(name)}</b><button class="pen" data-act="editname" aria-label="Edit name">✎</button></div>`;
+  const avBtn = (user || name) ? `<button class="acct-av" data-act="editavatar" aria-label="Edit avatar" style="background:${a.bg}">${avInner(a)}<span class="cam">📷</span></button>`
+    : `<span class="acct-av anon"><svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true"><circle cx="12" cy="8.2" r="4.2"/><path d="M4.2 20.2c0-4.1 3.5-6.6 7.8-6.6s7.8 2.5 7.8 6.6z"/></svg></span>`;
+  const syncRow = (on, right, text) => `<div class="acct-sync"><span class="sync-dot ${syncState}"></span>Cloud sync ${syncLabel()}${right ? `<small>${esc(right)}</small>` : ''}</div>${text ? `<p class="muted small">${text}</p>` : ''}`;
+  let body;
+  if (!configured) body = `<div class="acct-head">${avBtn}<div class="acct-id">${showName ? nameBlock : ''}<span class="muted small">Tasks are only on this device</span></div></div>
+    <div class="acct-sep"></div>${syncRow(false, '', 'Connect a Supabase project to back up and sync your tasks.')}
+    <form data-act="savecfg" class="stack">
         <input name="url" placeholder="Supabase project URL" value="${esc(meta.sbUrl || '')}" autocapitalize="off" autocorrect="off">
         <input name="key" placeholder="Supabase anon key" value="${esc(meta.sbKey || '')}" autocapitalize="off" autocorrect="off">
-        <button class="primary">Connect</button></form>`
-      : user ? `<p>Signed in as <b>${esc(user.email)}</b></p>
-        <div class="row-btns"><button data-act="syncnow">Sync now</button><button data-act="changepw">Change password</button><button data-act="signout">Sign out</button></div>`
-      : ui.forgot ? recoveryForm()
-      : `<form data-act="signin" class="stack">
+        <button class="primary">Connect</button></form>`;
+  else if (user) body = `<div class="acct-head">${avBtn}<div class="acct-id">${nameBlock}<span class="muted small">${esc(user.email || '')}</span></div></div>
+    ${ui.editingName ? '<p class="muted small">Updates your profile everywhere, including what people you share with see.</p>' : ''}
+    <div class="acct-sep"></div>${syncRow(true, syncState === 'ok' && syncMsg ? syncMsg.replace('Last synced', 'Synced').replace(/(\d+:\d{2}):\d{2}/, '$1') : '', syncState === 'error' ? esc(syncMsg) : `Your ${n} tasks are backed up and synced across your devices.`)}
+    <div class="row-btns"><button data-act="syncnow">Sync now</button><button data-act="changepw">Change password</button><button data-act="signout">Sign out</button></div>`;
+  else body = `<div class="acct-head">${avBtn}<div class="acct-id"><b>Not signed in</b><span class="muted small">Tasks are only on this device</span></div></div>
+    ${ui.forgot ? recoveryForm() : `<form data-act="signin" class="stack">
         <input name="email" type="email" placeholder="Email" autocomplete="email" autocapitalize="off" value="${esc(ui.lastEmail || '')}">
         <input name="pw" type="password" placeholder="Password" autocomplete="current-password">
         <div class="row-btns"><button class="primary">Sign in</button><button type="button" data-act="signup">Create account</button></div>
         <button type="button" class="link forgot" data-act="forgot">Forgot password?</button></form>`}
+    <div class="acct-sep"></div>${syncRow(false, '', 'Sign in to back up your tasks and use them on your iPhone and computer.')}
+    ${syncMsg ? `<p class="muted small">${esc(syncMsg)}</p>` : ''}`;
+  return `<div class="card acct"><h3>Account</h3>${body}
     ${configured && meta.sbUrl ? '<button class="link" data-act="forgetcfg">Disconnect Supabase project</button>' : ''}
-    ${syncMsg ? `<p class="muted small">${esc(syncMsg)}</p>` : ''}
   </div>
   ${remindersCard()}
   <div class="card"><h3>Backup</h3>
@@ -1427,7 +1631,7 @@ async function loadHousehold() {
   const hid = mem?.[0]?.household_id;
   if (hid) {
     const [{ data: members }, { data: invites }] = await Promise.all([
-      sb.from('household_members').select('user_id,name,email').eq('household_id', hid).order('joined_at'),
+      sb.from('household_members').select('user_id,name,email,avatar').eq('household_id', hid).order('joined_at'),
       sb.from('household_invites').select('id,email,created_at').eq('household_id', hid).is('accepted_at', null)]);
     hh = { id: hid, members: members || [], invites: invites || [] };
     const me = hh.members.find(m => m.user_id === user.id), nm = profileName();
@@ -1502,8 +1706,8 @@ function avatarColor(seed) { let h = 0; for (const ch of String(seed || '').toLo
 function initialsOf(s) { const w = String(s || '').replace(/@.*/, '').trim().split(/\s+/).filter(Boolean); return (((w[0] || '')[0] || '') + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase() || '?'; }
 const memberFirstName = c => (c.name || c.email || '').split(/[\s@]/)[0] || '?';
 function face(m) {
-  const n = memberFirst(m) || '?'; let h = 0; for (const ch of (m.name || m.email || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return `<i class="face" style="background:${AVATAR_COLORS[h % AVATAR_COLORS.length]}" title="${esc(m.name || m.email || '')}">${esc(n[0].toUpperCase())}</i>`;
+  const a = m.user_id ? lookOf(m.user_id) : avatarLook(m.avatar, m.name || m.email || '', m.name || m.email || '');
+  return `<i class="face" style="background:${a.bg}" title="${esc(m.name || m.email || '')}">${a.photo ? avInner(a) : esc(a.initials.slice(0, 1))}</i>`;
 }
 function inviteBanner() {
   let h = myInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🏠 ${esc(i.inviter_name || 'Someone')} invited you to share their Household</b><span>You'll both see and add Household tasks, and can assign them to each other.</span></div>
@@ -1755,6 +1959,10 @@ document.addEventListener('click', async e => {
   else if (act === 'changepw') openNewPasswordSheet(false);
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
   else if (act === 'reordermode') { ui.reorderMode = !ui.reorderMode; render(); }
+  else if (act === 'ringspan') { ui.ringSpan = a.dataset.v; meta.ringSpan = ui.ringSpan; persist(); render(); }
+  else if (act === 'ringgoals') openRingGoals();
+  else if (act === 'editname') { ui.editingName = true; render(); setTimeout(() => $('.acct-name-edit input')?.focus(), 0); }
+  else if (act === 'editavatar') openAvatarEditor();
   else if (act === 'goal') { upsertItem({ ...prefs(), goal: Number(a.dataset.v) }); }
   else if (act === 'remind-on') enableReminders();
   else if (act === 'remind-off') disableReminders();

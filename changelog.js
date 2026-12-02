@@ -3,6 +3,31 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.26.0',
+    date: '2026-12-02',
+    highlights: [
+      'Rings for each category, by day, week and month',
+      'See at a glance which category you\'re behind on',
+      'One Account section — tap ✎ to rename',
+      'Make your own avatar or add a photo',
+    ],
+    changes: [
+      'Activity has a ring per category (like Apple Fitness), with Day / Week / Month views',
+      'Each ring shows Done, On track or Behind, plus its own streak',
+      'Set weekly goals per category and choose which rings to show (Activity → Edit goals)',
+      'Home shows this week\'s rings and points out the category you\'re behind on',
+      'Your daily score, goal, calendar and streak are still on Activity',
+      'Settings: Account and Cloud sync are now one section; tap ✎ next to your name to change it',
+      'Tap your avatar to pick initials, a colour and a pattern, or add a photo — people you share with see it too',
+    ],
+    shots: [
+      { src: 'whatsnew/1.26.0-rings.jpg', caption: 'Category rings' },
+      { src: 'whatsnew/1.26.0-home.jpg', caption: 'This week on Home' },
+      { src: 'whatsnew/1.26.0-account.jpg', caption: 'Account' },
+      { src: 'whatsnew/1.26.0-avatar.jpg', caption: 'Avatar editor' },
+    ],
+  },
+  {
     version: '1.25.0',
     date: '2026-12-02',
     highlights: [
