@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.22.4';
+const APP_VERSION = '1.22.5';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -270,7 +270,7 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   const open = isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
   if (it.hh || it.sl) {
-    if (it.assignee) m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''}">${assigneeAvatar(it.assignee)} ${esc(memberNameAny(it.assignee))}</span>`);
+    if (it.assignee) { const nm = assigneeNeedsName(it); m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''} ${nm ? '' : 'avatar-only'}">${assigneeAvatar(it.assignee)}${nm ? ' ' + esc(memberNameAny(it.assignee)) : ''}</span>`); }
     if (it.createdBy && it.createdBy !== user?.id) m.push(`<span class="by">by ${esc(memberNameAny(it.createdBy))}</span>`);
   }
   if (showCat) m.push(`<span>${CATS[it.cat].icon} ${CATS[it.cat].label}</span>`);
@@ -961,10 +961,22 @@ const memberFullNameAny = uid => {
   const m = all.find(x => x.user_id === uid);
   return m ? (m.name || m.email || '') : '';
 };
+// the avatar (initials + color) a person renders as
+function avatarOf(uid) {
+  const name = memberFullNameAny(uid), seed = name || uid || '';
+  return { initials: initialsOf(name), color: avatarColor(seed) };
+}
 // small initials avatar used on the assignee chip
 function assigneeAvatar(uid) {
-  const name = memberFullNameAny(uid), seed = name || uid || '';
-  return `<span class="av-xs" style="background:${avatarColor(seed)}">${esc(initialsOf(name))}</span>`;
+  const a = avatarOf(uid);
+  return `<span class="av-xs" style="background:${a.color}" title="${esc(memberNameAny(uid))}">${esc(a.initials)}</span>`;
+}
+// Spell out the name only when another assignable person renders the same avatar
+function assigneeNeedsName(it) {
+  const members = it.hh ? (hh?.members || []) : it.sl ? ((sharedLists.find(l => l.id === it.sl) || {}).members || []) : [];
+  if (members.length < 2) return false;
+  const mine = avatarOf(it.assignee).initials;
+  return members.filter(m => avatarOf(m.user_id).initials === mine).length > 1;
 }
 function knownCollaborators() {
   const m = new Map();
