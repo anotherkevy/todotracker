@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.21.1';
+const APP_VERSION = '1.21.2';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -306,7 +306,7 @@ const storesInUse = () => {
 };
 
 // ── App state ───────────────────────────────────────────────────────────────
-const ui = { tab: meta.tab || 'now', where: meta.where || 'all', showDone: {}, drawer: false, openList: null };
+const ui = { tab: meta.tab || 'now', where: meta.where || 'all', showDone: {}, drawer: false, openList: null, listsExpanded: false };
 const TABS = [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
 const badgeCount = k => !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
@@ -413,8 +413,8 @@ function viewCat(cat) {
     h += section('', open.concat(closed));
   } else if (cat === 'shopping') {
     if (ui.openList && listById(ui.openList)) return listDetailView(listById(ui.openList));
-    h += shoppingTodos(open, closed);
     h += shoppingListsSection();
+    h += shoppingTodos(open, closed);
   } else {
     if (cat === 'finance') {
       const soon = open.filter(i => i.amount && i.due && daysUntil(i) <= 30).reduce((s, i) => s + Number(i.amount), 0);
@@ -484,10 +484,20 @@ function shoppingTodos(open, closed) {
   return h;
 }
 function shoppingListsSection() {
-  const lists = shoppingLists();
+  const all = shoppingLists();
   let h = `<div class="sec-h"><span>Lists</span><button class="link" data-act="newlist">+ New list</button></div>`;
-  if (!lists.length) return h + `<p class="empty small-empty">No lists yet. Group items into a list — e.g. a Costco run or a party menu.</p>`;
-  return h + `<div class="list-cards">${lists.map(listCard).join('')}</div>`;
+  if (!all.length) return h + `<p class="empty small-empty">No lists yet. Group items into a list — e.g. a Costco run or a party menu.</p>`;
+  const prog = l => listProgress(l), done = l => { const p = prog(l); return p.total > 0 && p.done === p.total; };
+  const frac = l => { const p = prog(l); return p.total ? p.done / p.total : 0; };
+  // least-complete first, then newest created
+  const sorted = [...all].sort((a, b) => frac(a) - frac(b) || ((b.createdAt || '') < (a.createdAt || '') ? -1 : 1));
+  const visible = ui.listsExpanded ? sorted : sorted.filter(l => !done(l)).slice(0, 4);
+  const hidden = sorted.length - visible.length, completed = sorted.filter(done).length;
+  h += `<div class="list-cards">${visible.map(listCard).join('')}</div>`;
+  if (!visible.length && !ui.listsExpanded) h += `<p class="empty small-empty">All lists complete 🎉</p>`;
+  if (ui.listsExpanded) h += `<button class="link alert-more" data-act="togglelists">Show fewer</button>`;
+  else if (hidden > 0) h += `<button class="link alert-more" data-act="togglelists">Show all ${sorted.length}${completed ? ` · ${completed} completed` : ''}</button>`;
+  return h;
 }
 function listCard(l) {
   const { done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
@@ -1461,6 +1471,7 @@ document.addEventListener('click', async e => {
   else if (act === 'close') closeSheet();
   else if (act === 'where') { ui.where = a.dataset.v; ui.moreSugg = false; meta.where = ui.where; persist(); render(); }
   else if (act === 'moresugg') { ui.moreSugg = !ui.moreSugg; render(); }
+  else if (act === 'togglelists') { ui.listsExpanded = !ui.listsExpanded; render(); }
   else if (act === 'goto') { ui.tab = a.dataset.v; render(); }
   else if (act === 'showdone') { ui.showDone[a.dataset.cat] = !ui.showDone[a.dataset.cat]; render(); }
   else if (act === 'clearcart') { items.filter(i => i.cat === 'shopping' && i.done && !i.deleted).forEach(i => upsertItem({ ...i, deleted: true }, { silent: true })); render(); }
