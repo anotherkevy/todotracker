@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.23.1';
+const APP_VERSION = '1.24.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -19,14 +19,14 @@ const LS_DIRTY = 'lifetodo.dirty';
 const LS_STASH = 'lifetodo.stash'; // your tasks, set aside on this device while signed out (restored on sign-in)
 
 const CATS = {
-  errands:   { label: 'Errands',   icon: '🚗', ctx: ['out'],    mins: 30, add: 'Add an errand…' },
-  shopping:  { label: 'Shopping',  icon: '🛒', ctx: ['store'],  mins: 0,  add: 'Add item (e.g. milk @costco)…' },
-  household: { label: 'Household', icon: '🧹', ctx: ['home'],   mins: 15, add: 'Add a household task…' },
-  daily:     { label: 'Daily',     icon: '☀️', ctx: ['home'],   mins: 30, add: 'Add a daily habit…' },
-  gym:       { label: 'Gym',       icon: '🏋️', ctx: ['gym'],    mins: 60, add: 'Add a workout or class…' },
-  finance:   { label: 'Finance',   icon: '💵', ctx: ['laptop'], mins: 15, add: 'Add a bill or money task…' },
-  desk:      { label: 'Desk',      icon: '💻', ctx: ['laptop'], mins: 30, add: 'Add a desk / laptop task…' },
-  general:   { label: 'General',   icon: '📋', ctx: ['home', 'laptop'], mins: 15, add: 'Add anything…' },
+  errands:   { label: 'Errands',   icon: '🚗', ctx: ['out'], add: 'Add an errand…' },
+  shopping:  { label: 'Shopping',  icon: '🛒', ctx: ['store'], add: 'Add item (e.g. milk @costco)…' },
+  household: { label: 'Household', icon: '🧹', ctx: ['home'], add: 'Add a household task…' },
+  daily:     { label: 'Daily',     icon: '☀️', ctx: ['home'], add: 'Add a daily habit…' },
+  gym:       { label: 'Gym',       icon: '🏋️', ctx: ['gym'], add: 'Add a workout or class…' },
+  finance:   { label: 'Finance',   icon: '💵', ctx: ['laptop'], add: 'Add a bill or money task…' },
+  desk:      { label: 'Desk',      icon: '💻', ctx: ['laptop'], add: 'Add a desk / laptop task…' },
+  general:   { label: 'General',   icon: '📋', ctx: ['home', 'laptop'], add: 'Add anything…' },
 };
 // Home icon (the start page)
 const HOME_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -95,7 +95,7 @@ function upsertItem(it, { silent } = {}) {
 function newItem(cat, title, extra = {}) {
   const c = CATS[cat];
   const d = cat === 'shopping' ? { store: 'Groceries' } : {};   // no default due date or repeat — only what you specify
-  return { id: uid(), v: ITEM_SCHEMA, cat, title, notes: '', ctx: [...c.ctx], mins: c.mins || null,
+  return { id: uid(), v: ITEM_SCHEMA, cat, title, notes: '', ctx: [...c.ctx],
     priority: null, due: null, recur: null, createdAt: new Date().toISOString(), ...d, ...extra };
 }
 
@@ -295,7 +295,6 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   if (it.recur && it.cat !== 'daily') m.push(`<span>↻ ${esc(recurLabel(it.recur))}</span>`);
   if (it.amount) m.push(`<span>${money(it.amount)}</span>`);
   if (it.qty) m.push(`<span>×${esc(it.qty)}</span>`);
-  if (it.mins && it.cat !== 'shopping') m.push(`<span>${it.mins >= 60 ? (it.mins / 60) + 'h' : it.mins + 'm'}</span>`);
   if (it.cat !== 'shopping' && !showCat && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
   if (it.priority) m.unshift(`<span class="chip pchip-${it.priority}">${PRIORITIES.find(p => p[0] === it.priority)[1]}</span>`);
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
@@ -334,7 +333,8 @@ function render() {
   // Side drawer (mobile: slides in from ☰; desktop: always-visible sidebar)
   $('#drawerNav').innerHTML = TABS.map(([k, ic, l]) => {
     const n = badgeCount(k);
-    return `<button data-tab="${k}" class="${ui.tab === k ? 'on' : ''}"><span class="ic">${ic}</span><span>${l}</span>${n ? `<i class="badge">${n}</i>` : ''}</button>`;
+    return `<button data-tab="${k}" class="${ui.tab === k ? 'on' : ''}"><span class="ic">${ic}</span><span>${l}</span>${n ? `<i class="badge">${n}</i>` : ''}</button>`
+      + (k === 'score' ? '<hr class="nav-div">' : '');   // v1.24.6: separate categories from Home / Pinned / Activity
   }).join('') + `<button data-tab="settings" class="${ui.tab === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span><span>Settings</span></button>`;
   document.body.classList.toggle('drawer-open', ui.drawer);
   document.body.classList.toggle('on-settings', ui.tab === 'settings');
@@ -344,7 +344,7 @@ function render() {
     <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">${ACTIVITY_ICON}</span><span>Activity</span></button>`;
   // List pin toggle in the app bar
   const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
-  if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin list' : 'Pin list'); }
+  if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin category' : 'Pin category'); }
   renderAvatar();
   try { const n = attention().all.length; n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
   const v = $('#view');
@@ -376,7 +376,7 @@ function viewPinned() {
   const toggleBtn = canReorder ? `<button class="link" data-act="reordermode">${ui.reorderMode ? 'Done' : 'Reorder'}</button>` : '';
   let h = '', placed = false;
   if (lists.length) {
-    h += `<div class="sec-h"><span>Lists</span>${placed ? '' : toggleBtn}</div>`; placed = !!toggleBtn;
+    h += `<div class="sec-h"><span>Categories</span>${placed ? '' : toggleBtn}</div>`; placed = !!toggleBtn;
     if (ui.reorderMode && canReorderLists) {
       h += `<div class="list reorder-list reorder-on" data-reorder="lists">${lists.map(listReorderRow).join('')}</div>`;
     } else {
@@ -391,7 +391,7 @@ function viewPinned() {
     if (open.length) h += `<div class="list reorder-list ${ui.reorderMode && canReorderTasks ? 'reorder-on' : ''}" data-reorder="tasks">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: ui.reorderMode && canReorderTasks })).join('')}</div>`;
     if (closed.length && !ui.reorderMode) h += `<div class="list">${closed.map(i => row(i, { showCat: true })).join('')}</div>`;
   }
-  if (!h) h = `<p class="empty">Nothing pinned yet.<br><span class="small">Tap ☆ on any task, or ☆ at the top of a list, to pin it here.</span></p>`;
+  if (!h) h = `<p class="empty">Nothing pinned yet.<br><span class="small">Tap ☆ on any task, or ☆ at the top of a category, to pin it here.</span></p>`;
   return h;
 }
 // A pinned list rendered as a draggable row (reorder mode)
@@ -673,7 +673,6 @@ function suggestScore(i) {
   if (i.cat === 'daily') s += 18;
   if (i.pinned) s += 8;
   if (i.hh && i.assignee === user?.id) s += 6;
-  if (i.mins && i.mins <= 15) s += 3;
   return s;
 }
 function suggestionsFor(where) {
@@ -734,33 +733,60 @@ function storeSuggestions() {
 }
 
 // ── Edit sheet ──────────────────────────────────────────────────────────────
+// v1.24: Category / Priority / Schedule are tile buttons under the text field. Each opens a small menu
+// inside the same sheet. The real values still live in form fields (cat, priority, due, time, recur),
+// so smart entry, "hand-picked wins" and the save logic are unchanged.
+const TILE_FLAG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg>';
+const TILE_FLAG_ON = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4" fill="none"/><path d="M5 4h11l-2 4 2 4H5"/></svg>';
+const TILE_CAL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M4 10h16"/><circle cx="12" cy="15.5" r="1.4" fill="currentColor"/></svg>';
+const PRIORITY_PTS = { low: '+5 pts', medium: '+10 pts', high: '+15 pts' };
 function openSheet(it, isNew) {
   const s = $('#sheet');
+  const t = today(), dow = new Date().getDay();
+  const DATE_CHIPS = [['Today', t], ['Tomorrow', addDays(t, 1)], ['This weekend', addDays(t, (6 - dow + 7) % 7)], ['Next week', addDays(t, ((1 - dow + 7) % 7) || 7)]];
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
   <form class="panel" id="editForm">
-    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${isNew ? 'New item' : 'Edit'}</b><button class="link strong">${isNew ? 'Add' : 'Save'}</button></div>
-    <label>Name<input name="title" required value="${esc(it.title)}" autocomplete="off" enterkeyhint="done" ${isNew ? 'placeholder="e.g. Refund box on Amazon by Friday"' : ''}></label>
+   <div class="main-view">
+    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button>${isNew ? '' : '<b>Edit</b>'}<button class="link strong">${isNew ? 'Add' : 'Save'}</button></div>
+    <label>${isNew ? 'Add an item' : 'Item'}<input name="title" required value="${esc(it.title)}" autocomplete="off" enterkeyhint="done" ${isNew ? 'placeholder="e.g. Refund box on Amazon by Friday"' : ''}></label>
     <div class="nlp hidden"></div>
-    <label>List<select name="cat">${Object.entries(CATS).map(([k, c]) => `<option value="${k}" ${it.cat === k ? 'selected' : ''}>${c.icon} ${c.label}</option>`).join('')}</select></label>
+    <input type="hidden" name="cat" value="${it.cat}"><input type="hidden" name="priority" value="${it.priority || ''}">
+    <div class="opt-tiles">
+      <button type="button" class="opt-tile" data-open="category"></button>
+      <button type="button" class="opt-tile" data-open="priority"></button>
+      <button type="button" class="opt-tile" data-open="schedule"></button>
+    </div>
     <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund</label>
     ${it.sl && user ? `<label data-show="shopping">Assign to<select name="assignee2"><option value="">Anyone</option>${((sharedLists.find(l => l.id === it.sl) || {}).members || []).map(m => `<option value="${m.user_id}" ${it.assignee === m.user_id ? 'selected' : ''}>${m.user_id === user.id ? 'Me' : esc(m.name || m.email)}</option>`).join('')}</select></label>` : ''}
-    <div><div class="label">Priority</div><div class="seg">${PRIORITIES.map(([k, l]) => `<label class="seg-${k || 'none'}"><input type="radio" name="priority" value="${k}" ${(it.priority || '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
     ${hh && user ? `<label data-show="household">Assign to<select name="assignee"><option value="">Anyone</option>${hh.members.map(m => `<option value="${m.user_id}" ${it.assignee === m.user_id ? 'selected' : ''}>${m.user_id === user.id ? 'Me' : esc(m.name || m.email)}</option>`).join('')}</select></label>` : ''}
     <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
     <div class="more-opts">
       <div class="two" data-show="shopping"><label>Store<select name="store">${storesInUse().map(st => `<option ${(it.store || 'Groceries') === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}<option value="__new">＋ Add new store…</option></select></label>
         <label>Qty<input name="qty" value="${esc(it.qty || '')}" placeholder="1"></label></div>
       <label data-show="shopping" class="newstore hidden">New store name<input name="newstore" placeholder="e.g. Target" autocomplete="off"></label>
-      <div class="two" data-hide="daily"><label>Due<input type="date" name="due" value="${it.due || ''}"></label>
-        <label>Time<input type="time" name="time" value="${it.dueTime || ''}"></label></div>
-      <div class="two" data-hide="shopping"><label data-hide-inline="daily">Repeats<select name="recur">${RECURS.map(([c, l]) => `<option value="${c}" ${recurToCode(it.recur) === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label>Takes (min)<input type="number" inputmode="numeric" name="mins" value="${it.mins || ''}" placeholder="15"></label></div>
       <label data-show="finance errands shopping">Amount ($)<input type="number" step="0.01" inputmode="decimal" name="amount" value="${it.amount ?? ''}"></label>
       <div data-hide="shopping"><div class="label">Where</div>
         <div class="chips">${Object.entries(CTX).map(([k, c]) => `<label class="pill check-pill"><input type="checkbox" name="ctx" value="${k}" ${(it.ctx || []).includes(k) ? 'checked' : ''}>${c.icon} ${c.label}</label>`).join('')}</div></div>
       <label>Notes<textarea name="notes" rows="3">${esc(it.notes || '')}</textarea></label>
     </div>
     ${isNew ? '' : '<button type="button" class="danger" data-act="delete">Delete</button>'}
+   </div>
+   <div class="sub-view" data-view="category">
+    <div class="panel-h"><button type="button" class="link" data-back>‹ Back</button><b>Category</b><span class="ph-sp"></span></div>
+    <div class="opt-list">${Object.entries(CATS).map(([k, c]) => `<button type="button" class="opt-row" data-pick-cat="${k}"><span class="ic">${c.icon}</span>${c.label}<span class="ck">✓</span></button>`).join('')}</div>
+   </div>
+   <div class="sub-view" data-view="priority">
+    <div class="panel-h"><button type="button" class="link" data-back>‹ Back</button><b>Priority</b><span class="ph-sp"></span></div>
+    <div class="opt-list">${PRIORITIES.map(([k, l]) => `<button type="button" class="opt-row" data-pick-pri="${k}"><span class="pdot pdot-${k || 'none'}"></span>${l}<span class="pts">${PRIORITY_PTS[k] || ''}</span><span class="ck">✓</span></button>`).join('')}</div>
+   </div>
+   <div class="sub-view" data-view="schedule">
+    <div class="panel-h"><button type="button" class="link" data-back>‹ Back</button><b>Schedule</b><button type="button" class="link strong" data-sched-clear>Clear</button></div>
+    <div><div class="label">Date</div><div class="chips">${DATE_CHIPS.map(([l, d]) => `<button type="button" class="pill date-chip" data-date="${d}">${l}</button>`).join('')}</div></div>
+    <div class="two"><label>Pick a date<input type="date" name="due" value="${it.due || ''}"></label>
+      <label>Time<input type="time" name="time" value="${it.dueTime || ''}"></label></div>
+    <label data-hide="shopping">Repeats<select name="recur">${RECURS.map(([c, l]) => `<option value="${c}" ${recurToCode(it.recur) === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <button type="button" class="primary" data-back>Done</button>
+   </div>
   </form>`;
   s.classList.remove('hidden');
   const f = $('#editForm');
@@ -768,8 +794,40 @@ function openSheet(it, isNew) {
     const cat = f.cat.value;
     f.querySelectorAll('[data-show]').forEach(e => e.style.display = e.dataset.show.split(' ').includes(cat) ? '' : 'none');
     f.querySelectorAll('[data-hide]').forEach(e => e.style.display = e.dataset.hide.split(' ').includes(cat) ? 'none' : '');
-    f.querySelectorAll('[data-hide-inline]').forEach(e => e.style.visibility = e.dataset.hideInline.split(' ').includes(cat) ? 'hidden' : '');
+    updateTiles();
   };
+  // Tiles show the current value, or their name when nothing is set
+  const updateTiles = () => {
+    const cat = f.cat.value, pri = f.priority.value, due = f.due.value, time = f.time.value, rc = recurFromCode(f.recur.value);
+    const tile = k => f.querySelector(`.opt-tile[data-open=${k}]`);
+    const c = CATS[cat], catSet = !isNew || cat !== it.cat || touched.has('cat') || !!parsed.cat;
+    tile('category').className = 'opt-tile' + (catSet ? ' set' : '');
+    tile('category').innerHTML = `<span class="ti">${c.icon}</span><span class="tv">${c.label}</span>`;
+    tile('priority').className = 'opt-tile' + (pri ? ` pri-${pri}` : '');
+    tile('priority').innerHTML = `<span class="ti">${pri ? TILE_FLAG_ON : TILE_FLAG}</span><span class="tv">${pri ? PRIORITIES.find(x => x[0] === pri)[1] : 'Priority'}</span>`;
+    let sv = '', fixed = cat === 'daily';
+    if (fixed) sv = 'Every day';
+    else if (due) sv = fmtDue(due, time) + (rc && cat !== 'shopping' ? ' ↻' : '');
+    else if (rc && cat !== 'shopping') sv = recurLabel(rc).replace(/^./, x => x.toUpperCase());
+    else if (time) sv = fmtTime(time);
+    tile('schedule').className = 'opt-tile' + (sv ? ' set' : '') + (fixed ? ' fixed' : '');
+    tile('schedule').innerHTML = `<span class="ti">${TILE_CAL}</span><span class="tv">${sv || 'Schedule'}</span>`;
+    // ticks in the menus
+    f.querySelectorAll('[data-pick-cat]').forEach(b => b.classList.toggle('on', b.dataset.pickCat === cat));
+    f.querySelectorAll('[data-pick-pri]').forEach(b => b.classList.toggle('on', b.dataset.pickPri === pri));
+    f.querySelectorAll('.date-chip').forEach(b => b.classList.toggle('on', b.dataset.date === due));
+  };
+  const showView = v => { if (v) f.dataset.view = v; else delete f.dataset.view; f.scrollTop = 0; };
+  f.querySelectorAll('.opt-tile').forEach(b => b.onclick = () => {
+    if (b.dataset.open === 'schedule' && f.cat.value === 'daily') { toast('Daily habits repeat every day'); return; }
+    showView(b.dataset.open);
+  });
+  f.querySelectorAll('[data-back]').forEach(b => b.onclick = () => showView(null));
+  f.querySelectorAll('[data-pick-cat]').forEach(b => b.onclick = () => { f.cat.value = b.dataset.pickCat; touched.add('cat'); sync(); showView(null); });
+  f.querySelectorAll('[data-pick-pri]').forEach(b => b.onclick = () => { f.priority.value = b.dataset.pickPri; touched.add('priority'); updateTiles(); showView(null); });
+  f.querySelectorAll('.date-chip').forEach(b => b.onclick = () => { f.due.value = b.dataset.date; touched.add('due'); updateTiles(); });
+  f.querySelector('[data-sched-clear]').onclick = () => { f.due.value = ''; f.time.value = ''; f.recur.value = ''; ['due', 'time', 'recur'].forEach(k => touched.add(k)); updateTiles(); };
+  ['due', 'time', 'recur'].forEach(k => f.elements[k].addEventListener('change', updateTiles));
   f.querySelector('[data-act=moreopts]').onclick = () => f.classList.toggle('expanded');
   const nsWrap = f.querySelector('.newstore');
   f.store.onchange = () => { const on = f.store.value === '__new'; nsWrap.classList.toggle('hidden', !on); if (on) f.newstore.focus(); };
@@ -777,12 +835,12 @@ function openSheet(it, isNew) {
   // ── Smart entry: read list, store, refund, dates, times, priority… from the name (new items only).
   // Anything you change by hand is left alone; everything else follows what you type.
   const touched = new Set();
-  const FIELDS = ['cat', 'store', 'refund', 'priority', 'due', 'time', 'recur', 'qty', 'amount', 'mins', 'assignee'];
+  const FIELDS = ['cat', 'store', 'refund', 'priority', 'due', 'time', 'recur', 'qty', 'amount', 'assignee'];
   FIELDS.forEach(k => f.querySelectorAll(`[name=${k}]`).forEach(el => el.addEventListener('change', () => touched.add(k))));
   f.querySelectorAll('input[name=ctx]').forEach(el => el.addEventListener('change', () => touched.add('ctx')));
   const setField = (k, v) => {
     if (k === 'refund') f.refund.checked = !!v;
-    else if (k === 'priority') f.querySelectorAll('input[name=priority]').forEach(r => r.checked = r.value === (v || ''));
+    else if (k === 'priority') f.priority.value = v || '';
     else if (k === 'ctx') f.querySelectorAll('input[name=ctx]').forEach(x => x.checked = (v || []).includes(x.value));
     else if (k === 'assignee') { if (f.elements.assignee) f.elements.assignee.value = v || ''; }
     else if (k === 'store') {
@@ -799,7 +857,7 @@ function openSheet(it, isNew) {
       const d = newItem(cat, '');
       const want = { cat, store: parsed.store || baseStore, refund: parsed.refund, priority: parsed.priority || '',
         due: parsed.due || d.due || '', time: parsed.time || '', recur: recurToCode(parsed.recur || d.recur),
-        qty: parsed.qty || '', amount: parsed.amount ?? '', mins: d.mins || '', ctx: parsed.ctx || d.ctx, assignee: parsed.assignee || '' };
+        qty: parsed.qty || '', amount: parsed.amount ?? '', ctx: parsed.ctx || d.ctx, assignee: parsed.assignee || '' };
       for (const k of [...FIELDS, 'ctx']) if (!touched.has(k)) setField(k, want[k]);
       renderDetected();
     }
@@ -823,7 +881,6 @@ function openSheet(it, isNew) {
     box.classList.toggle('hidden', !chips.length && !p.changed);
     box.innerHTML = `${chips.map(c => `<span class="nlp-chip">${c}</span>`).join('')}${p.changed && p.title ? `<span class="nlp-save">Saves as “${esc(p.title)}”</span>` : ''}`;
   };
-  f.cat.addEventListener('change', sync);
   if (isNew) f.title.addEventListener('input', sync);
   sync();
 
@@ -837,7 +894,7 @@ function openSheet(it, isNew) {
       store: f.cat.value === 'shopping' ? store : (it.store || null), qty: f.qty.value.trim() || null,
       refund: f.cat.value === 'shopping' ? (f.refund.checked || undefined) : it.refund,
       due: f.due.value || null, dueTime: f.time.value || null, recur: recurFromCode(f.recur.value),
-      mins: parseInt(f.mins.value) || null, priority: f.priority.value || null,
+      priority: f.priority.value || null,
       amount: f.amount.value ? Number(f.amount.value) : null,
       ctx: [...f.querySelectorAll('input[name=ctx]:checked')].map(x => x.value) };
     if (n.sl) n.assignee = (f.elements.assignee2 && f.elements.assignee2.value) || null;
@@ -1225,7 +1282,7 @@ async function push() {
   persist(); setSync('ok'); if (dirty.size) scheduleSync();
 }
 
-const confirmLeave = () => { try { return confirm('Leave the shared Household list? You\'ll keep a copy of its tasks.'); } catch { return true; } };
+const confirmLeave = () => { try { return confirm('Leave shared Household? You\'ll keep a copy of its tasks.'); } catch { return true; } };
 const confirmLeaveList = () => { try { return confirm('Leave this shared list? You\'ll keep a private copy of its items.'); } catch { return true; } };
 // ── Shared Household list ───────────────────────────────────────────────────
 // One household per person. Household tasks live in shared_items and sync between members.
@@ -1284,7 +1341,7 @@ async function inviteMember(email) {
 }
 async function acceptInvite(inv) {
   if (hh) {
-    if (hh.members.length > 1) { toast('Leave your current shared Household list first (Household → Manage)'); return; }
+    if (hh.members.length > 1) { toast('Leave your current shared Household first (Household → Manage)'); return; }
     await sb.from('household_members').delete().eq('household_id', hh.id).eq('user_id', user.id);
     hh = null;
   }
@@ -1292,7 +1349,7 @@ async function acceptInvite(inv) {
   if (error) { toast('Couldn\'t join: ' + error.message); return; }
   await sb.from('household_invites').update({ accepted_at: new Date().toISOString() }).eq('id', inv.id);
   await loadHousehold(); shareMyHouseholdTasks(); await pullShared(); persist(); render(); push();
-  toast(`You're now sharing the Household list with ${inv.inviter_name || 'them'}`);
+  toast(`You're now sharing Household with ${inv.inviter_name || 'them'}`);
 }
 async function declineInvite(inv) { await sb.from('household_invites').delete().eq('id', inv.id); myInvites = myInvites.filter(i => i.id !== inv.id); render(); }
 async function cancelInvite(id) { await sb.from('household_invites').delete().eq('id', id); await loadHousehold(); render(); openShareSheet(); }
@@ -1302,12 +1359,12 @@ async function leaveHousehold() {
   items.filter(i => i.hh === hh.id && !i.deleted).forEach(i => { const n = { ...i, id: uid() }; delete n.hh; delete n.assignee; delete n.movedFromPersonal; upsertItem(n, { silent: true }); });
   items = items.filter(i => i.hh !== hh.id);
   await sb.from('household_members').delete().eq('household_id', hh.id).eq('user_id', user.id);
-  unsubscribeShared(); hh = null; meta.hh = null; persist(); closeSheet(); render(); toast('You left the shared Household list — you kept a copy of its tasks');
+  unsubscribeShared(); hh = null; meta.hh = null; persist(); closeSheet(); render(); toast('You left shared Household — you kept a copy of its tasks');
 }
 function shareCard() {
-  if (!user) return `<button class="share-link" data-act="setup">👥 Sign in to share this list</button>`;
+  if (!user) return `<button class="share-link" data-act="setup">👥 Sign in to share</button>`;
   const others = hh ? hh.members.filter(m => m.user_id !== user.id) : [];
-  if (!others.length && !hh?.invites?.length) return `<button class="share-link" data-act="share">👥 Share this list</button>`;
+  if (!others.length && !hh?.invites?.length) return `<button class="share-link" data-act="share">👥 Share</button>`;
   const who = others.length ? `Shared with ${others.map(memberFirst).join(', ')}` : `Invite sent to ${hh.invites[0].email}`;
   return `<button class="share-link" data-act="share"><span class="faces">${[...hh.members].map(m => face(m)).join('')}</span>${esc(who)} · <u>Manage</u></button>`;
 }
@@ -1319,7 +1376,7 @@ function face(m) {
   return `<i class="face" style="background:${AVATAR_COLORS[h % AVATAR_COLORS.length]}" title="${esc(m.name || m.email || '')}">${esc(n[0].toUpperCase())}</i>`;
 }
 function inviteBanner() {
-  let h = myInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🏠 ${esc(i.inviter_name || 'Someone')} invited you to share their Household list</b><span>You'll both see and add Household tasks, and can assign them to each other.</span></div>
+  let h = myInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🏠 ${esc(i.inviter_name || 'Someone')} invited you to share their Household</b><span>You'll both see and add Household tasks, and can assign them to each other.</span></div>
     <div class="sb-btns"><button class="primary" data-act="inv-accept" data-id="${i.id}">Accept</button><button data-act="inv-decline" data-id="${i.id}">Decline</button></div></div>`).join('');
   h += myListInvites.map(i => `<div class="setup-banner invite"><div class="sb-txt"><b>🛒 ${esc(i.inviter_name || 'Someone')} shared the list “${esc(i.list_name || 'Shopping')}” with you</b><span>You'll both see, add and check off its items.</span></div>
     <div class="sb-btns"><button class="primary" data-act="list-inv-accept" data-id="${i.id}">Accept</button><button data-act="list-inv-decline" data-id="${i.id}">Decline</button></div></div>`).join('');
@@ -1328,7 +1385,7 @@ function inviteBanner() {
 function openShareSheet(justInvited) {
   const s = $('#sheet'), url = location.origin + location.pathname;
   const members = hh?.members || [], invites = hh?.invites || [];
-  const msg = `Join my shared Household list on Life Todo: ${url} — create an account (or sign in) with ${justInvited || 'the email I invited'} and accept the invite.`;
+  const msg = `Join my shared Household on Life Todo: ${url} — create an account (or sign in) with ${justInvited || 'the email I invited'} and accept the invite.`;
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
   <div class="panel">
     <div class="panel-h"><span></span><b>Share Household</b><button class="link strong" data-act="close">Done</button></div>
@@ -1340,7 +1397,7 @@ function openShareSheet(justInvited) {
       <button class="primary">Send invite</button></form>
     ${justInvited ? `<div class="card invite-msg"><b>Invite created for ${esc(justInvited)}</b><p class="muted small">Send them this message so they know where to go:</p><p class="small">${esc(msg)}</p>
       <button class="primary" data-act="copy-invite" data-msg="${esc(msg)}">Copy message</button></div>` : ''}
-    ${hh && members.length > 1 ? '<button class="danger" data-act="leave-hh">Leave shared list</button>' : ''}
+    ${hh && members.length > 1 ? '<button class="danger" data-act="leave-hh">Leave</button>' : ''}
   </div>`;
   s.classList.remove('hidden');
 }
@@ -1432,26 +1489,26 @@ function seedDemo() {
   const t = today(), now = new Date().toISOString();
   const D = (id, cat, title, x = {}) => ({ ...newItem(cat, title, x), id: 'demo-' + id, demo: true, createdAt: now });
   const past = n => [...Array(n)].map((_, k) => addDays(t, -(k + 1)));
-  [D('return', 'errands', 'Return package to UPS', { mins: 15, due: addDays(t, -1) }),
-   D('oil', 'errands', 'Oil change', { mins: 60, due: addDays(t, 6) }),
-   D('dentist', 'errands', 'Call dentist to book cleaning', { mins: 5, ctx: ['phone'], priority: 'high' }),
+  [D('return', 'errands', 'Return package to UPS', { due: addDays(t, -1) }),
+   D('oil', 'errands', 'Oil change', { due: addDays(t, 6) }),
+   D('dentist', 'errands', 'Call dentist to book cleaning', { ctx: ['phone'], priority: 'high' }),
    D('milk', 'shopping', 'Milk', { store: 'Groceries' }), D('eggs', 'shopping', 'Eggs', { store: 'Groceries', qty: '2 dozen' }),
    D('towels', 'shopping', 'Paper towels', { store: 'Costco / Bulk' }),
    D('headphones', 'shopping', 'Refund headphones', { store: 'Amazon', refund: true }),
-   D('vacuum', 'household', 'Vacuum', { mins: 30, recur: { n: 1, unit: 'week' }, due: t }),
-   D('counters', 'household', 'Clean countertops', { mins: 10, recur: { n: 3, unit: 'day' }, due: addDays(t, 1) }),
-   D('laundry', 'household', 'Laundry', { mins: 20, recur: { n: 1, unit: 'week' }, due: addDays(t, 3) }),
-   D('workout', 'daily', 'Workout', { mins: 45, history: [t, ...past(4)] }), D('read', 'daily', 'Read 20 minutes', { mins: 20, history: [t, ...past(2)] }),
-   D('stretch', 'daily', 'Stretch 10 minutes', { mins: 30, history: [addDays(t, -1), addDays(t, -3)] }),
+   D('vacuum', 'household', 'Vacuum', { recur: { n: 1, unit: 'week' }, due: t }),
+   D('counters', 'household', 'Clean countertops', { recur: { n: 3, unit: 'day' }, due: addDays(t, 1) }),
+   D('laundry', 'household', 'Laundry', { recur: { n: 1, unit: 'week' }, due: addDays(t, 3) }),
+   D('workout', 'daily', 'Workout', { history: [t, ...past(4)] }), D('read', 'daily', 'Read 20 minutes', { history: [t, ...past(2)] }),
+   D('stretch', 'daily', 'Stretch 10 minutes', { history: [addDays(t, -1), addDays(t, -3)] }),
    D('yoga', 'gym', 'Yoga class', { due: addDays(t, 1), dueTime: '18:00', recur: { n: 1, unit: 'week' } }),
-   D('run', 'gym', 'Evening run', { due: addDays(t, (6 - new Date().getDay() + 7) % 7 || 7), mins: 90 }),
-   D('card', 'finance', 'Pay credit card bill', { mins: 5, ctx: ['laptop', 'phone'], recur: { n: 1, unit: 'month' }, due: addDays(t, 4), amount: 240 }),
-   D('rebalance', 'finance', 'Rebalance investments', { mins: 30, recur: { n: 3, unit: 'month' }, due: addDays(t, 14) }),
-   D('401k', 'finance', 'Review 401k contributions', { mins: 20, priority: 'low' }),
-   D('resume', 'desk', 'Update resume', { mins: 45, priority: 'medium', pinned: true }),
-   D('inbox', 'desk', 'Reply to emails', { mins: 15, due: t }),
-   D('trip', 'general', 'Plan weekend trip', { mins: 30, pinned: true }),
-   D('book', 'general', 'Pick the next book club book', { mins: 10 }),
+   D('run', 'gym', 'Evening run', { due: addDays(t, (6 - new Date().getDay() + 7) % 7 || 7) }),
+   D('card', 'finance', 'Pay credit card bill', { ctx: ['laptop', 'phone'], recur: { n: 1, unit: 'month' }, due: addDays(t, 4), amount: 240 }),
+   D('rebalance', 'finance', 'Rebalance investments', { recur: { n: 3, unit: 'month' }, due: addDays(t, 14) }),
+   D('401k', 'finance', 'Review 401k contributions', { priority: 'low' }),
+   D('resume', 'desk', 'Update resume', { priority: 'medium', pinned: true }),
+   D('inbox', 'desk', 'Reply to emails', { due: t }),
+   D('trip', 'general', 'Plan weekend trip', { pinned: true }),
+   D('book', 'general', 'Pick the next book club book', {}),
   ].forEach(i => items.push(i));
   // a little past activity so the Activity page isn't empty
   items.push({ ...newItem('desk', 'Set up budget spreadsheet', { priority: 'high' }), id: 'demo-done1', demo: true, done: true, doneAt: new Date(Date.now() - 86400000).toISOString() });

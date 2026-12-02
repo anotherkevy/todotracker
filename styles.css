@@ -188,7 +188,7 @@ main { padding: 4px 16px calc(var(--tabh) + env(safe-area-inset-bottom) + 24px);
 @media (min-width: 900px) {
   :root { --side: 240px; }
   .drawer { transform: none; width: var(--side); box-shadow: none; border-right: .5px solid var(--line); padding-top: 24px; }
-  .scrim, .menu-btn, .tabs { display: none !important; }
+  .scrim, .menu-btn { display: none !important; }
   .top, main { margin-left: var(--side); }
   .top { padding: 22px 32px 12px; }
   .top h1 { font-size: 30px; max-width: 680px; }
@@ -342,7 +342,7 @@ main { padding-bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 110px); 
 .menu-btn { width: 48px; height: 48px; margin-left: -8px; border: 0; background: none; color: var(--text); display: grid; place-items: center; border-radius: 12px; font-size: 0; }
 .menu-btn:active { background: var(--card); }
 .auto-hint { font-size: 12px; color: var(--muted); font-weight: 400; }
-@media (min-width: 900px) { #fab.fab { display: none; } main { padding-bottom: 48px; } .toast { bottom: 24px; } }
+@media (min-width: 900px) { main { padding-bottom: 48px; } .toast { bottom: 24px; } }
 
 /* Smart entry: detected details under the Name field */
 .nlp { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; align-items: center; }
@@ -498,3 +498,67 @@ body.reordering .tabs, body.reordering #fab { opacity: .4; pointer-events: none;
 .drag-handle svg { pointer-events: none; }
 .item.list-row { align-items: center; }
 .list-ic { flex: none; width: 24px; text-align: center; font-size: 20px; line-height: 1; }
+
+/* ── v1.24 ───────────────────────────────────────────────────────────────── */
+/* v1.24.6: divider between Home / Pinned / Activity and the categories */
+.nav-div { border: 0; border-top: .5px solid var(--line); margin: 8px 12px; }
+
+/* v1.24.7: Category / Priority / Schedule tiles in the add / edit sheet */
+.main-view { display: contents; }
+.panel[data-view] .main-view { display: none; }
+.sub-view { display: none; flex-direction: column; gap: 12px; }
+.panel[data-view=category] .sub-view[data-view=category],
+.panel[data-view=priority] .sub-view[data-view=priority],
+.panel[data-view=schedule] .sub-view[data-view=schedule] { display: flex; }
+.ph-sp { width: 44px; }
+:root { --tile: #dce8fb; --tile-ink: #1d4fa8; }
+@media (prefers-color-scheme: dark) { :root { --tile: #16304f; --tile-ink: #9cc4ff; } }
+.opt-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.opt-tile { border: 0; border-radius: 16px; min-height: 86px; padding: 10px 6px; background: var(--tile); color: var(--tile-ink);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; text-align: center; transition: transform .12s; }
+.opt-tile:active { transform: scale(.96); }
+.opt-tile .ti { font-size: 24px; line-height: 26px; height: 26px; display: grid; place-items: center; }
+.opt-tile .ti svg { width: 26px; height: 26px; }
+.opt-tile .tv { font-size: 14.5px; font-weight: 600; line-height: 1.15; }
+.opt-tile.set { background: var(--accent); color: #fff; }
+.opt-tile.fixed { opacity: .75; }
+.opt-tile.pri-high { background: color-mix(in srgb, var(--p-high) 16%, var(--card)); color: var(--p-high); }
+.opt-tile.pri-medium { background: color-mix(in srgb, var(--p-medium) 18%, var(--card)); color: #c27400; }
+.opt-tile.pri-low { background: color-mix(in srgb, var(--p-low) 14%, var(--card)); color: var(--p-low); }
+.opt-list { background: var(--card); border-radius: 14px; overflow: hidden; }
+.opt-row { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 13px 14px;
+  border-bottom: .5px solid var(--line); font-size: 16px; text-align: left; color: var(--text); }
+.opt-row:last-child { border-bottom: 0; }
+.opt-row:active { background: var(--bg); }
+.opt-row .ic { width: 26px; text-align: center; font-size: 19px; }
+.opt-row .ck { margin-left: auto; color: var(--accent); font-weight: 700; visibility: hidden; }
+.opt-row .pts + .ck { margin-left: 10px; }
+.opt-row.on .ck { visibility: visible; }
+.opt-row .pts { margin-left: auto; font-size: 13px; color: var(--muted); }
+.pdot { width: 14px; height: 14px; border-radius: 50%; margin: 0 6px; flex: none; }
+.pdot-none { border: 2px solid var(--muted); } .pdot-low { background: var(--p-low); }
+.pdot-medium { background: var(--p-medium); } .pdot-high { background: var(--p-high); }
+.date-chip { border: 0; background: var(--card); }
+.date-chip.on { background: var(--accent); color: #fff; font-weight: 600; }
+.sub-view .primary { border: 0; padding: 13px; font-size: 16px; }
+
+/* v1.24.4: sheets float as a centered panel on anything wider than a phone */
+@media (min-width: 600px) {
+  .panel { top: 50%; bottom: auto; left: 50%; right: auto; width: 520px; max-height: 85vh; transform: translate(-50%, -50%);
+    border-radius: 16px; padding-bottom: 20px; animation: fade .2s; box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+}
+
+/* v1.24.3 / v1.24.5: computers get a floating Home · Pinned · Activity bar right of the tasks, with + below it.
+   The task column shrinks (max 680px) so the bar never covers it. */
+@media (min-width: 900px) {
+  :root { --rail: 76px; --col: min(680px, calc(100vw - var(--side) - 64px - var(--rail) - 48px)); }
+  main { max-width: none; width: calc(var(--col) + 64px); }
+  .top h1 { max-width: var(--col); }
+  .tabs { display: flex !important; flex-direction: column; gap: 4px; left: calc(var(--side) + 32px + var(--col) + 24px); right: auto;
+    bottom: 110px; width: var(--rail); padding: 8px 6px; border: .5px solid var(--line); border-radius: 22px;
+    box-shadow: 0 4px 18px rgba(0,0,0,.08); }
+  .tabs button { flex: none; padding: 10px 0; border-radius: 14px; font-size: 11.5px; }
+  .tabs button.on { background: var(--accent-soft); }
+  #fab.fab { left: calc(var(--side) + 32px + var(--col) + 24px + (var(--rail) - 66px) / 2); right: auto; bottom: 28px; }
+  .toast, .toast.center, .ptr { left: calc(var(--side) + 32px + var(--col) / 2); }
+}
