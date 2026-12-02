@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.21.2';
+const APP_VERSION = '1.22.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -266,7 +266,7 @@ function dueChip(du, time) {
   if (du <= 6) return `<span class="chip">${parseD(addDays(today(), du)).toLocaleDateString(undefined, { weekday: 'short' })}${t}</span>`;
   return `<span class="chip">${fmtDate(addDays(today(), du))}${t}</span>`;
 }
-function row(it, { showCat = false, inList = null, lists = false } = {}) {
+function row(it, { showCat = false, inList = null, lists = false, reorder = false } = {}) {
   const open = isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
   if (it.hh || it.sl) {
@@ -284,7 +284,7 @@ function row(it, { showCat = false, inList = null, lists = false } = {}) {
   if (it.priority) m.unshift(`<span class="chip pchip-${it.priority}">${PRIORITIES.find(p => p[0] === it.priority)[1]}</span>`);
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
   const meta = m.filter(Boolean).join('');
-  return `<div class="swipe" data-id="${it.id}"><div class="swipe-bg">Delete</div><div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
+  return `<div class="swipe ${reorder ? 'reorder-item' : ''}" data-id="${it.id}"><div class="swipe-bg">Delete</div><div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
     <button class="check" data-act="toggle" aria-label="${open ? 'Complete' : 'Undo'}">${open ? '' : '✓'}</button>
     <div class="body" data-act="edit">
       <div class="t">${esc(it.title)}</div>
@@ -355,9 +355,18 @@ function viewPinned() {
       return `<button class="pin-card" data-tab="${k}"><span class="ic">${CATS[k].icon}</span><b>${CATS[k].label}</b><span>${n} open</span></button>`;
     }).join('')}</div>`;
   }
-  if (open.length || closed.length) h += `<div class="sec-h"><span>Tasks</span></div><div class="list">${open.concat(closed).map(i => row(i, { showCat: true })).join('')}</div>`;
+  if (open.length || closed.length) {
+    h += `<div class="sec-h"><span>Tasks</span>${open.length > 1 ? '<span class="muted small">hold &amp; drag to reorder</span>' : ''}</div>`;
+    if (open.length) h += `<div class="list reorder-list">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: true })).join('')}</div>`;
+    if (closed.length) h += `<div class="list">${closed.map(i => row(i, { showCat: true })).join('')}</div>`;
+  }
   if (!h) h = `<p class="empty">Nothing pinned yet.<br><span class="small">Tap ☆ on any task, or ☆ at the top of a list, to pin it here.</span></p>`;
   return h;
+}
+function pinnedOrdered(open) {
+  const order = prefs().pinnedOrder || [];
+  const rank = id => { const i = order.indexOf(id); return i < 0 ? 1e9 : i; };
+  return [...open].sort((a, b) => rank(a.id) - rank(b.id) || cmp(a, b));
 }
 
 // ── Activity page ──────────────────────────────────────────────────────────────
@@ -1529,7 +1538,7 @@ async function doRefresh() {
   else toast(syncState === 'error' ? `Sync failed: ${syncMsg}` : `Synced ✓  ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
 }
 document.addEventListener('touchstart', e => {
-  if (refreshing || e.touches.length > 1 || window.scrollY > 0 || ui.drawer || !$('#sheet').classList.contains('hidden')) { ptr = null; return; }
+  if (refreshing || e.touches.length > 1 || window.scrollY > 0 || ui.drawer || !$('#sheet').classList.contains('hidden') || e.target.closest('.reorder-item')) { ptr = null; return; }
   ptr = { x: e.touches[0].clientX, y: e.touches[0].clientY, px: 0, active: false };
 }, { passive: true });
 document.addEventListener('touchmove', e => {
@@ -1584,6 +1593,47 @@ const endSwipe = () => {
 };
 document.addEventListener('pointerup', endSwipe);
 document.addEventListener('pointercancel', endSwipe);
+
+// ── Long-press to reorder pinned tasks ──────────────────────────────────────
+let reorder = null, reorderTimer = null;
+document.addEventListener('pointerdown', e => {
+  if (ui.tab !== 'pinned' || e.button > 0) return;
+  const el = e.target.closest('.swipe.reorder-item'); if (!el) return;
+  if (e.target.closest('.check') || e.target.closest('.star') || e.target.closest('.rm-list')) return;
+  reorder = { el, x: e.clientX, y: e.clientY, armed: false };
+  reorderTimer = setTimeout(() => startReorder(e.clientY), 350);
+});
+document.addEventListener('pointermove', e => {
+  if (!reorder) return;
+  if (!reorder.armed) { if (Math.abs(e.clientY - reorder.y) > 8 || Math.abs(e.clientX - reorder.x) > 8) { clearTimeout(reorderTimer); reorder = null; } return; }
+  e.preventDefault(); moveReorder(e.clientY);
+}, { passive: false });
+function startReorder(y) {
+  if (!reorder) return;
+  reorder.armed = true; swipe = null; ptr = null;
+  try { navigator.vibrate && navigator.vibrate(8); } catch {}
+  reorder.cont = reorder.el.parentElement; reorder.y = y;
+  reorder.el.classList.add('reorder-dragging'); document.body.classList.add('reordering');
+}
+function moveReorder(y) {
+  const el = reorder.el, cont = reorder.cont; if (!cont) return;
+  let target = null;
+  for (const s of cont.children) { if (s === el) continue; const sr = s.getBoundingClientRect(); if (y < sr.top + sr.height / 2) { target = s; break; } }
+  if (target) { if (el.nextSibling !== target) cont.insertBefore(el, target); }
+  else if (cont.lastElementChild !== el) cont.appendChild(el);
+}
+const endReorder = () => {
+  if (!reorder) return; clearTimeout(reorderTimer);
+  const r = reorder; reorder = null;
+  if (!r.armed) return;
+  suppressClick = true; setTimeout(() => suppressClick = false, 300);
+  r.el.classList.remove('reorder-dragging'); r.el.style.transform = '';
+  document.body.classList.remove('reordering');
+  const ids = [...r.cont.children].map(c => c.dataset.id).filter(Boolean);
+  upsertItem({ ...prefs(), pinnedOrder: ids });
+};
+document.addEventListener('pointerup', endReorder);
+document.addEventListener('pointercancel', endReorder);
 
 document.addEventListener('change', e => { if (e.target.dataset.act === 'import' && e.target.files[0]) importBackup(e.target.files[0]); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); pull(); } });
