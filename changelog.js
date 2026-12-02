@@ -3,6 +3,26 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.29.0',
+    date: '2026-12-02',
+    highlights: [
+      'Scheduled: sections are now Current and Upcoming',
+      'No avatar in the corner of the Settings page',
+      'Clearer side menu divider and one empty Lists message',
+    ],
+    changes: [
+      'Scheduled: "Current cycle" is now just "Current", and the "can\'t be checked off yet" note under Upcoming is gone (the lock on each row still shows when it opens)',
+      'The avatar in the top-right corner is hidden on the Settings page, where tapping it did nothing. Pages you open from Settings, like What\'s new and Categories, still show it, and tapping it brings you back to Settings',
+      'The divider in the side menu between Scheduled and your categories is thicker',
+      'Every category with lists now says "No lists yet. Group tasks into lists and share with others." when it has none',
+    ],
+    shots: [
+      { src: 'whatsnew/1.29.0-scheduled.jpg', caption: 'Current and Upcoming' },
+      { src: 'whatsnew/1.29.0-settings.jpg', caption: 'Settings without the avatar' },
+      { src: 'whatsnew/1.29.0-lists.jpg', caption: 'New empty Lists message' },
+    ],
+  },
+  {
     version: '1.28.0',
     date: '2026-12-02',
     highlights: [

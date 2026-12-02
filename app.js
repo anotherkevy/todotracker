@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.28.0';
+const APP_VERSION = '1.29.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -456,6 +456,7 @@ function render() {
   }).join('') + `<button data-tab="settings" class="${ui.tab === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span><span>Settings</span></button>`;
   document.body.classList.toggle('drawer-open', ui.drawer);
   document.body.classList.toggle('on-settings', ui.tab === 'settings' || ui.tab === 'categories');
+  document.body.classList.toggle('settings-main', ui.tab === 'settings');   // v1.29.1: no avatar on the main Settings page
   document.body.classList.toggle('on-home', ui.tab === 'now');
   // Bottom bar: Now (home) + add button
   $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">${HOME_ICON}</span><span>Home</span></button>
@@ -547,9 +548,9 @@ function viewScheduled() {
   if (!all.length) return `<p class="empty">No repeating tasks yet.<br><span class="small">Pick a repeat in the Schedule menu when adding a task — it shows up here.</span></p>`;
   const done = all.filter(doneTodayRep), current = all.filter(i => !doneTodayRep(i) && !hiddenNow(i)).sort(cmp);
   const upcoming = all.filter(i => !doneTodayRep(i) && hiddenNow(i)).sort((a, b) => (isSkipping(a) ? a.skipped.hideUntil : startsOn(a)).localeCompare(isSkipping(b) ? b.skipped.hideUntil : startsOn(b)));
-  let h = `<div class="sec-h"><span>Current cycle</span><span class="sec-note">${done.length} of ${current.length + done.length} done</span></div>`;
+  let h = `<div class="sec-h"><span>Current</span><span class="sec-note">${done.length} of ${current.length + done.length} done</span></div>`;
   h += current.length + done.length ? `<div class="list">${current.map(i => row(i, { showCat: true })).join('')}${done.map(i => row(i, { doneRep: true, showCat: true })).join('')}</div>` : `<p class="empty small-empty">Nothing out right now 🎉</p>`;
-  if (upcoming.length) h += `<div class="sec-h"><span>Upcoming</span><span class="sec-note">can't be checked off yet</span></div><div class="list">${upcoming.map(upcomingRow).join('')}</div>`;
+  if (upcoming.length) h += `<div class="sec-h"><span>Upcoming</span></div><div class="list">${upcoming.map(upcomingRow).join('')}</div>`;
   return h;
 }
 function skipNextCycle(it) {
@@ -963,7 +964,7 @@ function shoppingTodos(open, closed) {
 function shoppingListsSection(kind = 'shopping') {
   const all = shoppingLists(kind);
   let h = `<div class="sec-h"><span>Lists</span><button class="link" data-act="newlist" data-kind="${kind}">+ New list</button></div>`;
-  if (!all.length) return h + `<p class="empty small-empty">${kind === 'shopping' ? 'No lists yet. Group items into a list — e.g. a Costco run or a party menu.' : kind === 'household' ? 'No lists yet. Make one for a room or a project — share it to do it together.' : 'No lists yet. Group to-dos into a list — e.g. a trip or a project — and share it.'}</p>`;
+  if (!all.length) return h + `<p class="empty small-empty">No lists yet. Group tasks into lists and share with others.</p>`;
   const prog = l => listProgress(l), done = l => { const p = prog(l); return p.total > 0 && p.done === p.total; };
   const frac = l => { const p = prog(l); return p.total ? p.done / p.total : 0; };
   // least-complete first, then newest created

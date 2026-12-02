@@ -501,7 +501,7 @@ body.reordering .tabs, body.reordering #fab { opacity: .4; pointer-events: none;
 
 /* ── v1.24 ───────────────────────────────────────────────────────────────── */
 /* v1.24.6: divider between Home / Pinned / Activity and the categories */
-.nav-div { border: 0; border-top: .5px solid var(--line); margin: 8px 12px; }
+.nav-div { border: 0; border-top: 2px solid var(--line); margin: 8px 12px; }
 
 /* v1.24.7: Category / Priority / Schedule tiles in the add / edit sheet */
 .main-view { display: contents; }
@@ -818,3 +818,6 @@ button.rl-row:last-child { border-bottom: 0; }
 .swipe.skipping .t { text-decoration: line-through; }
 .unskip { border: 0; background: none; color: var(--accent); font-size: 21px; font-weight: 700; line-height: 1; padding: 2px 2px 2px 8px; align-self: center; }
 .as-btn.as-blue { color: var(--accent); }
+
+/* v1.29.1: the avatar opens Settings, so hide it on the main Settings page (sub-pages keep it) */
+.settings-main #settingsBtn { display: none; }
