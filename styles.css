@@ -415,3 +415,25 @@ html, body { overscroll-behavior-y: none; }
 .panel input[type=password] { border: 0; background: var(--card); border-radius: 10px; padding: 11px 12px; font-size: 16px; }
 
 .on-settings #fab { display: none; }
+
+/* v1.19: shopping lists */
+.store-h { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; margin: 12px 4px 6px; }
+.list-cards { display: flex; flex-direction: column; gap: 8px; }
+.list-card { display: block; width: 100%; text-align: left; border: 0; background: var(--card); border-radius: var(--radius); padding: 13px 14px; }
+.lc-top { display: flex; justify-content: space-between; align-items: baseline; }
+.lc-top b { font-size: 16px; }
+.lc-count { font-size: 13px; color: var(--muted); font-weight: 600; }
+.lc-stores { font-size: 13px; color: var(--muted); margin: 2px 0 8px; }
+.list-card .bar { margin: 8px 0 0; }
+.list-detail-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 0 2px; }
+.list-detail-h h2 { font-size: 22px; margin: 0; }
+.back { display: inline-block; margin: 2px 0 8px; font-size: 15px; }
+.chip.in-list { background: var(--bg); color: var(--muted); }
+.rm-list { flex: none; border: 0; background: none; color: var(--muted); font-size: 16px; padding: 2px 2px 0 6px; opacity: .6; }
+.rm-list:active { opacity: 1; }
+.pick-row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: .5px solid var(--line); color: var(--text); font-weight: 400; }
+.pick-row:last-child { border-bottom: 0; }
+.pick-row input { width: 20px; height: 20px; }
+.quick-add-row { display: flex; gap: 8px; }
+.quick-add-row input { flex: 1; min-width: 0; }
+.quick-add-row .add { border: 0; border-radius: 10px; padding: 0 16px; background: var(--accent); color: #fff; font-weight: 600; }

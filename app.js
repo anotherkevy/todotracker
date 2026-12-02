@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.18.0';
+const APP_VERSION = '1.19.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -266,8 +266,9 @@ function dueChip(du, time) {
   if (du <= 6) return `<span class="chip">${parseD(addDays(today(), du)).toLocaleDateString(undefined, { weekday: 'short' })}${t}</span>`;
   return `<span class="chip">${fmtDate(addDays(today(), du))}${t}</span>`;
 }
-function row(it, { showCat = false } = {}) {
+function row(it, { showCat = false, inList = null, lists = false } = {}) {
   const open = isOpen(it), du = daysUntil(it), m = [];
+  if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
   if (it.hh) {
     if (it.assignee) m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''}">👤 ${esc(memberName(it.assignee))}</span>`);
     if (it.createdBy) m.push(`<span class="by">by ${esc(memberName(it.createdBy))}</span>`);
@@ -289,7 +290,7 @@ function row(it, { showCat = false } = {}) {
       <div class="t">${esc(it.title)}</div>
       ${meta ? `<div class="m">${meta}</div>` : ''}
       ${it.notes ? `<div class="n">${esc(it.notes)}</div>` : ''}
-    </div><button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Unpin' : 'Pin'}">${it.pinned ? '★' : '☆'}</button></div></div>`;
+    </div>${inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>` : `<button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Unpin' : 'Pin'}">${it.pinned ? '★' : '☆'}</button>`}</div></div>`;
 }
 const cmp = (a, b) => {
   const da = (a.due || '9999') + (a.dueTime || '99'), db = (b.due || '9999') + (b.dueTime || '99');
@@ -305,7 +306,7 @@ const storesInUse = () => {
 };
 
 // ── App state ───────────────────────────────────────────────────────────────
-const ui = { tab: meta.tab || 'now', where: meta.where || 'all', showDone: {}, drawer: false };
+const ui = { tab: meta.tab || 'now', where: meta.where || 'all', showDone: {}, drawer: false, openList: null };
 const TABS = [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ...Object.entries(CATS).map(([k, c]) => [k, c.icon, c.label])];
 const badgeCount = k => !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
@@ -411,15 +412,9 @@ function viewCat(cat) {
     h += total ? `<div class="summary"><div class="bar"><i style="width:${total ? 100 * done / total : 0}%"></i></div><span>${done} of ${total} done today</span></div>` : '';
     h += section('', open.concat(closed));
   } else if (cat === 'shopping') {
-    const groups = {};
-    open.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
-    for (const st of storesInUse()) {
-      const list = (groups[st] || []).sort((a, b) => (b.refund ? 1 : 0) - (a.refund ? 1 : 0));
-      if (!list.length && !DEFAULT_STORES.includes(st)) continue;
-      h += `<div class="sec-h"><span>${esc(st)}${list.length ? ` · ${list.length}` : ''}</span><button class="link" data-act="new" data-cat="shopping" data-store="${esc(st)}">+ Add</button></div>`;
-      h += list.length ? `<div class="list">${list.map(i => row(i)).join('')}</div>` : `<p class="empty small-empty">Nothing on this list</p>`;
-    }
-    if (closed.length) h += `<div class="sec-h"><span>In the cart (${closed.length})</span><button class="link" data-act="clearcart">Clear</button></div><div class="list">${closed.map(i => row(i)).join('')}</div>`;
+    if (ui.openList && listById(ui.openList)) return listDetailView(listById(ui.openList));
+    h += shoppingTodos(open, closed);
+    h += shoppingListsSection();
   } else {
     if (cat === 'finance') {
       const soon = open.filter(i => i.amount && i.due && daysUntil(i) <= 30).reduce((s, i) => s + Number(i.amount), 0);
@@ -433,11 +428,111 @@ function viewCat(cat) {
       if (showing) h += `<div class="list">${closed.sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, 40).map(i => row(i)).join('')}</div>`;
     }
   }
-  if (!all.length && cat !== 'shopping') h += `<p class="empty">Nothing here yet. Tap + to add one.</p>`;
+  if (!all.length && cat !== 'shopping' && cat !== '_list') h += `<p class="empty">Nothing here yet. Tap + to add one.</p>`;
   if (cat === 'household') h += shareCard();   // small, low-key option at the bottom
   return h;
 }
 const section = (title, list) => list.length ? `${title ? `<div class="sec-h"><span>${esc(title)}</span></div>` : ''}<div class="list">${list.map(i => row(i)).join('')}</div>` : '';
+
+// ── Shopping lists (named collections that reference shopping todos) ─────────
+// A list is a `_list` record holding name, stores and itemIds. Items stay single
+// shopping todos, so an item in several lists is one item — checking it checks all.
+const shoppingLists = () => items.filter(i => i.cat === '_list' && !i.deleted).sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
+const listById = id => items.find(i => i.id === id && i.cat === '_list' && !i.deleted);
+const listItemsOf = l => (l.itemIds || []).map(byId).filter(i => i && i.cat === 'shopping' && !i.deleted);
+function listProgress(l) { const its = listItemsOf(l); const done = its.filter(i => !isOpen(i)).length; return { its, done, total: its.length }; }
+function addListItem(listId, itemId) { const l = listById(listId); if (!l || (l.itemIds || []).includes(itemId)) return; upsertItem({ ...l, itemIds: [...(l.itemIds || []), itemId] }, { silent: true }); }
+function removeListItem(listId, itemId) { const l = listById(listId); if (!l) return; upsertItem({ ...l, itemIds: (l.itemIds || []).filter(x => x !== itemId) }); }
+function newShoppingList(name, stores) {
+  const l = { id: 'sl-' + uid(), cat: '_list', name: name.trim() || 'Shopping list', stores: stores || [], itemIds: [], createdAt: new Date().toISOString() };
+  upsertItem(l); return l;
+}
+
+function shoppingTodos(open, closed) {
+  let h = `<div class="sec-h"><span>Shopping to-dos${open.length ? ` · ${open.length}` : ''}</span><button class="link" data-act="new" data-cat="shopping">+ Add</button></div>`;
+  if (!open.length) h += `<p class="empty small-empty">Nothing to buy right now 🎉</p>`;
+  else {
+    const groups = {}; open.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
+    const keys = Object.keys(groups).sort((a, b) => DEFAULT_STORES.indexOf(a) - DEFAULT_STORES.indexOf(b) || a.localeCompare(b));
+    for (const st of keys) { const g = groups[st].sort((a, b) => (b.refund ? 1 : 0) - (a.refund ? 1 : 0));
+      h += `<div class="store-h">${esc(st)} · ${g.length}</div><div class="list">${g.map(i => row(i, { lists: true })).join('')}</div>`; }
+  }
+  if (closed.length) h += `<div class="sec-h"><span>In the cart (${closed.length})</span><button class="link" data-act="clearcart">Clear</button></div><div class="list">${closed.map(i => row(i)).join('')}</div>`;
+  return h;
+}
+function shoppingListsSection() {
+  const lists = shoppingLists();
+  let h = `<div class="sec-h"><span>Lists</span><button class="link" data-act="newlist">+ New list</button></div>`;
+  if (!lists.length) return h + `<p class="empty small-empty">No lists yet. Group items into a list — e.g. a Costco run or a party menu.</p>`;
+  return h + `<div class="list-cards">${lists.map(listCard).join('')}</div>`;
+}
+function listCard(l) {
+  const { done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
+  const stores = (l.stores || []).join(' · ');
+  return `<button class="list-card" data-act="openlist" data-id="${l.id}">
+    <div class="lc-top"><b>${esc(l.name)}</b><span class="lc-count">${done}/${total}</span></div>
+    ${stores ? `<div class="lc-stores">${esc(stores)}</div>` : ''}
+    <div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div></button>`;
+}
+function listDetailView(l) {
+  const { its, done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
+  let h = `<button class="link back" data-act="backlist">‹ Shopping</button>
+    <div class="list-detail-h"><h2>${esc(l.name)}</h2><button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="Edit list">⋯</button></div>
+    ${(l.stores || []).length ? `<div class="lc-stores">${esc((l.stores || []).join(' · '))}</div>` : ''}
+    <div class="summary"><div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div><span>${done} of ${total} checked off${pct >= 100 && total ? ' · all done 🎉' : ''}</span></div>
+    <div class="sec-h"><span>Items</span><button class="link" data-act="addtolist" data-id="${l.id}">+ Add items</button></div>`;
+  if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap “Add items”.</p>`;
+  const open = its.filter(isOpen), closed = its.filter(i => !isOpen(i));
+  const groups = {}; open.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
+  const keys = Object.keys(groups).sort((a, b) => DEFAULT_STORES.indexOf(a) - DEFAULT_STORES.indexOf(b) || a.localeCompare(b));
+  for (const st of keys) h += `<div class="store-h">${esc(st)} · ${groups[st].length}</div><div class="list">${groups[st].map(i => row(i, { inList: l.id })).join('')}</div>`;
+  if (closed.length) h += `<div class="store-h">Checked off · ${closed.length}</div><div class="list">${closed.map(i => row(i, { inList: l.id })).join('')}</div>`;
+  return h;
+}
+function openListSheet(existing) {
+  const l = existing, stores = storesInUse();
+  const sel = new Set(l ? (l.stores || []) : []);
+  const s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-act="close"></div>
+  <form class="panel" id="listForm">
+    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${l ? 'Edit list' : 'New shopping list'}</b><button class="link strong">${l ? 'Save' : 'Create'}</button></div>
+    <label>Name<input name="name" required value="${esc(l ? l.name : '')}" placeholder="e.g. Costco run" autocomplete="off"></label>
+    <div><div class="label">Stores (optional)</div><div class="chips">${stores.map(st => `<label class="pill check-pill"><input type="checkbox" name="stores" value="${esc(st)}" ${sel.has(st) ? 'checked' : ''}>${esc(st)}</label>`).join('')}</div></div>
+    <label>Add a store<input name="newstore" placeholder="e.g. Target" autocomplete="off"></label>
+    ${l ? '<button type="button" class="danger" data-act="deletelist" data-id="' + l.id + '">Delete list</button>' : ''}
+  </form>`;
+  s.classList.remove('hidden');
+  const f = $('#listForm');
+  f.onsubmit = e => {
+    e.preventDefault();
+    const stores = [...f.querySelectorAll('input[name=stores]:checked')].map(x => x.value);
+    const ns = f.newstore.value.trim(); if (ns && !stores.includes(ns)) stores.push(ns);
+    if (l) { closeSheet(); upsertItem({ ...l, name: f.name.value.trim() || l.name, stores }); }
+    else { closeSheet(); const nl = newShoppingList(f.name.value, stores); ui.openList = nl.id; render(); }
+  };
+  if (!l) setTimeout(() => f.name.focus(), 50);
+}
+function openAddToListSheet(l) {
+  const already = new Set(l.itemIds || []);
+  const pickable = items.filter(i => i.cat === 'shopping' && !i.deleted && isOpen(i) && !already.has(i.id));
+  const s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-act="close"></div>
+  <form class="panel" id="addToList">
+    <div class="panel-h"><button type="button" class="link" data-act="close">Done</button><b>Add to ${esc(l.name)}</b><span></span></div>
+    <label>New item<div class="quick-add-row"><input name="newitem" placeholder="e.g. Paper towels" autocomplete="off" enterkeyhint="done"><button type="submit" class="add">Add</button></div></label>
+    ${pickable.length ? `<div class="label">Or add existing to-dos</div><div class="list">${pickable.map(i => `<label class="pick-row"><input type="checkbox" data-pick="${i.id}"><span>${esc(i.title)}${i.store ? ` <i class="muted">· ${esc(i.store)}</i>` : ''}</span></label>`).join('')}</div>` : '<p class="muted small">No other open to-dos to add.</p>'}
+  </form>`;
+  s.classList.remove('hidden');
+  const f = $('#addToList');
+  f.onsubmit = e => {
+    e.preventDefault(); const t = f.newitem.value.trim(); if (!t) return;
+    const store = (l.stores || [])[0] || 'Groceries';
+    const it = newItem('shopping', t, { store }); upsertItem(it, { silent: true }); addListItem(l.id, it.id);
+    f.newitem.value = ''; render(); setTimeout(() => $('#addToList [name=newitem]')?.focus(), 0);
+  };
+  f.addEventListener('change', e => { const id = e.target.dataset?.pick; if (id && e.target.checked) { addListItem(l.id, id); render(); } });
+}
+
 
 // ── Proactive "Now" view ────────────────────────────────────────────────────
 // Rank open tasks by how much they deserve attention right now
@@ -502,6 +597,8 @@ function storeSuggestions() {
     if (g.length) h += `<div class="sec-h"><span>${esc(st)} · ${g.length}</span></div><div class="list">${g.map(i => row(i)).join('')}</div>`;
   }
   if (other.length) h += `<div class="sec-h"><span>Also while you're out</span></div><div class="list">${other.map(i => row(i, { showCat: true })).join('')}</div>`;
+  const lists = shoppingLists().filter(l => listProgress(l).total > listProgress(l).done);
+  if (lists.length) h += `<div class="sec-h"><span>Your lists</span><button class="link" data-act="goto" data-v="shopping">Open</button></div><div class="list-cards">${lists.map(listCard).join('')}</div>`;
   return h;
 }
 
@@ -1088,6 +1185,8 @@ function seedDemo() {
   // a little past activity so the Activity page isn't empty
   items.push({ ...newItem('desk', 'Set up budget spreadsheet', { priority: 'high' }), id: 'demo-done1', demo: true, done: true, doneAt: new Date(Date.now() - 86400000).toISOString() });
   items.push({ ...newItem('errands', 'Drop off dry cleaning'), id: 'demo-done2', demo: true, done: true, doneAt: new Date(Date.now() - 2 * 86400000).toISOString() });
+  items.push({ id: 'demo-sl1', cat: '_list', demo: true, name: 'Weekend groceries', stores: ['Groceries'], itemIds: ['demo-milk', 'demo-eggs'], createdAt: new Date().toISOString() });
+  items.push({ id: 'demo-sl2', cat: '_list', demo: true, name: 'Costco run', stores: ['Costco / Bulk'], itemIds: ['demo-towels'], createdAt: new Date().toISOString() });
 }
 const hasDemo = () => items.some(i => i.demo && !i.deleted);
 function clearDemo() { items = items.filter(i => !i.demo); dirty = new Set([...dirty].filter(id => !id.startsWith('demo-'))); persist(); }
@@ -1131,7 +1230,7 @@ function setupBanner() {
 document.addEventListener('click', async e => {
   if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
   const tab = e.target.closest('[data-tab]');
-  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
+  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#settingsBtn')) { ui.tab = 'settings'; ui.drawer = false; render(); return; }
   if (e.target.closest('#menuBtn') || e.target.closest('#scrim')) { ui.drawer = !ui.drawer && !e.target.closest('#scrim'); render(); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
@@ -1161,10 +1260,18 @@ document.addEventListener('click', async e => {
   else if (act === 'remind-test') testReminder();
   else if (act === 'remind-hour') toggleReminderHour(Number(a.dataset.v));
   else if (act === 'new') {
+    if (!a.dataset.cat && ui.tab === 'shopping' && ui.openList && listById(ui.openList)) { openAddToListSheet(listById(ui.openList)); return; }
     const cat = a.dataset.cat || (CATS[ui.tab] ? ui.tab : 'general'); // from Now/Pinned/Activity, unmatched tasks land in General
     ui.drawer = false; render();
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }
+  else if (act === 'newlist') openListSheet(null);
+  else if (act === 'openlist') { ui.openList = a.dataset.id; render(); window.scrollTo(0, 0); }
+  else if (act === 'backlist') { ui.openList = null; render(); }
+  else if (act === 'editlist') openListSheet(listById(a.dataset.id));
+  else if (act === 'deletelist') { const l = listById(a.dataset.id); closeSheet(); if (l) { upsertItem({ ...l, deleted: true }); ui.openList = null; render(); toast(`Deleted list “${l.name}”`, () => upsertItem({ ...l, deleted: false })); } }
+  else if (act === 'addtolist') openAddToListSheet(listById(a.dataset.id));
+  else if (act === 'removefromlist') removeListItem(a.dataset.list, id);
   else if (act === 'close') closeSheet();
   else if (act === 'where') { ui.where = a.dataset.v; ui.moreSugg = false; meta.where = ui.where; persist(); render(); }
   else if (act === 'moresugg') { ui.moreSugg = !ui.moreSugg; render(); }
