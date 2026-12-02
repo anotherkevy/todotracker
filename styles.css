@@ -139,6 +139,7 @@ main { padding: 4px 16px calc(var(--tabh) + env(safe-area-inset-bottom) + 24px);
 #drawerNav button .ic { font-size: 20px; width: 24px; text-align: center; }
 #drawerNav button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 #drawerNav button[data-tab=settings] { margin-top: 12px; border-top: .5px solid var(--line); border-radius: 0 0 10px 10px; padding-top: 14px; }
+#drawerNav button[data-tab=settings] .ic { font-size: 27px; line-height: 1; }
 #drawerNav .badge { position: static; margin-left: auto; }
 
 /* ── Swipe to delete ─────────────────────────────────────────────────────── */
