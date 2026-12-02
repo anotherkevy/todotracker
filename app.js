@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.17.1';
+const APP_VERSION = '1.18.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -719,12 +719,12 @@ async function finishNewPassword(pw) {
   ui.forgot = null; syncMsg = ''; closeSheet(); render();
   toast('Password updated — you\'re signed in ✓');
 }
-function openNewPasswordSheet() {
+function openNewPasswordSheet(fromLink = true) {
   const s = $('#sheet');
   s.innerHTML = `<div class="backdrop"></div>
   <form class="panel" data-act="newpw">
-    <div class="panel-h"><button type="button" class="link" data-act="close">Later</button><b>Set a new password</b><button class="link strong">Save</button></div>
-    <p class="muted small">You opened a password reset link${user?.email ? ` for <b>${esc(user.email)}</b>` : ''}. Choose a new password.</p>
+    <div class="panel-h"><button type="button" class="link" data-act="close">${fromLink ? 'Later' : 'Cancel'}</button><b>${fromLink ? 'Set a new password' : 'Change password'}</b><button class="link strong">Save</button></div>
+    <p class="muted small">${fromLink ? `You opened a password reset link${user?.email ? ` for <b>${esc(user.email)}</b>` : ''}. Choose a new password.` : `Choose a new password for <b>${esc(user?.email || '')}</b>.`}</p>
     <input name="pw" type="password" placeholder="New password (at least 6 characters)" autocomplete="new-password">
     <input name="pw2" type="password" placeholder="Confirm new password" autocomplete="new-password">
     <button class="primary">Save new password</button>
@@ -752,7 +752,7 @@ function viewSettings() {
         <input name="key" placeholder="Supabase anon key" value="${esc(meta.sbKey || '')}" autocapitalize="off" autocorrect="off">
         <button class="primary">Connect</button></form>`
       : user ? `<p>Signed in as <b>${esc(user.email)}</b></p>
-        <div class="row-btns"><button data-act="syncnow">Sync now</button><button data-act="signout">Sign out</button></div>`
+        <div class="row-btns"><button data-act="syncnow">Sync now</button><button data-act="changepw">Change password</button><button data-act="signout">Sign out</button></div>`
       : ui.forgot ? recoveryForm()
       : `<form data-act="signin" class="stack">
         <input name="email" type="email" placeholder="Email" autocomplete="email" autocapitalize="off" value="${esc(ui.lastEmail || '')}">
@@ -1153,6 +1153,7 @@ document.addEventListener('click', async e => {
   else if (act === 'forgot') { ui.forgot = 'request'; syncMsg = ''; const em = a.closest('form')?.email?.value; if (em) ui.lastEmail = em.trim(); render(); }
   else if (act === 'forgot-cancel') { ui.forgot = null; syncMsg = ''; render(); }
   else if (act === 'forgot-resend') { await sendRecovery(ui.forgotEmail); if (ui.forgot === 'code') toast('Reset email sent again'); }
+  else if (act === 'changepw') openNewPasswordSheet(false);
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
   else if (act === 'goal') { upsertItem({ ...prefs(), goal: Number(a.dataset.v) }); }
   else if (act === 'remind-on') enableReminders();
