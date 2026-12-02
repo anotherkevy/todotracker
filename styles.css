@@ -468,3 +468,5 @@ body.reordering .tabs, body.reordering #fab { opacity: .4; pointer-events: none;
   touch-action: none; -webkit-user-select: none; user-select: none; cursor: grab; -webkit-touch-callout: none; }
 .drag-handle:active { cursor: grabbing; color: var(--text); }
 .drag-handle svg { pointer-events: none; }
+.item.list-row { align-items: center; }
+.list-ic { flex: none; width: 24px; text-align: center; font-size: 20px; line-height: 1; }

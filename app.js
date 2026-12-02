@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.22.2';
+const APP_VERSION = '1.22.3';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -352,22 +352,37 @@ function viewPinned() {
   const lists = pinnedLists();
   const tasks = items.filter(i => i.pinned && !i.deleted && CATS[i.cat]);
   const open = tasks.filter(isOpen).sort(cmp), closed = tasks.filter(i => !isOpen(i));
-  let h = '';
-  if (lists.length) {
-    h += `<div class="sec-h"><span>Lists</span></div><div class="pin-grid">${lists.map(k => {
-      const n = items.filter(i => i.cat === k && isOpen(i)).length;
-      return `<button class="pin-card" data-tab="${k}"><span class="ic">${CATS[k].icon}</span><b>${CATS[k].label}</b><span>${n} open</span></button>`;
-    }).join('')}</div>`;
-  }
-  const canReorder = open.length > 1;
+  const canReorderLists = lists.length > 1, canReorderTasks = open.length > 1;
+  const canReorder = canReorderLists || canReorderTasks;
   if (!canReorder) ui.reorderMode = false;
+  const toggleBtn = canReorder ? `<button class="link" data-act="reordermode">${ui.reorderMode ? 'Done' : 'Reorder'}</button>` : '';
+  let h = '', placed = false;
+  if (lists.length) {
+    h += `<div class="sec-h"><span>Lists</span>${placed ? '' : toggleBtn}</div>`; placed = !!toggleBtn;
+    if (ui.reorderMode && canReorderLists) {
+      h += `<div class="list reorder-list reorder-on" data-reorder="lists">${lists.map(listReorderRow).join('')}</div>`;
+    } else {
+      h += `<div class="pin-grid">${lists.map(k => {
+        const n = items.filter(i => i.cat === k && isOpen(i)).length;
+        return `<button class="pin-card" data-tab="${k}"><span class="ic">${CATS[k].icon}</span><b>${CATS[k].label}</b><span>${n} open</span></button>`;
+      }).join('')}</div>`;
+    }
+  }
   if (open.length || closed.length) {
-    h += `<div class="sec-h"><span>Tasks</span>${canReorder ? `<button class="link" data-act="reordermode">${ui.reorderMode ? 'Done' : 'Reorder'}</button>` : ''}</div>`;
-    if (open.length) h += `<div class="list reorder-list ${ui.reorderMode ? 'reorder-on' : ''}">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: ui.reorderMode })).join('')}</div>`;
+    h += `<div class="sec-h"><span>Tasks</span>${placed ? '' : toggleBtn}</div>`; placed = !!toggleBtn;
+    if (open.length) h += `<div class="list reorder-list ${ui.reorderMode && canReorderTasks ? 'reorder-on' : ''}" data-reorder="tasks">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: ui.reorderMode && canReorderTasks })).join('')}</div>`;
     if (closed.length && !ui.reorderMode) h += `<div class="list">${closed.map(i => row(i, { showCat: true })).join('')}</div>`;
   }
   if (!h) h = `<p class="empty">Nothing pinned yet.<br><span class="small">Tap ☆ on any task, or ☆ at the top of a list, to pin it here.</span></p>`;
   return h;
+}
+// A pinned list rendered as a draggable row (reorder mode)
+function listReorderRow(k) {
+  const n = items.filter(i => i.cat === k && isOpen(i)).length;
+  return `<div class="swipe reorder-item" data-id="${k}"><div class="item list-row">
+    <span class="list-ic">${CATS[k].icon}</span>
+    <div class="body"><div class="t">${CATS[k].label}</div><div class="m"><span>${n} open</span></div></div>
+    <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></div></div>`;
 }
 function pinnedOrdered(open) {
   const order = prefs().pinnedOrder || [];
@@ -1629,7 +1644,7 @@ function reorderEnd() {
   r.el.classList.remove('reorder-dragging'); r.el.style.transform = '';
   document.body.classList.remove('reordering');
   const ids = [...r.cont.children].map(c => c.dataset.id).filter(Boolean);
-  upsertItem({ ...prefs(), pinnedOrder: ids });
+  upsertItem({ ...prefs(), [r.cont.dataset.reorder === 'lists' ? 'pinnedLists' : 'pinnedOrder']: ids });
 }
 // Touch (iOS / Android)
 document.addEventListener('touchstart', e => { if (e.touches.length === 1) reorderBegin(e.target, e.touches[0].clientY); }, { passive: true });
