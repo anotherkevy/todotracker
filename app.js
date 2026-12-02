@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.30.0';
+const APP_VERSION = '1.31.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -333,9 +333,10 @@ function rating(net, goal) {
 // daily score only, never toward the rings themselves.
 const DAY_RING_BONUS = 5;
 function ringBonusByDay() {
-  const pbd = catPointsByDay(), on = ringGoals().filter(r => r.on), out = {};
-  for (const d in pbd) for (const r of on) {
-    if ((pbd[d][r.cat] || 0) >= Math.max(1, Math.round(r.goal / 7))) (out[d] ||= []).push({ id: 'ring-' + r.cat, title: `Closed the ${CATS[r.cat].label} ring`, cat: r.cat, pts: DAY_RING_BONUS, bonus: true });
+  const pbd = catPointsByDay(), out = {};
+  for (const d in pbd) for (const r of ringDefs()) {
+    const pts = r.cats.reduce((a, c) => a + (pbd[d][c] || 0), 0);
+    if (r.cats.length && pts >= Math.max(1, Math.round(r.goal / 7))) (out[d] ||= []).push({ id: 'ring-' + r.id, title: `Closed the ${r.name} ring`, cat: r.cats[0], pts: DAY_RING_BONUS, bonus: true });
   }
   return out;
 }
@@ -440,7 +441,10 @@ function dueChip(du, time) {
   if (du <= 6) return `<span class="chip">${parseD(addDays(today(), du)).toLocaleDateString(undefined, { weekday: 'short' })}${t}</span>`;
   return `<span class="chip">${fmtDate(addDays(today(), du))}${t}</span>`;
 }
-function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false, rec = null, readonly = false, doneRep = false } = {}) {
+const TRASH_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+const PEN_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
+const swipeBg = label => `<div class="swipe-bg"><button class="swipe-pill" data-swipe-go aria-label="${label}">${TRASH_IC}</button></div>`;
+function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false, rec = null, readonly = false, doneRep = false, unpin = false } = {}) {
   const open = doneRep ? false : isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
   if (it.hh || it.sl) {
@@ -464,7 +468,7 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
     ? `<span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`
     : inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>`
     : `<button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Unpin' : 'Pin'}">${it.pinned ? '★' : '☆'}</button>`;
-  return `<div class="swipe ${reorder ? 'reorder-item' : ''} ${readonly ? 'ro' : ''}" data-id="${it.id}">${readonly ? '' : '<div class="swipe-bg">Delete</div>'}<div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
+  return `<div class="swipe ${reorder ? 'reorder-item' : ''} ${readonly ? 'ro' : ''}" data-id="${it.id}" ${unpin ? 'data-swipe="unpin" data-kind="task"' : ''}>${readonly ? '' : swipeBg(unpin ? 'Unpin' : 'Delete')}<div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
     ${readonly ? '<span class="ro-dot"></span>' : `<button class="check" data-act="toggle" aria-label="${open ? 'Complete' : 'Undo'}">${open ? '' : '✓'}</button>`}
     <div class="body" ${readonly ? '' : 'data-act="edit"'}>
       <div class="t">${esc(it.title)}</div>
@@ -539,33 +543,55 @@ function togglePinList(cat) {
   s.has(cat) ? s.delete(cat) : s.add(cat); p.pinnedLists = [...s]; upsertItem(p);
   toast(s.has(cat) ? `★ Pinned ${CATS[cat].label}` : `Unpinned ${CATS[cat].label}`);
 }
+// v1.31.3: pinned lists (ids, in pinned order); lists that are gone are skipped
+const pinnedListIds = () => (prefs().pinnedListIds || []).filter(id => listById(id));
+function togglePinListId(id) {
+  const l = listById(id); if (!l) return;
+  const p = { ...prefs() }, cur = p.pinnedListIds || [], on = cur.includes(id);
+  p.pinnedListIds = on ? cur.filter(x => x !== id) : [...cur, id]; upsertItem(p);
+  toast(on ? `Unpinned ${l.name}` : `★ Pinned ${l.name}`);
+}
 function viewPinned() {
-  const lists = pinnedLists();
+  const lists = pinnedLists(), plists = pinnedListIds().map(listById);
   const tasks = items.filter(i => i.pinned && !i.deleted && CATS[i.cat] && !hiddenNow(i));
   const open = tasks.filter(isOpen).sort(cmp), closed = tasks.filter(i => !isOpen(i));
-  const canReorderLists = lists.length > 1, canReorderTasks = open.length > 1;
-  const canReorder = canReorderLists || canReorderTasks;
+  const canReorderLists = lists.length > 1, canReorderPl = plists.length > 1, canReorderTasks = open.length > 1;
+  const canReorder = canReorderLists || canReorderPl || canReorderTasks;
   if (!canReorder) ui.reorderMode = false;
-  const toggleBtn = canReorder ? `<button class="link" data-act="reordermode">${ui.reorderMode ? 'Done' : 'Reorder'}</button>` : '';
+  // v1.31.1: pencil to edit the order; "Done" while reordering
+  const toggleBtn = canReorder ? (ui.reorderMode ? `<button class="link strong" data-act="reordermode">Done</button>` : `<button class="icon-link" data-act="reordermode" aria-label="Edit order">${PEN_IC}</button>`) : '';
   let h = '', placed = false;
+  const head = t => { const x = `<div class="sec-h"><span>${t}</span>${placed ? '' : toggleBtn}</div>`; placed = !!toggleBtn; return x; };
   if (lists.length) {
-    h += `<div class="sec-h"><span>Categories</span>${placed ? '' : toggleBtn}</div>`; placed = !!toggleBtn;
+    h += head('Categories');
     if (ui.reorderMode && canReorderLists) {
       h += `<div class="list reorder-list reorder-on" data-reorder="lists">${lists.map(listReorderRow).join('')}</div>`;
     } else {
       h += `<div class="pin-grid">${lists.map(k => {
         const n = items.filter(i => i.cat === k && isOpen(i)).length;
-        return `<button class="pin-card" data-tab="${k}"><span class="ic">${CATS[k].ic}</span><b>${CATS[k].label}</b><span>${n} open</span></button>`;
+        return `<div class="swipe swipe-card" data-id="${k}" data-swipe="unpin" data-kind="cat">${swipeBg('Unpin')}<button class="pin-card sw-item" data-tab="${k}"><span class="ic">${CATS[k].ic}</span><b>${CATS[k].label}</b><span>${n} open</span></button></div>`;
       }).join('')}</div>`;
     }
   }
-  if (open.length || closed.length) {
-    h += `<div class="sec-h"><span>Tasks</span>${placed ? '' : toggleBtn}</div>`; placed = !!toggleBtn;
-    if (open.length) h += `<div class="list reorder-list ${ui.reorderMode && canReorderTasks ? 'reorder-on' : ''}" data-reorder="tasks">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: ui.reorderMode && canReorderTasks })).join('')}</div>`;
-    if (closed.length && !ui.reorderMode) h += `<div class="list">${closed.map(i => row(i, { showCat: true })).join('')}</div>`;
+  if (plists.length) {
+    h += head('Lists');
+    if (ui.reorderMode && canReorderPl) h += `<div class="list reorder-list reorder-on" data-reorder="plists">${plists.map(pinnedListReorderRow).join('')}</div>`;
+    else h += `<div class="list-cards">${plists.map(l => `<div class="swipe swipe-card" data-id="${l.id}" data-swipe="unpin" data-kind="list">${swipeBg('Unpin')}${listCard(l, { pinned: true })}</div>`).join('')}</div>`;
   }
-  if (!h) h = `<p class="empty">Nothing pinned yet.<br><span class="small">Tap ☆ on any task, or ☆ at the top of a category, to pin it here.</span></p>`;
+  if (open.length || closed.length) {
+    h += head('Tasks');
+    if (open.length) h += `<div class="list reorder-list ${ui.reorderMode && canReorderTasks ? 'reorder-on' : ''}" data-reorder="tasks">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: ui.reorderMode && canReorderTasks, unpin: true })).join('')}</div>`;
+    if (closed.length && !ui.reorderMode) h += `<div class="list">${closed.map(i => row(i, { showCat: true, unpin: true })).join('')}</div>`;
+  }
+  if (!h) h = `<p class="empty">Nothing pinned yet.<br><span class="small">Tap ☆ on any task, list, or next to a category's name to pin it here.</span></p>`;
   return h;
+}
+function pinnedListReorderRow(l) {
+  const { done, total } = listProgress(l), home = listHome(l) || 'general';
+  return `<div class="swipe reorder-item" data-id="${l.id}"><div class="item list-row">
+    <span class="list-ic">${CATS[home]?.ic || '📋'}</span>
+    <div class="body"><div class="t">${esc(l.name)}</div><div class="m"><span>${done}/${total}</span></div></div>
+    <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></div></div>`;
 }
 // A pinned list rendered as a draggable row (reorder mode)
 function listReorderRow(k) {
@@ -619,15 +645,24 @@ function unskipCycle(it) {
 // (day goal = weekly ÷ 7, month goal = weekly × days in month ÷ 7). Built on completionsByDay().
 const RING_COLORS = { finance: '#34c759', gym: '#ff2d55', errands: '#ff9f0a', household: '#0a84ff', general: '#5e5ce6', shopping: '#30b0c7', desk: '#8e8e93', daily: '#ffcc00' };
 const ringColor = cat => RING_COLORS[cat] || CATS[cat]?.color || '#8e8e93';
-const DEFAULT_RINGS = [['finance', 30, 1], ['gym', 40, 1], ['errands', 40, 1], ['household', 60, 1], ['general', 30, 1], ['shopping', 15, 1], ['desk', 30, 0], ['daily', 140, 0]];
-function ringGoals() {
-  const saved = prefs().ringGoals || [], out = [];
-  saved.forEach(r => { if (CATS[r.cat] && !out.some(x => x.cat === r.cat)) out.push({ cat: r.cat, goal: Math.max(5, Number(r.goal) || 5), on: !!r.on }); });
-  DEFAULT_RINGS.forEach(([cat, goal, on]) => { if (CATS[cat] && !out.some(x => x.cat === cat)) out.push({ cat, goal, on: !!on }); });
-  customCats().forEach(c => { if (CATS[c.id] && !out.some(x => x.cat === c.id)) out.push({ cat: c.id, goal: Number(c.goal) || 30, on: Number(c.goal) > 0 }); });
-  Object.keys(CATS).forEach(cat => { if (!out.some(x => x.cat === cat)) out.push({ cat, goal: 30, on: false }); });
-  return out;
+// v1.31.4: up to 4 rings by life area; each ring adds up the points of its categories (a category is in one ring at most)
+const RING_PALETTE = ['#0a84ff', '#ff2d55', '#34c759', '#ff9f0a', '#af52de', '#30b0c7', '#ffcc00', '#5e5ce6', '#ff6b6b', '#8e8e93'];
+const RING_ICONS = ['🏠', '🌱', '💵', '🚗', '💼', '🎯', '📚', '🧘', '🎨', '⭐'];
+const DEFAULT_RINGS = [
+  { id: 'home', name: 'Home', icon: '🏠', color: '#0a84ff', cats: ['household', 'general'], goal: 90 },
+  { id: 'life', name: 'Lifestyle', icon: '🌱', color: '#ff2d55', cats: ['gym', 'daily'], goal: 100 },
+  { id: 'money', name: 'Money & admin', icon: '💵', color: '#34c759', cats: ['finance', 'desk'], goal: 60 },
+  { id: 'errands', name: 'Errands', icon: '🚗', color: '#ff9f0a', cats: ['errands', 'shopping'], goal: 55 },
+];
+function ringDefs() {
+  const saved = Array.isArray(prefs().rings) && prefs().rings.length ? prefs().rings : DEFAULT_RINGS, seen = new Set();
+  return saved.slice(0, 4).map(r => ({ ...r, goal: Math.max(5, Number(r.goal) || 5),
+    cats: (r.cats || []).filter(c => CATS[c] && !seen.has(c) && seen.add(c)) }));
 }
+const ringById = id => ringDefs().find(r => r.id === id);
+const ringOfCat = cat => ringDefs().find(r => r.cats.includes(cat));
+// kept for older callers: per-category goal list derived from the rings
+const ringGoals = () => ringDefs().flatMap(r => r.cats.map(cat => ({ cat, goal: r.goal, on: true })));
 const weekStartOf = d => addDays(d, -((parseD(d).getDay() + 6) % 7));
 const monthStartOf = d => d.slice(0, 8) + '01';
 const daysInMonth = d => { const x = parseD(d); return new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate(); };
@@ -661,21 +696,23 @@ function recordAllClear() {
   }
   if (changed) upsertItem({ ...prefs(), allClear: next }, { silent: true });
 }
+const ringPts = (pbd, r, sp, upTo) => r.cats.reduce((a, c) => a + spanPoints(pbd, c, sp, upTo), 0);
+const ringClearNow = r => r.cats.length > 0 && r.cats.every(isAllClear);
+const ringClearOn = (r, d) => r.cats.length > 0 && r.cats.every(c => clearDays(c).includes(d));
 function ringStats(kind = 'week', ref = today()) {
   const pbd = catPointsByDay(), t = today(), sp = spanOf(kind, ref);
   const elapsed = Math.min(sp.len, diffDays(sp.start, t) + 1);
   // pace counts only finished days, so a new week / month doesn't start out "behind"
   const frac = kind === 'day' ? (new Date().getHours() >= 18 ? 1 : 0) : (elapsed - 1) / sp.len;
-  return ringGoals().map(r => {
-    const goal = Math.max(1, Math.round(r.goal * sp.factor)), pts = spanPoints(pbd, r.cat, sp, t);
-    // v1.30.5: nothing to do in this category right now → the current ring shows full ("All clear"); no points are added
-    const clear = pts < goal && sp.start <= t && t <= sp.end && isAllClear(r.cat);
-    const status = pts >= goal ? 'done' : clear ? 'clear' : kind !== 'day' && pts < goal * frac ? 'behind' : 'ok';   // v1.27.6: days are never "behind"
-    // streak: consecutive spans that hit the goal or were all clear (the current one counts once it's reached / clear)
-    const ac = clearDays(r.cat), clearIn = span => ac.some(d => d >= span.start && d <= span.end);
+  return ringDefs().map(r => {
+    const goal = Math.max(1, Math.round(r.goal * sp.factor)), pts = ringPts(pbd, r, sp, t);
+    // v1.30.5 / v1.31.4: nothing to do in any of the ring's categories → the current ring shows full ("All clear"); no points added
+    const clear = pts < goal && sp.start <= t && t <= sp.end && ringClearNow(r);
+    const status = pts >= goal ? 'done' : clear ? 'clear' : kind !== 'day' && pts < goal * frac ? 'behind' : 'ok';   // days are never "behind"
+    const clearIn = span => { for (let d = span.start; d <= span.end && d <= t; d = addDays(d, 1)) if (ringClearOn(r, d)) return true; return false; };
     let streak = pts >= goal || clear ? 1 : 0, p = spanOf(kind, prevSpanRef(kind, sp));
-    for (let i = 0; i < 400; i++) { const g = Math.max(1, Math.round(r.goal * p.factor)); if (spanPoints(pbd, r.cat, p, t) >= g || clearIn(p)) { streak++; p = spanOf(kind, prevSpanRef(kind, p)); } else break; }
-    return { ...r, color: ringColor(r.cat), goalSpan: goal, pts, status, clear, streak, left: Math.max(0, diffDays(t, sp.end)) };
+    for (let i = 0; i < 400; i++) { const g = Math.max(1, Math.round(r.goal * p.factor)); if (ringPts(pbd, r, p, t) >= g || clearIn(p)) { streak++; p = spanOf(kind, prevSpanRef(kind, p)); } else break; }
+    return { ...r, on: true, goalSpan: goal, pts, status, clear, streak, left: Math.max(0, diffDays(t, sp.end)) };
   });
 }
 const STATUS_LABEL = { clear: 'All clear ✓', done: 'Done ✓', ok: 'On track', behind: 'Behind' };
@@ -692,7 +729,7 @@ function ringsSVG(list, size = 220, stroke = 20, gap = 5) {
   }).join('')}</svg>`;
 }
 function viewRings() {
-  const kind = ui.ringSpan || meta.ringSpan || 'week', all = ringStats(kind), on = all.filter(r => r.on), big = on.slice(0, 4), t = today();
+  const kind = ui.ringSpan || meta.ringSpan || 'week', big = ringStats(kind), t = today();
   const sp = spanOf(kind, t);
   const sub = kind === 'day' ? parseD(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
     : kind === 'week' ? `${fmtDate(sp.start)} – ${fmtDate(sp.end)} · day ${diffDays(sp.start, t) + 1} of 7`
@@ -701,37 +738,55 @@ function viewRings() {
   if (kind === 'week') {   // Mon–Sun strip of small rings, each day against the day goal
     const pbd = catPointsByDay();
     h += `<div class="card ring-week">${[...Array(7)].map((_, i) => { const d = addDays(sp.start, i);
-      const l = big.map(r => { const pts = d <= t ? ((pbd[d] || {})[r.cat] || 0) : 0, g = Math.max(1, Math.round(r.goal / 7));
-        return { ...r, goalSpan: g, pts, clear: pts < g && (d === t ? isAllClear(r.cat) : d < t && clearDays(r.cat).includes(d)) }; });
+      const l = big.map(r => { const pts = d <= t ? r.cats.reduce((a, c) => a + ((pbd[d] || {})[c] || 0), 0) : 0, g = Math.max(1, Math.round(r.goal / 7));
+        return { ...r, goalSpan: g, pts, clear: pts < g && (d === t ? ringClearNow(r) : d < t && ringClearOn(r, d)) }; });
       return `<div class="rw-day ${d === t ? 'today' : ''}"><span>${parseD(d).toLocaleDateString(undefined, { weekday: 'narrow' })}</span>${ringsSVG(l, 44, 5, 1.5)}</div>`; }).join('')}</div>`;
   }
   const closed = kind === 'day' ? big.filter(r => r.status === 'done') : [];
-  h += big.length ? `<div class="card rings-hero">${ringsSVG(big, 220, 20, 5)}<div class="muted small">${esc(sub)}</div></div>
-    ${closed.length ? `<div class="ring-cheer">🎉 You closed ${esc(closed.map(r => CATS[r.cat].label).join(' and '))} today · <b>+${closed.length * DAY_RING_BONUS} bonus pts</b></div>` : ''}
-    <div class="card ring-legend">${big.map(r => `<button class="rl-row" data-act="catpage" data-cat="${r.cat}"><span class="rl-dot" style="background:${r.color}"></span><b>${CATS[r.cat].icon} ${esc(CATS[r.cat].label)}</b>${statusPill(r, kind)}${r.streak ? `<span class="rl-streak">${streakLabel(r.streak, kind)}</span>` : ''}<span class="rl-pts" style="color:${r.color}">${r.pts}/${r.goalSpan}</span><span class="chev">›</span></button>`).join('')}</div>`
-    : `<p class="empty small">Turn on a ring in Edit goals to start tracking.</p>`;
-  h += `<div class="sec-h"><span>All categories</span><button class="link" data-act="ringgoals">Edit goals</button></div>
-    <div class="ring-grid">${on.map(r => `<button class="ring-mini" data-act="catpage" data-cat="${r.cat}">${ringsSVG([r], 58, 9, 0)}<b>${CATS[r.cat].icon} ${esc(CATS[r.cat].label)}</b><small>${r.pts}/${r.goalSpan}</small>${statusPill(r, kind)}</button>`).join('')}</div>`;
+  const catsLine = r => r.cats.length ? r.cats.map(c => `${CATS[c].icon} ${esc(CATS[c].label)}`).join(' · ') : 'No categories yet';
+  h += `<div class="card rings-hero">${ringsSVG(big, 220, 20, 5)}<div class="muted small">${esc(sub)}</div></div>
+    ${closed.length ? `<div class="ring-cheer">🎉 You closed ${esc(closed.map(r => r.name).join(' and '))} today · <b>+${closed.length * DAY_RING_BONUS} bonus pts</b></div>` : ''}
+    <div class="sec-h"><span>Your rings</span><button class="link" data-act="ringgoals">Edit rings</button></div>
+    <div class="card ring-legend">${big.map(r => `<button class="rl-row" data-act="catpage" data-cat="${r.id}"><span class="rl-dot" style="background:${r.color}"></span><b>${r.icon} ${esc(r.name)}</b>${statusPill(r, kind)}${r.streak ? `<span class="rl-streak">${streakLabel(r.streak, kind)}</span>` : ''}<span class="rl-pts" style="color:${r.color}">${r.pts}/${r.goalSpan}</span><span class="chev">›</span><small class="rl-cats">${catsLine(r)}</small></button>`).join('')}</div>`;
   return h;
 }
+// v1.31.4: Edit rings — name, icon, goal, categories and a colour no other ring uses (max 4 rings)
 function openRingGoals() {
-  const goals = ringGoals().map(r => ({ ...r }));
+  const rs = ringDefs().map(r => ({ ...r, cats: [...r.cats] })), st = { adding: null };
   const s = $('#sheet');
   const draw = () => {
+    const used = new Set(rs.flatMap(r => r.cats)), free = Object.keys(CATS).filter(c => !used.has(c));
     s.innerHTML = `<div class="backdrop" data-act="close"></div>
-    <div class="panel" id="ringGoals">
-      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Weekly goals</b><button class="link strong" data-rg="save">Save</button></div>
-      <div class="list">${goals.map((r, i) => `<div class="rg-row"><span class="rl-dot" style="background:${ringColor(r.cat)}"></span><span class="rg-name">${CATS[r.cat].icon} ${CATS[r.cat].label}</span>
-        <button class="rg-step" data-rg="dec" data-i="${i}" aria-label="Less">−</button><b class="rg-val">${r.goal} pts</b><button class="rg-step" data-rg="inc" data-i="${i}" aria-label="More">+</button>
-        <button class="rg-tog ${r.on ? 'on' : ''}" data-rg="tog" data-i="${i}" aria-label="${r.on ? 'Turn off' : 'Turn on'}"></button></div>`).join('')}</div>
-      <p class="muted small">Points per week. The day goal is a seventh of it and the month goal scales with the month. The first 4 rings turned on are the big rings. A ring is behind when it's under the pace for the week or month; days are never behind, and closing a day ring earns +${DAY_RING_BONUS} bonus pts.</p>
+    <div class="panel" id="ringEdit">
+      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Edit rings</b><button class="link strong" data-re="save">Save</button></div>
+      <p class="muted small">Up to 4 rings. Each category counts toward one ring. Faded colours are taken by another ring.</p>
+      ${rs.map((r, i) => `<div class="re-card">
+        <div class="re-top"><span class="rl-dot" style="background:${r.color}"></span><button type="button" class="re-ic" data-re="icon" data-i="${i}" aria-label="Change icon">${r.icon}</button>
+          <input class="re-name" data-i="${i}" value="${esc(r.name)}" maxlength="20" aria-label="Ring name">
+          <span class="re-goal"><button type="button" class="rg-step" data-re="dec" data-i="${i}" aria-label="Less">−</button><b>${r.goal} pts</b><button type="button" class="rg-step" data-re="inc" data-i="${i}" aria-label="More">+</button></span></div>
+        <div class="chips re-cats">${r.cats.map(c => `<button type="button" class="pill re-cat" data-re="rm" data-i="${i}" data-c="${c}">${CATS[c].icon} ${esc(CATS[c].label)} <span class="x">✕</span></button>`).join('')}
+          ${free.length ? `<button type="button" class="pill re-add" data-re="add" data-i="${i}">＋ Category</button>` : ''}</div>
+        ${st.adding === i ? `<div class="chips re-pick">${free.map(c => `<button type="button" class="pill" data-re="pick" data-i="${i}" data-c="${c}">${CATS[c].icon} ${esc(CATS[c].label)}</button>`).join('')}</div>` : ''}
+        <div class="re-sw">${RING_PALETTE.map(c => { const taken = rs.some((o, k) => k !== i && o.color === c);
+          return `<button type="button" class="sw ${c === r.color ? 'on' : ''} ${taken ? 'used' : ''}" ${taken ? 'disabled' : ''} data-re="col" data-i="${i}" data-c="${c}" style="background:${c}" aria-label="Colour"></button>`; }).join('')}</div>
+      </div>`).join('')}
+      <p class="muted small">Not in a ring: ${free.length ? esc(free.map(c => CATS[c].label).join(', ')) : 'none'}. Points per week; the day goal is a seventh of it and the month goal scales with the month. Closing a day ring earns +${DAY_RING_BONUS} bonus pts.</p>
     </div>`;
-    s.querySelectorAll('[data-rg]').forEach(b => b.onclick = () => {
-      const i = Number(b.dataset.i), k = b.dataset.rg;
-      if (k === 'dec') goals[i].goal = Math.max(5, goals[i].goal - 5);
-      else if (k === 'inc') goals[i].goal = Math.min(500, goals[i].goal + 5);
-      else if (k === 'tog') goals[i].on = !goals[i].on;
-      else if (k === 'save') { closeSheet(); upsertItem({ ...prefs(), ringGoals: [...goals, ...(prefs().ringGoals || []).filter(r => !goals.some(g => g.cat === r.cat))] }); toast('Goals saved'); return; }
+    s.querySelectorAll('.re-name').forEach(inp => inp.oninput = () => { rs[+inp.dataset.i].name = inp.value; });
+    s.querySelectorAll('[data-re]').forEach(b => b.onclick = () => {
+      const i = Number(b.dataset.i), k = b.dataset.re, r = rs[i];
+      if (k === 'dec') r.goal = Math.max(5, r.goal - 5);
+      else if (k === 'inc') r.goal = Math.min(500, r.goal + 5);
+      else if (k === 'icon') r.icon = RING_ICONS[(RING_ICONS.indexOf(r.icon) + 1) % RING_ICONS.length];
+      else if (k === 'rm') r.cats = r.cats.filter(c => c !== b.dataset.c);
+      else if (k === 'add') st.adding = st.adding === i ? null : i;
+      else if (k === 'pick') { r.cats.push(b.dataset.c); st.adding = null; }
+      else if (k === 'col') r.color = b.dataset.c;
+      else if (k === 'save') {
+        if (new Set(rs.map(x => x.color)).size < rs.length) { toast('Each ring needs its own colour'); return; }
+        rs.forEach((x, n) => { x.name = (x.name || '').trim() || DEFAULT_RINGS[n]?.name || 'Ring'; });
+        closeSheet(); upsertItem({ ...prefs(), rings: rs.map(({ id, name, icon, color, cats, goal }) => ({ id, name, icon, color, cats, goal })) }); toast('Rings saved'); return;
+      }
       draw();
     });
   };
@@ -790,7 +845,7 @@ function confirmSheet(title, body, okLabel, onOk, danger = true) {
 }
 function openCatEditor(id) {
   const ex = id ? customCats().find(c => c.id === id) : null;
-  const st = ex ? { ...ex, places: [...(ex.places || [])] } : { label: '', icon: CAT_EMOJIS[0], color: CAT_COLORS[6], goal: 40, places: ['home'] };
+  const st = ex ? { ...ex, places: [...(ex.places || [])], ring: ringOfCat(ex.id)?.id || '' } : { label: '', icon: CAT_EMOJIS[0], color: CAT_COLORS[6], goal: 40, places: ['home'], ring: '' };
   const s = $('#sheet');
   // v1.28.1: "Select custom…" — type 1–2 emoji. Typing only updates the preview and counter (no redraw),
   // so the iPhone keyboard stays up.
@@ -828,10 +883,10 @@ function openCatEditor(id) {
       <div class="label">Emoji</div>
       <div class="emo-wrap"><div class="emo-grid">${CAT_EMOJIS.map(e => `<button type="button" class="${e === st.icon ? 'on' : ''}" data-emo="${e}">${e}</button>`).join('')}</div>
         <button type="button" class="emo-custom ${CAT_EMOJIS.includes(st.icon) ? '' : 'on'}" data-custom>${CAT_EMOJIS.includes(st.icon) ? 'Select custom…' : `Custom: ${esc(st.icon)} · Change`}</button></div>
-      <div class="label">Ring colour</div>
+      <div class="label">Colour</div>
       <div class="swatches">${CAT_COLORS.map(c => `<button type="button" class="${c === st.color ? 'on' : ''}" data-col="${c}" style="background:${c}" aria-label="Colour"></button>`).join('')}</div>
-      <div class="label">Weekly goal</div>
-      <div class="chips">${CAT_GOALS.map(([v, l]) => `<button type="button" class="pill ${Number(st.goal) === v ? 'on' : ''}" data-goal="${v}">${l}</button>`).join('')}</div>
+      <div class="label">Counts toward</div>
+      <div class="chips">${[...ringDefs().map(r => [r.id, `${r.icon} ${r.name}`]), ['', 'No ring']].map(([v, l]) => `<button type="button" class="pill ${st.ring === v ? 'on' : ''}" data-ring="${v}">${esc(l)}</button>`).join('')}</div>
       <div class="label">Where can you do it?</div>
       <div class="chips">${PLACE_CHIPS.map(([v, l]) => `<button type="button" class="pill ${st.places.includes(v) ? 'on' : ''}" data-place="${v}">${l}</button>`).join('')}</div>
       ${ex ? '<button type="button" class="danger" data-delcat>Delete category</button>' : ''}
@@ -842,7 +897,7 @@ function openCatEditor(id) {
     f.querySelectorAll('[data-emo]').forEach(b => b.onclick = () => { keep(); st.icon = b.dataset.emo; draw(); });
     f.querySelector('[data-custom]').onclick = () => { keep(); openCustomEmoji(); };
     f.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { keep(); st.color = b.dataset.col; draw(); });
-    f.querySelectorAll('[data-goal]').forEach(b => b.onclick = () => { keep(); st.goal = Number(b.dataset.goal); draw(); });
+    f.querySelectorAll('[data-ring]').forEach(b => b.onclick = () => { keep(); st.ring = b.dataset.ring; draw(); });
     f.querySelectorAll('[data-place]').forEach(b => b.onclick = () => { keep(); const v = b.dataset.place; st.places = st.places.includes(v) ? st.places.filter(x => x !== v) : [...st.places, v]; draw(); });
     f.querySelector('[data-delcat]')?.addEventListener('click', () => deleteCategory(ex.id));
     f.onsubmit = e => {
@@ -850,7 +905,7 @@ function openCatEditor(id) {
       const def = { id: ex ? ex.id : 'c_' + uid().slice(0, 8), label, icon: st.icon, color: st.color, goal: st.goal, places: st.places };
       const raw = catPrefsRaw(), custom = (raw.custom || []).filter(c => c.id !== def.id).concat(def);
       const p = { ...prefs(), catPrefs: { ...raw, custom, order: ex ? (raw.order || []) : [...allMyCats().map(([k]) => k), def.id] } };
-      p.ringGoals = [...(p.ringGoals || []).filter(r => r.cat !== def.id), { cat: def.id, goal: Math.max(5, def.goal || 30), on: def.goal > 0 }];
+      p.rings = ringDefs().map(r => ({ id: r.id, name: r.name, icon: r.icon, color: r.color, goal: r.goal, cats: [...r.cats.filter(c => c !== def.id), ...(r.id === st.ring ? [def.id] : [])] }));   // v1.31.4
       closeSheet(); upsertItem(p); toast(ex ? 'Category saved' : `Added ${def.icon} ${def.label}`);
     };
   };
@@ -871,29 +926,29 @@ function deleteCategory(id) {
 
 // ── Activity page ──────────────────────────────────────────────────────────────
 // ── Category page in Activity (v1.27.7): one category's ring, stats and open tasks (read-only) ──
-function viewCatPage(cat) {
-  const kind = ui.catSpan === 'month' ? 'month' : 'week', t = today(), c = CATS[cat];
-  const wk = ringStats('week').find(r => r.cat === cat), mo = ringStats('month').find(r => r.cat === cat), cur = kind === 'month' ? mo : wk;
+function viewCatPage(rid) {   // v1.31.4: a ring's page (its categories together)
+  const kind = ui.catSpan === 'month' ? 'month' : 'week', t = today(), ring = ringById(rid), c = { icon: ring.icon, label: ring.name };
+  const wk = ringStats('week').find(r => r.id === rid), mo = ringStats('month').find(r => r.id === rid), cur = kind === 'month' ? mo : wk;
   const pct = Math.round(100 * cur.pts / cur.goalSpan), left = cur.left;
-  const pill = !cur.on ? '<span class="rpill">No goal set</span>' : cur.status === 'behind' ? '<span class="rpill rp-behind">A little behind</span>' : statusPill(cur, kind);
+  const pill = cur.status === 'behind' ? '<span class="rpill rp-behind">A little behind</span>' : statusPill(cur, kind);
   let h = `<button class="link back" data-act="catpage-back">‹ Activity</button>
     <div class="card cp-head">${ringsSVG([cur], 76, 11, 0)}<div><h2>${c.icon} ${esc(c.label)}</h2>
-      <p class="muted small">${pct}% of this ${kind}'s goal · ${left ? `${left} day${left === 1 ? '' : 's'} left` : 'last day'}</p>${pill}</div></div>
+      <p class="muted small">${esc(ring.cats.map(k => CATS[k].label).join(' · ') || 'No categories')}</p><p class="muted small">${pct}% of this ${kind}'s goal · ${left ? `${left} day${left === 1 ? '' : 's'} left` : 'last day'}</p>${pill}</div></div>
     <div class="seg3 seg2" role="tablist">${['week', 'month'].map(k => `<button class="${k === kind ? 'on' : ''}" data-act="catspan" data-v="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
     <div class="stat-row"><div class="stat"><b>${wk.pts} / ${wk.goalSpan}</b><span>pts this week</span></div><div class="stat"><b>${mo.pts}</b><span>pts this month</span></div><div class="stat"><b>🔥 ${wk.streak}</b><span>week streak</span></div></div>`;
-  const pbd = catPointsByDay(), ptsOn = d => d <= t ? ((pbd[d] || {})[cat] || 0) : null;
+  const pbd = catPointsByDay(), ptsOn = d => d <= t ? ring.cats.reduce((a, k) => a + ((pbd[d] || {})[k] || 0), 0) : null;
   let bars;
   if (kind === 'week') { const st = weekStartOf(t); bars = [...Array(7)].map((_, i) => { const d = addDays(st, i); return { v: ptsOn(d), l: parseD(d).toLocaleDateString(undefined, { weekday: 'narrow' }), now: d === t }; }); }
   else { const sp = spanOf('month', t); bars = []; for (let d = weekStartOf(sp.start), n = 1; d <= sp.end; d = addDays(d, 7), n++) { let v = 0; for (let k = 0; k < 7; k++) { const x = addDays(d, k); if (x >= sp.start && x <= sp.end) v += ptsOn(x) || 0; } bars.push({ v: d <= t ? v : null, l: 'W' + n, now: t >= d && t < addDays(d, 7) }); } }
   const max = Math.max(1, ...bars.map(b => b.v || 0));
-  h += `<div class="card cp-chart">${bars.map(b => `<div class="cpc"><span class="cpv">${b.v || ''}</span><i style="height:${b.v ? Math.max(6, 70 * b.v / max) : 2}px;background:${b.v ? ringColor(cat) : 'var(--line)'}"></i><span class="${b.now ? 'now' : ''}">${b.l}</span></div>`).join('')}</div>`;
-  const open = items.filter(i => i.cat === cat && isOpen(i) && !hiddenNow(i) && !i.deleted && !othersShared(i)).sort(cmp);
+  h += `<div class="card cp-chart">${bars.map(b => `<div class="cpc"><span class="cpv">${b.v || ''}</span><i style="height:${b.v ? Math.max(6, 70 * b.v / max) : 2}px;background:${b.v ? ring.color : 'var(--line)'}"></i><span class="${b.now ? 'now' : ''}">${b.l}</span></div>`).join('')}</div>`;
+  const open = items.filter(i => ring.cats.includes(i.cat) && isOpen(i) && !hiddenNow(i) && !i.deleted && !othersShared(i)).sort(cmp);
   h += `<div class="sec-h"><span>Open ${esc(c.label)} tasks</span><span class="sec-count">${open.length}</span></div>`;
-  h += open.length ? `<div class="list">${open.slice(0, 20).map(i => row(i, { readonly: true })).join('')}</div>${open.length > 20 ? `<p class="muted small center">+ ${open.length - 20} more</p>` : ''}` : `<p class="empty small-empty">Nothing open 🎉</p>`;
-  return h + `<button class="primary open-cat" data-tab="${cat}">Open ${esc(c.label)} ›</button>`;
+  h += open.length ? `<div class="list">${open.slice(0, 20).map(i => row(i, { readonly: true, showCat: ring.cats.length > 1 })).join('')}</div>${open.length > 20 ? `<p class="muted small center">+ ${open.length - 20} more</p>` : ''}` : `<p class="empty small-empty">Nothing open 🎉</p>`;
+  return h + (ring.cats.length === 1 ? `<button class="primary open-cat" data-tab="${ring.cats[0]}">Open ${esc(CATS[ring.cats[0]].label)} ›</button>` : '');
 }
 function viewScore() {
-  if (ui.catPage) { if (CATS[ui.catPage]) return viewCatPage(ui.catPage); ui.catPage = null; }
+  if (ui.catPage) { if (ringById(ui.catPage)) return viewCatPage(ui.catPage); ui.catPage = null; }
   const s = scoreStats(), t = today(), pct = Math.max(0, Math.min(100, Math.round(100 * s.today / s.goal)));
   const RR = 52, C = 2 * Math.PI * RR;
   let h = viewRings() + `<div class="sec-h"><span>Daily score</span></div><div class="score-hero card">
@@ -1045,21 +1100,23 @@ function shoppingListsSection(kind = 'shopping') {
   else if (hidden > 0) h += `<button class="link alert-more" data-act="togglelists">Show all ${sorted.length}${completed ? ` · ${completed} completed` : ''}</button>`;
   return h;
 }
-function listCard(l) {
+function listCard(l, { pinned = false } = {}) {
   const { done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
   const stores = listKind(l) === 'shopping' ? (l.stores || []).join(' · ') : '';
   const others = l.shared ? (l.members || []).filter(m => m.user_id !== user?.id) : [];
   const who = l.shared ? `<div class="lc-stores lc-who"><span class="faces">${(l.members || []).map(face).join('')}</span>${others.length ? `Shared with ${esc(others.map(memberFirst).join(', '))}` : 'Shared'}</div>` : '';
-  return `<button class="list-card" data-act="openlist" data-id="${l.id}">
-    <div class="lc-top"><b>${esc(l.name)}</b><span class="lc-count">${done}/${total}</span></div>
-    ${stores ? `<div class="lc-stores">${esc(stores)}</div>` : ''}${who}
-    <div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div></button>`;
+  const home = listHome(l) || 'general', on = (prefs().pinnedListIds || []).includes(l.id);
+  // v1.31.3: on Pinned the card shows its category; everywhere a ☆ pins / unpins it (the card itself opens the list)
+  return `<div class="list-card ${pinned ? 'sw-item' : ''}" role="button" tabindex="0" data-act="openlist" data-id="${l.id}">
+    <div class="lc-top"><b>${pinned && CATS[home] ? `${CATS[home].ic} ` : ''}${esc(l.name)}</b><span class="lc-count">${done}/${total}</span>${pinned ? '' : `<button class="lc-star ${on ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${on ? 'Unpin list' : 'Pin list'}">${on ? '★' : '☆'}</button>`}</div>
+    ${pinned && CATS[home] ? `<div class="lc-stores">${esc(CATS[home].label)}</div>` : ''}${stores ? `<div class="lc-stores">${esc(stores)}</div>` : ''}${who}
+    <div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div></div>`;
 }
 function listDetailView(l) {
   const { its, done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
   const kind = listKind(l), home = listHome(l) || 'general';
   let h = `<button class="link back" data-act="backlist">‹ ${CATS[home].label}</button>
-    <div class="list-detail-h"><h2>${esc(l.name)}</h2><button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="Edit list">⋯</button></div>
+    <div class="list-detail-h"><h2>${esc(l.name)}</h2>${(on => `<button class="icon-btn star-btn ld-star ${on ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${on ? 'Unpin list' : 'Pin list'}">${on ? '★' : '☆'}</button>`)((prefs().pinnedListIds || []).includes(l.id))}<button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="Edit list">⋯</button></div>
     ${(l.stores || []).length ? `<div class="lc-stores">${esc((l.stores || []).join(' · '))}</div>` : ''}
     <div class="summary"><div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div><span>${done} of ${total} checked off${pct >= 100 && total ? ' · all done 🎉' : ''}</span></div>
     <div class="sec-h"><span>Items</span><button class="link" data-act="addtolist" data-id="${l.id}">+ Add items</button></div>`;
@@ -1188,7 +1245,7 @@ function recommend(i, behind, place) {
   else if (du === null && i.cat !== 'daily') s += 12;   // v1.30.4: no deadline ≈ due in a few days
   if (mineShared(i)) { s += 35; why.push(['me', 'Assigned to you']); }
   const dr = dueReason(i); if (dr) why.push(dr);
-  if (behind?.has(i.cat)) { s += 12; why.push(['cu', `Catch up · ${CATS[i.cat].label}`]); }
+  if (behind?.has(i.cat)) { s += 12; why.push(['cu', `Catch up · ${behind.get(i.cat)}`]); }
   s += ({ high: 30, medium: 15, low: 5 })[i.priority] || 0;
   if (i.priority === 'high') why.push(['hp', 'High priority']);
   if (i.cat === 'daily') s += 18;
@@ -1229,14 +1286,14 @@ function ringsHome(st) {
   const left = diffDays(today(), spanOf('week', today()).end);
   return `<button class="ring-compact" data-tab="score" aria-label="Open Activity">${ringsSVG(big, 52, 6, 1.5)}
     <div class="rc-txt"><b>This week · ${left ? `${left} day${left === 1 ? '' : 's'} left` : 'last day'}</b>
-    <div class="rc-dots">${big.map(r => `<span><i style="background:${r.color}"></i>${esc(CATS[r.cat].label)}${r.status === 'done' ? ' ✓' : ''}</span>`).join('')}</div></div><span class="chev">›</span></button>`;
+    <div class="rc-dots">${big.map(r => `<span><i style="background:${r.color}"></i>${esc(r.name)}${r.status === 'done' ? ' ✓' : ''}</span>`).join('')}</div></div><span class="chev">›</span></button>`;
 }
 // Catch up: up to 3 categories behind on this week's goal (gentle, no points)
 function catchUp(st) {
   const b = st.filter(r => r.on && r.status === 'behind').sort((x, y) => x.pts / x.goalSpan - y.pts / y.goalSpan).slice(0, 3);
   if (!b.length) return '';
-  return `<div class="catchup"><div class="cu-h">Catch up</div>${b.map(r => `<button class="cu-row" data-act="catpage" data-cat="${r.cat}">${ringsSVG([r], 28, 4.5, 0)}
-    <span class="cu-n">${CATS[r.cat].icon} ${esc(CATS[r.cat].label)}</span><span class="cu-m">${Math.round(100 * r.pts / r.goalSpan)}% this week · ${r.left ? `${r.left} day${r.left === 1 ? '' : 's'} left` : 'last day'}</span><span class="chev">›</span></button>`).join('')}</div>`;
+  return `<div class="catchup"><div class="cu-h">Catch up</div>${b.map(r => `<button class="cu-row" data-act="catpage" data-cat="${r.id}">${ringsSVG([r], 28, 4.5, 0)}
+    <span class="cu-n">${r.icon} ${esc(r.name)}</span><span class="cu-m">${Math.round(100 * r.pts / r.goalSpan)}% this week · ${r.left ? `${r.left} day${r.left === 1 ? '' : 's'} left` : 'last day'}</span><span class="chev">›</span></button>`).join('')}</div>`;
 }
 function placePill() {
   const c = CONTEXTS.find(x => x.id === ui.where) || CONTEXTS[0];
@@ -1280,7 +1337,7 @@ function recSection(title, list, key) {
 }
 function viewNow() {
   let st = []; try { st = ringStats('week'); } catch {}
-  const behind = new Set(st.filter(r => r.on && r.status === 'behind').map(r => r.cat));
+  const behind = new Map(st.filter(r => r.status === 'behind').flatMap(r => r.cats.map(c => [c, r.name])));   // v1.31.4: category → its ring
   const where = ui.where, c = CONTEXTS.find(x => x.id === where) || CONTEXTS[0];
   if (meta.notNow) { const t = today(); for (const k in meta.notNow) if (meta.notNow[k] !== t) delete meta.notNow[k]; }
   let h = placePill() + placePrompt() + ringsHome(st) + alertArea();
@@ -2425,6 +2482,7 @@ document.addEventListener('click', async e => {
   else if (act === 'menu') { ui.drawer = true; render(); }
   else if (act === 'pin') { const it = byId(a.closest('.item').dataset.id); upsertItem({ ...it, pinned: !it.pinned }); }
   else if (act === 'pinlist') togglePinList(ui.tab);
+  else if (act === 'pinlistid') togglePinListId(a.dataset.id);
   else if (act === 'setup') { ui.tab = 'settings'; render(); window.scrollTo(0, 0); }
   else if (act === 'cleardemo') { clearDemo(); meta.demoCleared = true; persist(); render(); toast('Demo tasks cleared — tap + to add your own'); }
   else if (act === 'hidebanner') { ui.bannerHidden = true; render(); }
@@ -2593,7 +2651,7 @@ function goBack() {
 }
 let gest = null;
 const GEST_EDGE = 24, GEST_BACK = 70;
-const gestBlocked = t => window.innerWidth >= 900 || !$('#sheet').classList.contains('hidden') || reorder || refreshing
+const gestBlocked = t => window.innerWidth >= 900 || swOpen || swipe?.active || !$('#sheet').classList.contains('hidden') || reorder || refreshing
   || t.closest('input, textarea, select, .wn-shots, .ring-week, .wheel, .drag-handle');
 document.addEventListener('touchstart', e => {
   gest = null; if (e.touches.length !== 1 || gestBlocked(e.target)) return;
@@ -2629,39 +2687,61 @@ function gestEnd() {
 document.addEventListener('touchend', gestEnd);
 document.addEventListener('touchcancel', () => { if (gest?.active) { gest.dx = 0; gestEnd(); } gest = null; });
 
-// ── Swipe left to delete (touch or mouse) ───────────────────────────────────
-let swipe = null, suppressClick = false;
-const SWIPE_DELETE = 90;
+// ── Swipe left (touch or mouse) — v1.31.2 red pill ─────────────────────────
+// Short swipe: the row stays open with a red pill (tap it to act, tap anywhere else to close).
+// Long swipe (past ~55% of the row): acts straight away. On Pinned the action is "unpin"; elsewhere "delete".
+let swipe = null, suppressClick = false, swOpen = null;
+const SW_OPEN = 100, SW_MIN = 60;
+const swItemOf = t => t.closest('.swipe > .sw-item, .swipe > .item');
+function closeSwipe(anim = true) {
+  if (!swOpen) return; const el = swOpen.el; swOpen = null;
+  el.style.transition = anim ? '' : 'none'; el.style.transform = '';
+  const w = el.parentElement; setTimeout(() => w.classList.remove('swiping', 'open'), 200);
+}
+function swipeAct(wrap) {
+  const id = wrap.dataset.id, kind = wrap.dataset.kind || 'task', mode = wrap.dataset.swipe || 'delete';
+  const el = wrap.querySelector(':scope > .sw-item, :scope > .item');
+  swOpen = null; el.style.transform = 'translateX(-110%)';
+  wrap.style.height = wrap.offsetHeight + 'px'; requestAnimationFrame(() => wrap.classList.add('collapsing'));
+  setTimeout(() => mode === 'unpin' ? unpinThing(kind, id) : removeItem(id), 220);
+}
+function unpinThing(kind, id) {
+  const before = JSON.parse(JSON.stringify(prefs()));
+  if (kind === 'task') { const it = byId(id); if (!it) return; upsertItem({ ...it, pinned: false }); toast(`Unpinned ${it.title}`, () => upsertItem({ ...byId(id), pinned: true })); return; }
+  const p = { ...prefs() }, label = kind === 'cat' ? CATS[id]?.label : listById(id)?.name;
+  if (kind === 'cat') p.pinnedLists = (p.pinnedLists || []).filter(k => k !== id); else p.pinnedListIds = (p.pinnedListIds || []).filter(k => k !== id);
+  upsertItem(p); toast(`Unpinned ${label || ''}`, () => upsertItem({ ...prefs(), pinnedLists: before.pinnedLists, pinnedListIds: before.pinnedListIds }));
+}
 document.addEventListener('pointerdown', e => {
-  const el = e.target.closest('.swipe .item'); if (!el || e.button > 0 || el.closest('.ro')) return;
-  swipe = { el, id: el.dataset.id, x: e.clientX, y: e.clientY, dx: 0, active: false };
+  if (swOpen && !e.target.closest('[data-swipe-go]')) { closeSwipe(); swOpen = null; suppressClick = true; setTimeout(() => suppressClick = false, 300); return; }
+  const el = swItemOf(e.target); if (!el || e.button > 0 || el.parentElement.classList.contains('ro') || ui.reorderMode && el.closest('.reorder-on')) return;
+  swipe = { el, x: e.clientX, y: e.clientY, dx: 0, base: swOpen?.el === el ? -SW_OPEN : 0, active: false };
 });
 document.addEventListener('pointermove', e => {
   if (!swipe) return;
   const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
   if (!swipe.active) {
     if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; } // vertical scroll
-    if (dx < -10 && Math.abs(dx) > Math.abs(dy)) { swipe.active = true; swipe.el.classList.add('dragging'); swipe.el.parentElement.classList.add('swiping'); }
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) && (dx < 0 || swipe.base)) { swipe.active = true; swipe.el.style.transition = 'none'; swipe.el.parentElement.classList.add('swiping'); }
     else return;
   }
-  swipe.dx = Math.min(0, dx);
+  swipe.dx = Math.min(0, swipe.base + dx);
   swipe.el.style.transform = `translateX(${swipe.dx}px)`;
-  swipe.el.parentElement.classList.toggle('armed', swipe.dx < -SWIPE_DELETE);
+  swipe.el.parentElement.classList.toggle('armed', -swipe.dx > swipe.el.offsetWidth * 0.55);
 });
 const endSwipe = () => {
   if (!swipe) return; const s = swipe; swipe = null;
   if (!s.active) return;
   suppressClick = true; setTimeout(() => suppressClick = false, 300);
-  s.el.classList.remove('dragging');
-  if (s.dx < -SWIPE_DELETE) {
-    s.el.style.transform = 'translateX(-110%)';
-    const wrap = s.el.parentElement; wrap.style.height = wrap.offsetHeight + 'px';
-    requestAnimationFrame(() => wrap.classList.add('collapsing'));
-    setTimeout(() => removeItem(s.id), 220);
-  } else { s.el.style.transform = ''; const w = s.el.parentElement; w.classList.remove('armed'); setTimeout(() => w.classList.remove('swiping'), 200); }
+  const w = s.el.parentElement; s.el.style.transition = ''; w.classList.remove('armed');
+  if (-s.dx > s.el.offsetWidth * 0.55) swipeAct(w);
+  else if (-s.dx > SW_MIN) { if (swOpen && swOpen.el !== s.el) closeSwipe(); s.el.style.transform = `translateX(${-SW_OPEN}px)`; w.classList.add('open'); swOpen = { el: s.el }; }
+  else { s.el.style.transform = ''; if (swOpen?.el === s.el) swOpen = null; setTimeout(() => w.classList.remove('swiping', 'open'), 200); }
 };
 document.addEventListener('pointerup', endSwipe);
 document.addEventListener('pointercancel', endSwipe);
+document.addEventListener('click', e => { const go = e.target.closest('[data-swipe-go]'); if (!go) return; e.preventDefault(); e.stopPropagation(); swipeAct(go.closest('.swipe')); }, true);
+document.addEventListener('scroll', () => { if (swOpen) closeSwipe(); }, { passive: true });
 
 // ── Reorder pinned tasks via a drag handle (tap "Reorder" to show handles) ──
 // Long-press was unreliable on iOS (it triggers text selection / the callout
@@ -2714,7 +2794,7 @@ function reorderEnd() {
     const order = r.cont.dataset.group === 'hidden' ? [...rest.filter(k => !hid.has(k)), ...ids, ...rest.filter(k => hid.has(k))] : [...ids, ...rest];
     saveCatPrefs({ order }, { silent: true }); return;
   }
-  const cur = prefs(), key = r.cont.dataset.reorder === 'lists' ? 'pinnedLists' : 'pinnedOrder';
+  const cur = prefs(), key = ({ lists: 'pinnedLists', plists: 'pinnedListIds' })[r.cont.dataset.reorder] || 'pinnedOrder';
   // persist silently so the in-flight settle animation isn't interrupted by a re-render
   upsertItem({ ...cur, [key]: ids }, { silent: true });
 }

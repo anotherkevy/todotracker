@@ -3,6 +3,30 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.31.0',
+    date: '2026-12-02',
+    highlights: [
+      '4 rings by life area: Home, Lifestyle, Money & admin, Errands',
+      'Pin lists, from the list or the ☆ on its card',
+      'Swipe left for a red pill: unpin on Pinned, delete everywhere else',
+    ],
+    changes: [
+      'Activity now tracks 4 rings, each adding up several categories: Home (Household, General), Lifestyle (Gym, Daily), Money & admin (Finance, Desk) and Errands (Errands, Shopping)',
+      'Edit rings: rename a ring, change its icon and weekly goal, move categories between rings and pick a colour no other ring uses',
+      'Your own categories choose which ring they count toward in Settings → Categories',
+      'Tap a ring to see its week, month, streak and open tasks from all its categories',
+      'Pin a list with the ☆ next to its name or on its card; pinned lists get their own section on Pinned',
+      'Pinned: the pencil lets you reorder categories, lists and tasks (tap Done when finished)',
+      'Swipe left on a row for a red pill: tap it to act, or swipe all the way to act straight away. On Pinned it unpins, everywhere else it deletes (with Undo)',
+    ],
+    shots: [
+      { src: 'whatsnew/1.31.0-rings.jpg', caption: 'Life-area rings' },
+      { src: 'whatsnew/1.31.0-edit.jpg', caption: 'Edit rings' },
+      { src: 'whatsnew/1.31.0-pinned.jpg', caption: 'Pinned lists' },
+      { src: 'whatsnew/1.31.0-swipe.jpg', caption: 'Swipe to unpin' },
+    ],
+  },
+  {
     version: '1.30.0',
     date: '2026-12-02',
     highlights: [
