@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.20.1';
+const APP_VERSION = '1.21.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -514,21 +514,41 @@ function listShareLink(l) {
 }
 function openListShareSheet(list) {
   if (!list) return;
-  const known = knownCollaborators();
-  const memberIds = new Set(list.shared ? (list.members || []).map(m => m.user_id) : []);
-  const invites = list.shared ? (list.invites || []) : [];
-  const s = $('#sheet');
-  s.innerHTML = `<div class="backdrop" data-act="close"></div>
-  <form class="panel" id="listShareForm" data-act="list-share-submit" data-id="${list.id}">
-    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Share “${esc(list.name)}”</b><button class="link strong">${list.shared ? 'Done' : 'Share'}</button></div>
-    <p class="muted small">Everyone added sees and checks off this list together. Open an item to assign it to someone.</p>
-    ${list.shared && list.members.length ? `<div class="label">Members</div><div class="list">${list.members.map(m => `<div class="log-row"><span>${face(m)} ${esc(m.name || m.email)}${m.user_id === user?.id ? ' <i class="muted">(you)</i>' : ''}</span></div>`).join('')}</div>` : ''}
-    ${known.length ? `<div class="label">Share with</div><div class="list">${known.map(c => `<label class="pick-row"><input type="checkbox" name="collab" value="${c.id}" ${memberIds.has(c.id) ? 'checked disabled' : ''}><span>${esc(c.name || c.email)}</span></label>`).join('')}</div>` : (invites.length ? '' : '<p class="muted small">No saved collaborators yet — invite someone by email below.</p>')}
-    <label>Invite by email<input name="email" type="email" placeholder="their@email.com" autocapitalize="off" autocomplete="off"></label>
-    ${invites.length ? `<div class="label">Pending</div><div class="list">${invites.map(i => `<div class="log-row"><span>✉️ ${esc(i.email)}</span><button type="button" class="link" data-act="list-invite-cancel" data-list="${list.id}" data-id="${i.id}">Cancel</button></div>`).join('')}</div>` : ''}
-    ${list.shared ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : ''}
-  </form>`;
-  s.classList.remove('hidden');
+  const state = { sel: new Set(), removing: null, email: '' };
+  const draw = () => {
+    const known = knownCollaborators();
+    const memberIds = new Set(list.shared ? (list.members || []).map(m => m.user_id) : []);
+    const invites = list.shared ? (list.invites || []) : [];
+    const shareable = known.filter(c => !memberIds.has(c.id));
+    const isOwner = !list.shared || list.ownerId === user?.id;
+    const s = $('#sheet');
+    s.innerHTML = `<div class="backdrop" data-act="close"></div>
+    <form class="panel" id="listShareForm">
+      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Share “${esc(list.name)}”</b><button class="link strong">${list.shared ? 'Done' : 'Share'}</button></div>
+      <p class="muted small">Everyone added sees and checks off this list together. Open an item to assign it to someone.</p>
+      ${list.shared && list.members.length ? `<div class="label">Members</div><div class="member-rows">${list.members.map(m => {
+          const me = m.user_id === user?.id, removing = state.removing === m.user_id;
+          return `<div class="member-row"><button type="button" class="member-chip" data-member="${m.user_id}"><span class="av-sm" style="background:${avatarColor(m.name || m.email || m.user_id)}">${esc(initialsOf(m.name || m.email))}</span><span>${esc(m.name || m.email)}${me ? ' <i class="muted">(you)</i>' : ''}</span></button>${removing && !me && isOwner ? `<button type="button" class="danger-sm" data-removemember="${m.user_id}">Remove</button>` : ''}</div>`;
+        }).join('')}</div>` : ''}
+      ${shareable.length ? `<div class="label">Share with</div><div class="avatar-grid">${shareable.map(c => `<button type="button" class="avatar-pick ${state.sel.has(c.id) ? 'on' : ''}" data-sel="${c.id}"><span class="av-big" style="background:${avatarColor(c.name || c.email || c.id)}">${esc(initialsOf(c.name || c.email))}</span><span class="av-name">${esc(memberFirstName(c))}</span></button>`).join('')}</div>` : ''}
+      <label>Invite by email<input name="email" type="email" placeholder="their@email.com" autocapitalize="off" autocomplete="off" value="${esc(state.email)}"></label>
+      ${invites.length ? `<div class="label">Pending</div><div class="list">${invites.map(i => `<div class="log-row"><span>✉️ ${esc(i.email)}</span><button type="button" class="link" data-act="list-invite-cancel" data-list="${list.id}" data-id="${i.id}">Cancel</button></div>`).join('')}</div>` : ''}
+      ${list.shared && isOwner ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : (list.shared ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : '')}
+    </form>`;
+    s.classList.remove('hidden');
+    const f = $('#listShareForm');
+    f.email.oninput = () => { state.email = f.email.value; };
+    f.querySelectorAll('[data-sel]').forEach(btn => btn.onclick = () => { const id = btn.dataset.sel; state.sel.has(id) ? state.sel.delete(id) : state.sel.add(id); state.email = f.email.value; draw(); });
+    f.querySelectorAll('[data-member]').forEach(btn => btn.onclick = () => { const uid = btn.dataset.member; if (uid === user?.id || !isOwner) return; state.removing = state.removing === uid ? null : uid; state.email = f.email.value; draw(); });
+    f.querySelectorAll('[data-removemember]').forEach(btn => btn.onclick = () => removeListMember(list.id, btn.dataset.removemember));
+    f.onsubmit = e => { e.preventDefault(); const email = f.email.value.trim(); closeSheet(); shareList(list, [...state.sel], email ? [email] : []); };
+  };
+  draw();
+}
+async function removeListMember(listId, uid) {
+  const { error } = await sb.from('list_members').delete().eq('list_id', listId).eq('user_id', uid);
+  if (error) { toast('Couldn\'t remove: ' + error.message); return; }
+  await loadSharedLists(); render(); openListShareSheet(listById(listId)); toast('Removed from list');
 }
 function openListSheet(existing) {
   const l = existing, stores = storesInUse();
@@ -554,14 +574,14 @@ function openListSheet(existing) {
   if (!l) setTimeout(() => f.name.focus(), 50);
 }
 function openAddToListSheet(l) {
-  const already = new Set(l.itemIds || []);
-  const pickable = items.filter(i => i.cat === 'shopping' && !i.deleted && isOpen(i) && !already.has(i.id));
+  const inList = new Set(listItemsOf(l).map(i => i.id));
+  const pickable = items.filter(i => i.cat === 'shopping' && !i.deleted && isOpen(i) && !inList.has(i.id) && !(l.shared && i.sl && i.sl !== l.id));
   const s = $('#sheet');
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
   <form class="panel" id="addToList">
     <div class="panel-h"><button type="button" class="link" data-act="close">Done</button><b>Add to ${esc(l.name)}</b><span></span></div>
     <label>New item<div class="quick-add-row"><input name="newitem" placeholder="e.g. Paper towels" autocomplete="off" enterkeyhint="done"><button type="submit" class="add">Add</button></div></label>
-    ${pickable.length ? `<div class="label">Or add existing to-dos</div><div class="list">${pickable.map(i => `<label class="pick-row"><input type="checkbox" data-pick="${i.id}"><span>${esc(i.title)}${i.store ? ` <i class="muted">· ${esc(i.store)}</i>` : ''}</span></label>`).join('')}</div>` : '<p class="muted small">No other open to-dos to add.</p>'}
+    ${pickable.length ? `<div class="label">Existing todos</div><div class="list">${pickable.map(i => `<div class="pick-row"><span>${esc(i.title)}${i.store ? ` <i class="muted">· ${esc(i.store)}</i>` : ''}</span><button type="button" class="pick-add" data-add="${i.id}" aria-label="Add">+</button></div>`).join('')}</div>` : ''}
   </form>`;
   s.classList.remove('hidden');
   const f = $('#addToList');
@@ -573,9 +593,9 @@ function openAddToListSheet(l) {
     if (existing && l.shared && existing.sl && existing.sl !== l.id) existing = null;  // can't live in two shared lists
     if (existing) addListItem(l.id, existing.id);
     else { const it = newItem('shopping', t, { store: (l.stores || [])[0] || 'Groceries' }); upsertItem(it, { silent: true }); addListItem(l.id, it.id); }
-    f.newitem.value = ''; render(); setTimeout(() => $('#addToList [name=newitem]')?.focus(), 0);
+    f.newitem.value = ''; render(); openAddToListSheet(listById(l.id)); setTimeout(() => $('#addToList [name=newitem]')?.focus(), 0);
   };
-  f.addEventListener('change', e => { const id = e.target.dataset?.pick; if (id && e.target.checked) { addListItem(l.id, id); render(); } });
+  f.querySelectorAll('[data-add]').forEach(btn => btn.onclick = () => { addListItem(l.id, btn.dataset.add); render(); openAddToListSheet(listById(l.id)); });
 }
 
 
@@ -1194,6 +1214,9 @@ function shareCard() {
   const who = others.length ? `Shared with ${others.map(memberFirst).join(', ')}` : `Invite sent to ${hh.invites[0].email}`;
   return `<button class="share-link" data-act="share"><span class="faces">${[...hh.members].map(m => face(m)).join('')}</span>${esc(who)} · <u>Manage</u></button>`;
 }
+function avatarColor(seed) { let h = 0; for (const ch of String(seed || '').toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return AVATAR_COLORS[h % AVATAR_COLORS.length]; }
+function initialsOf(s) { const w = String(s || '').replace(/@.*/, '').trim().split(/\s+/).filter(Boolean); return (((w[0] || '')[0] || '') + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase() || '?'; }
+const memberFirstName = c => (c.name || c.email || '').split(/[\s@]/)[0] || '?';
 function face(m) {
   const n = memberFirst(m) || '?'; let h = 0; for (const ch of (m.name || m.email || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return `<i class="face" style="background:${AVATAR_COLORS[h % AVATAR_COLORS.length]}" title="${esc(m.name || m.email || '')}">${esc(n[0].toUpperCase())}</i>`;
@@ -1446,7 +1469,6 @@ document.addEventListener('click', async e => {
 document.addEventListener('submit', async e => {
   const f = e.target; e.preventDefault();
   if (f.dataset.act === 'invite') { await inviteMember(f.email.value); return; }
-  if (f.dataset.act === 'list-share-submit') { const list = listById(f.dataset.id); const addIds = [...f.querySelectorAll('input[name=collab]:checked:not(:disabled)')].map(x => x.value); const email = f.email.value.trim(); closeSheet(); if (list) shareList(list, addIds, email ? [email] : []); return; }
   if (f.dataset.act === 'savename') { await saveName(f.elements.namedItem('name').value); return; }
   if (f.dataset.act === 'savecfg') {
     meta.sbUrl = f.url.value.trim(); meta.sbKey = f.key.value.trim(); persist(); await initSync(); render();

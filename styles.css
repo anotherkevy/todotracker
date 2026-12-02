@@ -431,9 +431,24 @@ html, body { overscroll-behavior-y: none; }
 .chip.in-list { background: var(--bg); color: var(--muted); }
 .rm-list { flex: none; border: 0; background: none; color: var(--muted); font-size: 16px; padding: 2px 2px 0 6px; opacity: .6; }
 .rm-list:active { opacity: 1; }
-.pick-row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: .5px solid var(--line); color: var(--text); font-weight: 400; }
+.pick-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: .5px solid var(--line); color: var(--text); font-weight: 400; }
 .pick-row:last-child { border-bottom: 0; }
-.pick-row input { width: 20px; height: 20px; }
+.pick-add { flex: none; border: 0; background: var(--accent); color: #fff; width: 30px; height: 30px; border-radius: 50%; font-size: 20px; line-height: 1; display: grid; place-items: center; padding-bottom: 2px; }
+.pick-add:active { transform: scale(.9); }
 .quick-add-row { display: flex; gap: 8px; }
 .quick-add-row input { flex: 1; min-width: 0; }
 .quick-add-row .add { border: 0; border-radius: 10px; padding: 0 16px; background: var(--accent); color: #fff; font-weight: 600; }
+
+/* v1.21: share-with avatars + member menu */
+.avatar-grid { display: flex; flex-wrap: wrap; gap: 14px; justify-content: flex-start; padding: 6px 2px 2px; }
+.avatar-pick { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 5px; width: 60px; }
+.av-big { position: relative; width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 18px; transition: box-shadow .12s; }
+.avatar-pick.on .av-big { box-shadow: 0 0 0 2.5px var(--bg), 0 0 0 5px var(--accent); }
+.avatar-pick.on .av-big::after { content: '✓'; position: absolute; right: -3px; bottom: -3px; width: 19px; height: 19px; border-radius: 50%; background: var(--ok); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 0 0 2.5px var(--bg); }
+.av-name { font-size: 12px; color: var(--muted); max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member-rows { display: flex; flex-direction: column; }
+.member-row { display: flex; align-items: center; gap: 8px; border-bottom: .5px solid var(--line); }
+.member-row:last-child { border-bottom: 0; }
+.member-chip { flex: 1; border: 0; background: none; display: flex; align-items: center; gap: 10px; padding: 10px 2px; font-size: 15px; color: var(--text); text-align: left; }
+.av-sm { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 12px; }
+.danger-sm { flex: none; border: 0; background: color-mix(in srgb, var(--bad) 13%, transparent); color: var(--bad); border-radius: 8px; padding: 7px 13px; font-size: 14px; font-weight: 600; margin-right: 2px; }
