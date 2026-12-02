@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.20.0';
+const APP_VERSION = '1.20.1';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -567,8 +567,12 @@ function openAddToListSheet(l) {
   const f = $('#addToList');
   f.onsubmit = e => {
     e.preventDefault(); const t = f.newitem.value.trim(); if (!t) return;
-    const store = (l.stores || [])[0] || 'Groceries';
-    const it = newItem('shopping', t, { store }); upsertItem(it, { silent: true }); addListItem(l.id, it.id);
+    const norm = s => s.trim().toLowerCase().replace(/s$/, '');
+    // reuse an existing open to-do of the same name so the item links across lists (check once = checked everywhere)
+    let existing = items.find(i => i.cat === 'shopping' && !i.deleted && isOpen(i) && norm(i.title) === norm(t));
+    if (existing && l.shared && existing.sl && existing.sl !== l.id) existing = null;  // can't live in two shared lists
+    if (existing) addListItem(l.id, existing.id);
+    else { const it = newItem('shopping', t, { store: (l.stores || [])[0] || 'Groceries' }); upsertItem(it, { silent: true }); addListItem(l.id, it.id); }
     f.newitem.value = ''; render(); setTimeout(() => $('#addToList [name=newitem]')?.focus(), 0);
   };
   f.addEventListener('change', e => { const id = e.target.dataset?.pick; if (id && e.target.checked) { addListItem(l.id, id); render(); } });
