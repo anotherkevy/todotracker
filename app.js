@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.39.0';
+const APP_VERSION = '1.40.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -475,8 +475,8 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   const tail = readonly ? '' : rec ? `<button class="notnow" data-act="notnow">Not now</button>` : reorder
     ? `<span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`
     : inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>`
-    : `<button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Unpin' : 'Pin'}">${it.pinned ? '★' : '☆'}</button>`;
-  return `<div class="swipe ${reorder ? 'reorder-item' : ''} ${readonly ? 'ro' : ''}" data-id="${it.id}" ${unpin ? 'data-swipe="unpin" data-kind="task"' : ''}>${readonly ? '' : swipeBg(unpin ? 'Unpin' : 'Delete')}<div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
+    : `<button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Remove from Favorites' : 'Add to Favorites'}">${it.pinned ? '★' : '☆'}</button>`;
+  return `<div class="swipe ${reorder ? 'reorder-item' : ''} ${readonly ? 'ro' : ''}" data-id="${it.id}" ${unpin ? 'data-swipe="unpin" data-kind="task"' : ''}>${readonly ? '' : swipeBg(unpin ? 'Remove from Favorites' : 'Delete')}<div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
     ${readonly ? '<span class="ro-dot"></span>' : `<button class="check" data-act="toggle" aria-label="${open ? 'Complete' : 'Undo'}">${open ? '' : '✓'}</button>`}
     <div class="body" ${readonly ? '' : 'data-act="edit"'}>
       <div class="t">${esc(it.title)}</div>
@@ -501,7 +501,7 @@ const storesInUse = () => {
 if (meta.where === 'remote') meta.where = 'desk';   // v1.27.3: Remote became "At my desk"
 const ui = { tab: meta.tab || 'now', where: CONTEXTS.some(c => c.id === meta.where) ? meta.where : 'all', showDone: {}, drawer: false, openList: null, listsExpanded: false };
 const SCHED_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`;
-const TABS = () => [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Pinned'], ['score', ACTIVITY_ICON, 'Activity'], ['scheduled', SCHED_ICON, 'Scheduled'], ...Object.entries(CATS).map(([k, c]) => [k, c.ic, c.label])];
+const TABS = () => [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Favorites'], ['score', ACTIVITY_ICON, 'Activity'], ['scheduled', SCHED_ICON, 'Scheduled'], ...Object.entries(CATS).map(([k, c]) => [k, c.ic, c.label])];
 const scheduledItems = () => items.filter(i => isRepeating(i) && !i.deleted && CATS[i.cat] && !(i.hh && hh && i.hh !== hh.id)).sort(cmp);
 const badgeCount = k => k === 'scheduled' ? scheduledItems().length : !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && !hiddenNow(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
@@ -524,11 +524,11 @@ function render() {
   document.body.classList.toggle('on-home', ui.tab === 'now');
   // Bottom bar: Now (home) + add button
   $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">${HOME_ICON}</span><span>Home</span></button>
-    <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Pinned</span></button>
+    <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Favorites</span></button>
     <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">${ACTIVITY_ICON}</span><span>Activity</span></button>`;
   // List pin toggle in the app bar
   const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
-  if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin category' : 'Pin category'); }
+  if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Remove category from Favorites' : 'Add category to Favorites'); }
   renderAvatar();
   if (ui.tab === 'notifications') markNotifsSeen();   // opening the page clears the bell dot
   { const bb = $('#bellBtn'); if (bb) { bb.classList.toggle('on', ui.tab === 'notifications'); bb.querySelector('.bell-dot').classList.toggle('hidden', !hasUnread()); } }
@@ -539,7 +539,7 @@ function render() {
   else if (ui.tab === 'settings') { $('#title').textContent = 'Settings'; v.innerHTML = viewSettings(); }
   else if (ui.tab === 'categories') { $('#title').textContent = 'Categories'; v.innerHTML = viewCategories(); }
   else if (ui.tab === 'score') { $('#title').textContent = 'Activity'; v.innerHTML = banner + viewScore(); }
-  else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = banner + viewPinned(); }
+  else if (ui.tab === 'pinned') { $('#title').textContent = 'Favorites'; v.innerHTML = banner + viewPinned(); }
   else if (ui.tab === 'scheduled') { $('#title').textContent = 'Scheduled'; v.innerHTML = viewScheduled(); }
   else if (ui.tab === 'whatsnew') { $('#title').textContent = "What's new"; v.innerHTML = viewWhatsNew(); }
   else if (ui.tab === 'notifications') { $('#title').textContent = 'Notifications'; v.innerHTML = viewNotifications(); }
@@ -554,7 +554,7 @@ const pinnedLists = () => (prefs().pinnedLists || []).filter(k => CATS[k]);
 function togglePinList(cat) {
   const p = { ...prefs() }, s = new Set(p.pinnedLists || []);
   s.has(cat) ? s.delete(cat) : s.add(cat); p.pinnedLists = [...s]; upsertItem(p);
-  toast(s.has(cat) ? `★ Pinned ${CATS[cat].label}` : `Unpinned ${CATS[cat].label}`);
+  toast(s.has(cat) ? `★ Added ${CATS[cat].label} to Favorites` : `Removed ${CATS[cat].label} from Favorites`);   // v1.40: the star = Favorites
 }
 // v1.31.3: pinned lists (ids, in pinned order); lists that are gone are skipped
 const pinnedListIds = () => (prefs().pinnedListIds || []).filter(id => listById(id));
@@ -562,7 +562,7 @@ function togglePinListId(id) {
   const l = listById(id); if (!l) return;
   const p = { ...prefs() }, cur = p.pinnedListIds || [], on = cur.includes(id);
   p.pinnedListIds = on ? cur.filter(x => x !== id) : [...cur, id]; upsertItem(p);
-  toast(on ? `Unpinned ${l.name}` : `★ Pinned ${l.name}`);
+  toast(on ? `Removed ${l.name} from Favorites` : `★ Added ${l.name} to Favorites`);
 }
 function viewPinned() {
   const lists = pinnedLists(), plists = pinnedListIds().map(listById);
@@ -582,26 +582,26 @@ function viewPinned() {
     } else {
       h += `<div class="pin-grid">${lists.map(k => {
         const n = items.filter(i => i.cat === k && isOpen(i)).length;
-        return `<div class="swipe swipe-card" data-id="${k}" data-swipe="unpin" data-kind="cat">${swipeBg('Unpin')}<button class="pin-card sw-item" data-tab="${k}"><span class="ic">${CATS[k].ic}</span><b>${CATS[k].label}</b><span>${n} open</span></button></div>`;
+        return `<div class="swipe swipe-card" data-id="${k}" data-swipe="unpin" data-kind="cat">${swipeBg('Remove from Favorites')}<button class="pin-card sw-item" data-tab="${k}"><span class="ic">${CATS[k].ic}</span><b>${CATS[k].label}</b><span>${n} open</span></button></div>`;
       }).join('')}</div>`;
     }
   }
   if (plists.length) {
     h += head('Lists');
     if (ui.reorderMode && canReorderPl) h += `<div class="list reorder-list reorder-on" data-reorder="plists">${plists.map(pinnedListReorderRow).join('')}</div>`;
-    else h += `<div class="list-cards">${plists.map(l => `<div class="swipe swipe-card" data-id="${l.id}" data-swipe="unpin" data-kind="list">${swipeBg('Unpin')}${listCard(l, { pinned: true })}</div>`).join('')}</div>`;
+    else h += `<div class="list-cards">${plists.map(l => `<div class="swipe swipe-card" data-id="${l.id}" data-swipe="unpin" data-kind="list">${swipeBg('Remove from Favorites')}${listCard(l, { pinned: true })}</div>`).join('')}</div>`;
   }
   if (open.length || closed.length) {
     h += head('Tasks');
     if (open.length) h += `<div class="list reorder-list ${ui.reorderMode && canReorderTasks ? 'reorder-on' : ''}" data-reorder="tasks">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: ui.reorderMode && canReorderTasks, unpin: true })).join('')}</div>`;
     if (closed.length && !ui.reorderMode) h += `<div class="list">${closed.map(i => row(i, { showCat: true, unpin: true })).join('')}</div>`;
   }
-  if (!h) h = `<p class="empty">Nothing pinned yet.<br><span class="small">Tap ☆ on any task, list, or next to a category's name to pin it here.</span></p>`;
+  if (!h) h = `<p class="empty">No favorites yet.<br><span class="small">Tap ☆ on any task, list, or next to a category's name to add it here.</span></p>`;
   return h;
 }
 function pinnedListReorderRow(l) {
   const { done, total } = listProgress(l), home = listHome(l) || 'general';
-  return `<div class="swipe reorder-item" data-id="${l.id}" data-swipe="unpin" data-kind="list">${swipeBg('Unpin')}<div class="item list-row">
+  return `<div class="swipe reorder-item" data-id="${l.id}" data-swipe="unpin" data-kind="list">${swipeBg('Remove from Favorites')}<div class="item list-row">
     <span class="list-ic">${CATS[home]?.ic || '📋'}</span>
     <div class="body"><div class="t">${esc(l.name)}</div><div class="m"><span>${done}/${total}</span></div></div>
     <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></div></div>`;
@@ -609,7 +609,7 @@ function pinnedListReorderRow(l) {
 // A pinned list rendered as a draggable row (reorder mode)
 function listReorderRow(k) {
   const n = items.filter(i => i.cat === k && isOpen(i)).length;
-  return `<div class="swipe reorder-item" data-id="${k}" data-swipe="unpin" data-kind="cat">${swipeBg('Unpin')}<div class="item list-row">
+  return `<div class="swipe reorder-item" data-id="${k}" data-swipe="unpin" data-kind="cat">${swipeBg('Remove from Favorites')}<div class="item list-row">
     <span class="list-ic">${CATS[k].ic}</span>
     <div class="body"><div class="t">${CATS[k].label}</div><div class="m"><span>${n} open</span></div></div>
     <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></div></div>`;
@@ -1013,22 +1013,25 @@ function viewCat(cat) {
     h += section('', open.concat(closed));
   } else if (cat === 'shopping') {
     if (ui.openList && listById(ui.openList)) return listDetailView(listById(ui.openList));
+    if (ui.listsPage === cat) return viewAllLists(cat);
     h += shoppingListsSection();
     h += shoppingTodos(open, closed);
   } else {
     // v1.25.9 / v1.27.5: lists at the top, loose to-dos below (every category except Daily)
     if (ui.openList && listById(ui.openList) && listHome(listById(ui.openList)) === cat) return listDetailView(listById(ui.openList));
+    if (ui.listsPage === cat) return viewAllLists(cat);
     if (cat === 'household') h += householdMovedNote();
     h += shoppingListsSection(cat);
-    h += `<div class="sec-h"><span>To-dos${open.length ? ` · ${open.length}` : ''}</span><button class="link" data-act="new" data-cat="${cat}">+ Add</button></div>`;
+    // v1.40: "All items" (was To-dos): the first 5, then Show all; add with the floating +
+    h += `<div class="sec-h"><span>All items${open.length ? ` · ${open.length}` : ''}</span></div>`;
     if (!open.length) h += `<p class="empty small-empty">Nothing here yet 🎉</p>`;
     if (cat === 'finance') {
       const soon = open.filter(i => i.amount && i.due && daysUntil(i) <= 30).reduce((s, i) => s + Number(i.amount), 0);
       if (soon) h += `<div class="summary"><span>Due in the next 30 days: <b>${money(soon)}</b></span></div>`;
     }
-    const now = open.filter(i => !i.due || daysUntil(i) <= 7), later = open.filter(i => i.due && daysUntil(i) > 7);
-    const sect = (t, l) => l.length ? `${t ? `<div class="sec-h"><span>${esc(t)}</span></div>` : ''}<div class="list">${l.map(i => row(i, { lists: true })).join('')}</div>` : '';
-    h += sect(later.length ? 'Up next' : '', now) + (later.length ? sect('Later', later) : '');
+    const ordered = [...open.filter(i => !i.due || daysUntil(i) <= 7), ...open.filter(i => i.due && daysUntil(i) > 7)];   // due soon (or undated) first, far-off last
+    const more = !!ui.allItems?.[cat], shown = more ? ordered : ordered.slice(0, ALL_ITEMS_MAX);
+    if (shown.length) h += `<div class="list">${shown.map(i => row(i, { lists: true })).join('')}${allItemsBtn(cat, ordered.length)}</div>`;
     if (closed.length) {
       const showing = ui.showDone[cat];
       h += `<div class="sec-h"><button class="link" data-act="showdone" data-cat="${cat}">${showing ? 'Hide' : 'Show'} completed (${closed.length})</button></div>`;
@@ -1085,33 +1088,81 @@ function newShoppingList(name, stores, itemIds, kind = 'shopping') {
   upsertItem(l); return l;
 }
 
+const ALL_ITEMS_MAX = 5;
+const allItemsBtn = (cat, n) => n > ALL_ITEMS_MAX ? `<button class="ai-more" data-act="allitems" data-cat="${cat}">${ui.allItems?.[cat] ? 'Show less' : `Show all ${n}`}</button>` : '';
 function shoppingTodos(open, closed) {
-  let h = `<div class="sec-h"><span>Shopping to-dos${open.length ? ` · ${open.length}` : ''}</span><button class="link" data-act="new" data-cat="shopping">+ Add</button></div>`;
+  let h = `<div class="sec-h"><span>All items${open.length ? ` · ${open.length}` : ''}</span></div>`;
   if (!open.length) h += `<p class="empty small-empty">Nothing to buy right now 🎉</p>`;
   else {
+    // v1.40: store groups stay; together they show the first 5 items until "Show all"
     const groups = {}; open.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
     const keys = Object.keys(groups).sort((a, b) => DEFAULT_STORES.indexOf(a) - DEFAULT_STORES.indexOf(b) || a.localeCompare(b));
-    for (const st of keys) { const g = groups[st].sort((a, b) => (b.refund ? 1 : 0) - (a.refund ? 1 : 0));
-      h += `<div class="store-h">${esc(st)} · ${g.length}</div><div class="list">${g.map(i => row(i, { lists: true })).join('')}</div>`; }
+    let left = ui.allItems?.shopping ? Infinity : ALL_ITEMS_MAX;
+    for (const st of keys) { if (left <= 0) break; const g = groups[st].sort((a, b) => (b.refund ? 1 : 0) - (a.refund ? 1 : 0)).slice(0, left); left -= g.length;
+      h += `<div class="store-h">${esc(st)} · ${groups[st].length}</div><div class="list">${g.map(i => row(i, { lists: true })).join('')}</div>`; }
+    if (open.length > ALL_ITEMS_MAX) h += `<div class="list ai-solo">${allItemsBtn('shopping', open.length)}</div>`;
   }
   if (closed.length) h += `<div class="sec-h"><span>In the cart (${closed.length})</span><button class="link" data-act="clearcart">Clear</button></div><div class="list">${closed.map(i => row(i)).join('')}</div>`;
   return h;
 }
+// ── v1.40: list cards, the Other lists stack, the Lists page, list pins (📌) and recent order ──────────
+// Pins and "last used" times are yours (synced in prefs: listTacks = [ids], listUsed = { id: iso }).
+const listTacks = () => prefs().listTacks || [];
+const listUsedAt = id => (prefs().listUsed || {})[id] || '';
+function touchList(ids) {
+  ids = (Array.isArray(ids) ? ids : [ids]).filter(Boolean); if (!ids.length || items.some(i => i.demo)) return;
+  const now = new Date().toISOString(), u = { ...(prefs().listUsed || {}) }; ids.forEach(id => { u[id] = now; });
+  const keep = Object.keys(u).sort((a, b) => u[b].localeCompare(u[a])).slice(0, 200);
+  upsertItem({ ...prefs(), listUsed: Object.fromEntries(keep.map(k => [k, u[k]])) }, { silent: true });
+}
+const listsOfItem = id => { const it = byId(id); return [it?.sl, ...privateListDefs().filter(l => (l.itemIds || []).includes(id)).map(l => l.id)].filter(Boolean); };
+const listModifiedAt = l => listItemsOf(l).reduce((m, i) => (i.updatedAt || '') > m ? i.updatedAt : m, l.updatedAt || l.createdAt || '');
+function sortedLists(kind) {
+  const t = listTacks();
+  return shoppingLists(kind).sort((a, b) => { const ta = t.indexOf(a.id), tb = t.indexOf(b.id);
+    if ((ta >= 0) !== (tb >= 0)) return ta >= 0 ? -1 : 1;
+    if (ta >= 0) return ta - tb;
+    return listUsedAt(b.id).localeCompare(listUsedAt(a.id)) || listModifiedAt(b).localeCompare(listModifiedAt(a)); });
+}
+function toggleTack(id) {
+  const p = prefs(), t = p.listTacks || [], on = t.includes(id), l = listById(id);
+  upsertItem({ ...p, listTacks: on ? t.filter(x => x !== id) : [...t, id] });
+  toast(on ? `Unpinned ${l?.name || 'list'}` : `📌 Pinned ${l?.name || 'list'} to the top`);
+}
+const TACK_IC = on => `<svg viewBox="0 0 24 24" width="20" height="20" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 3h6l-1 6.5 3.5 3V14h-11v-1.5L10 9.5z"/><path d="M12 14v7" fill="none"/></svg>`;
+function listRing(done, total, size = 34) {
+  const r = 13, C = 2 * Math.PI * r, f = total ? done / total : 0, c = total && done === total ? 'var(--ok)' : 'var(--accent)';
+  return `<svg class="lring" width="${size}" height="${size}" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="${r}" fill="none" style="stroke:${c}" stroke-opacity=".18" stroke-width="4"/>${f ? `<circle cx="17" cy="17" r="${r}" fill="none" style="stroke:${c}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(C * f).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 17 17)"/>` : ''}</svg>`;
+}
+const listFaces = l => l.shared ? `<span class="faces">${(l.members || []).map(face).join('')}</span>` : '';
+const listCreator = l => !l.shared ? 'you' : !l.ownerId ? '' : l.ownerId === user?.id ? 'you' : memberNameAny(l.ownerId);
+const whenLabel = iso => { const d = ymd(new Date(iso)), n = diffDays(d, today()); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 7 ? parseD(d).toLocaleDateString(undefined, { weekday: 'short' }) : fmtDate(d); };
+function listGridCard(l) {
+  const { done, total } = listProgress(l), by = listCreator(l), stores = listKind(l) === 'shopping' ? (l.stores || []).join(' · ') : '';
+  return `<div class="lcard" role="button" tabindex="0" data-act="openlist" data-id="${l.id}">${listTacks().includes(l.id) ? `<span class="lc-tack" aria-label="Pinned">${TACK_IC(true)}</span>` : ''}
+    <div class="lc-h"><span class="lc-ring">${listRing(done, total)}</span><span class="lc-nm"><b>${esc(l.name)}</b><small>${total ? `${done} of ${total} done` : 'Empty'}</small></span></div>
+    ${stores ? `<div class="lc-by">${esc(stores)}</div>` : ''}${by ? `<div class="lc-by">Created by ${esc(by)}</div>` : ''}${l.shared ? `<div class="lc-sh">${listFaces(l)}</div>` : ''}</div>`;
+}
 function shoppingListsSection(kind = 'shopping') {
-  const all = shoppingLists(kind);
-  let h = `<div class="sec-h"><span>Lists</span><button class="link" data-act="newlist" data-kind="${kind}">+ New list</button></div>`;
+  const all = sortedLists(kind);
+  let h = `<div class="sec-h"><span>Lists${all.length ? ` · ${all.length}` : ''}</span><button class="link" data-act="newlist" data-kind="${kind}">+ New list</button></div>`;
   if (!all.length) return h + `<p class="empty small-empty">No lists yet. Group tasks into lists and share with others.</p>`;
-  const prog = l => listProgress(l), done = l => { const p = prog(l); return p.total > 0 && p.done === p.total; };
-  const frac = l => { const p = prog(l); return p.total ? p.done / p.total : 0; };
-  // least-complete first, then newest created
-  const sorted = [...all].sort((a, b) => frac(a) - frac(b) || ((b.createdAt || '') < (a.createdAt || '') ? -1 : 1));
-  const visible = ui.listsExpanded ? sorted : sorted.filter(l => !done(l)).slice(0, 4);
-  const hidden = sorted.length - visible.length, completed = sorted.filter(done).length;
-  h += `<div class="list-cards">${visible.map(listCard).join('')}</div>`;
-  if (!visible.length && !ui.listsExpanded) h += `<p class="empty small-empty">All lists complete 🎉</p>`;
-  if (ui.listsExpanded) h += `<button class="link alert-more" data-act="togglelists">Show fewer</button>`;
-  else if (hidden > 0) h += `<button class="link alert-more" data-act="togglelists">Show all ${sorted.length}${completed ? ` · ${completed} completed` : ''}</button>`;
-  return h;
+  const stack = all.length > 4, shown = stack ? all.slice(0, 3) : all;
+  return h + `<div class="lgrid">${shown.map(listGridCard).join('')}${stack ? `<div class="lstack" role="button" tabindex="0" data-act="alllists" data-kind="${kind}"><div class="lcard"><div class="ls-ic"><span></span><span></span><span></span></div><b class="ls-t">Other lists</b><span class="lc-by">${all.length - 3} more · see all ${all.length}</span></div></div>` : ''}</div>`;
+}
+function listRow(l) {
+  const { done, total } = listProgress(l), on = listTacks().includes(l.id), when = listUsedAt(l.id) || listModifiedAt(l);
+  return `<div class="lrow" role="button" tabindex="0" data-act="openlist" data-id="${l.id}"><span class="lc-ring">${listRing(done, total)}</span>
+    <span class="lc-nm"><b>${esc(l.name)}</b><small>${listFaces(l)}${total ? `${done} of ${total}` : 'Empty'}${when ? ` · ${esc(whenLabel(when))}` : ''}</small></span>
+    <button class="tack ${on ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${on}" aria-label="${on ? 'Unpin from the top' : 'Pin to the top'}">${TACK_IC(on)}</button></div>`;
+}
+function viewAllLists(cat) {
+  const all = sortedLists(cat), t = listTacks(), pinned = all.filter(l => t.includes(l.id)), rest = all.filter(l => !t.includes(l.id)), name = CATS[cat]?.label || '';
+  let h = `<button class="link back" data-act="alllists-back">‹ ${esc(name)}</button><div class="list-detail-h"><h2>Lists · ${all.length}</h2></div>`;
+  if (pinned.length) h += `<div class="sec-h"><span>Pinned</span></div><div class="list">${pinned.map(listRow).join('')}</div>`;
+  h += `<div class="sec-h"><span>${pinned.length ? 'Recent' : 'All lists'}</span><button class="link" data-act="newlist" data-kind="${cat}">+ New list</button></div>`;
+  h += rest.length ? `<div class="list">${rest.map(listRow).join('')}</div>` : `<p class="empty small-empty">${all.length ? 'Every list is pinned.' : 'No lists yet.'}</p>`;
+  return h + `<p class="muted small center">📌 Pin a list to keep it at the top of ${esc(name)}. Others are sorted by when you last opened or changed them.</p>`;
 }
 function listCard(l, { pinned = false } = {}) {
   const { done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
@@ -1126,14 +1177,15 @@ function listCard(l, { pinned = false } = {}) {
     <div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div></div>`;
 }
 function listDetailView(l) {
-  const { its, done, total } = listProgress(l), pct = total ? Math.round(100 * done / total) : 0;
-  const kind = listKind(l), home = listHome(l) || 'general';
-  let h = `<button class="link back" data-act="backlist">‹ ${CATS[home].label}</button>
-    <div class="list-detail-h"><h2>${esc(l.name)}</h2>${(on => `<button class="icon-btn star-btn ld-star ${on ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${on ? 'Unpin list' : 'Pin list'}">${on ? '★' : '☆'}</button>`)((prefs().pinnedListIds || []).includes(l.id))}<button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="Edit list">⋯</button></div>
-    ${(l.stores || []).length ? `<div class="lc-stores">${esc((l.stores || []).join(' · '))}</div>` : ''}
-    <div class="summary"><div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div><span>${done} of ${total} checked off${pct >= 100 && total ? ' · all done 🎉' : ''}</span></div>
-    <div class="sec-h"><span>Items</span><button class="link" data-act="addtolist" data-id="${l.id}">+ Add items</button></div>`;
-  if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap “Add items”.</p>` + listShareLink(l);
+  // v1.40: ring + sharing next to the title; ⋯ opens List settings (name, stores, people); no bar or share link at the bottom
+  const { its, done, total } = listProgress(l), kind = listKind(l), home = listHome(l) || 'general', by = listCreator(l);
+  const fav = (prefs().pinnedListIds || []).includes(l.id), tack = listTacks().includes(l.id), stores = (l.stores || []).join(' · ');
+  let h = `<button class="link back" data-act="backlist">‹ ${ui.listsPage === home ? 'Lists' : esc(CATS[home].label)}</button>
+    <div class="ld-top"><span class="ld-ring">${listRing(done, total, 40)}</span><div class="ld-t"><h2>${esc(l.name)}</h2>
+      ${l.shared ? `<div class="ld-sub">${listFaces(l)}${by ? `<span>Created by ${esc(by)}</span>` : ''}</div>` : ''}${stores ? `<div class="ld-sub">${esc(stores)}</div>` : ''}</div>
+      <div class="ld-acts"><button class="icon-btn tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin from the top' : 'Pin to the top'}">${TACK_IC(tack)}</button><button class="icon-btn star-btn ld-star ${fav ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${fav ? 'Remove from Favorites' : 'Add to Favorites'}">${fav ? '★' : '☆'}</button><button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="List settings">⋯</button></div></div>
+    <div class="sec-h"><span>Items${total ? ` · ${done} of ${total} done` : ''}</span><button class="link" data-act="addtolist" data-id="${l.id}">+ Add items</button></div>`;
+  if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap “Add items”.</p>`;
   const open = its.filter(isOpen), closed = its.filter(i => !isOpen(i));
   if (kind !== 'shopping') { if (open.length) h += `<div class="list">${open.sort(cmp).map(i => row(i, { inList: l.id })).join('')}</div>`; }
   else {
@@ -1142,7 +1194,7 @@ function listDetailView(l) {
     for (const st of keys) h += `<div class="store-h">${esc(st)} · ${groups[st].length}</div><div class="list">${groups[st].map(i => row(i, { inList: l.id })).join('')}</div>`;
   }
   if (closed.length) h += `<div class="store-h">Checked off · ${closed.length}</div><div class="list">${closed.map(i => row(i, { inList: l.id })).join('')}</div>`;
-  return h + listShareLink(l);
+  return h;
 }
 function listShareLink(l) {
   if (!user) return `<button class="share-link" data-act="list-share" data-id="${l.id}">👥 Sign in to share this list</button>`;
@@ -1151,43 +1203,66 @@ function listShareLink(l) {
   const who = others.length ? `Shared with ${others.map(memberFirst).join(', ')}` : ((l.invites || []).length ? 'Invite pending' : 'Shared');
   return `<button class="share-link" data-act="list-share" data-id="${l.id}"><span class="faces">${(l.members || []).map(face).join('')}</span>${esc(who)} · <u>Manage</u></button>`;
 }
-function openListShareSheet(list) {
+// v1.40: one List settings sheet (⋯ on a list) — name, stores, people, invites, leave / delete. Replaces Edit list + Share.
+function openListShareSheet(list) { openListSettings(list); }
+function openListSettings(list) {
   if (!list) return;
-  const state = { sel: new Set(), removing: null, email: '' };
+  const kind = listKind(list), shop = kind === 'shopping';
+  const st = { name: list.name, stores: new Set(list.stores || []), newstore: '', sel: new Set(), email: '', removing: null, adding: false };
+  const keep = f => { st.name = f.lname.value; st.email = f.email ? f.email.value : st.email; if (f.newstore) st.newstore = f.newstore.value; };
   const draw = () => {
-    const known = knownCollaborators();
-    const memberIds = new Set(list.shared ? (list.members || []).map(m => m.user_id) : []);
-    const invites = list.shared ? (list.invites || []) : [];
-    const shareable = known.filter(c => !memberIds.has(c.id));
-    const isOwner = !list.shared || list.ownerId === user?.id;
+    const known = user ? knownCollaborators() : [], members = list.shared ? (list.members || []) : [];
+    const memberIds = new Set(members.map(m => m.user_id)), invites = list.shared ? (list.invites || []) : [];
+    const shareable = known.filter(c => !memberIds.has(c.id)), isOwner = !list.shared || list.ownerId === user?.id;
+    const avSm = uid => (a => `<span class="av-sm" style="background:${a.bg}">${avInner(a)}</span>`)(lookOf(uid));
+    const stores = [...new Set([...storesInUse(), ...st.stores])];
+    const people = list.shared ? members.map(m => { const me = m.user_id === user?.id;
+        return `<div class="lm-row"><button type="button" class="member-chip" data-member="${m.user_id}">${avSm(m.user_id)}<span>${esc(m.name || m.email || 'Someone')}${me ? ' <i class="muted">(you)</i>' : ''}</span></button>${m.user_id === list.ownerId ? '<small>Created the list</small>' : ''}${st.removing === m.user_id && !me && isOwner ? `<button type="button" class="danger-sm" data-removemember="${m.user_id}">Remove</button>` : ''}</div>`; }).join('')
+      : user ? `<div class="lm-row">${avSm(user.id)}<span>${esc(profileName() || 'You')} <i class="muted">(you)</i></span></div>` : '';
     const s = $('#sheet');
     s.innerHTML = `<div class="backdrop" data-act="close"></div>
-    <form class="panel" id="listShareForm">
-      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Share “${esc(list.name)}”</b><button class="link strong">${list.shared ? 'Done' : 'Share'}</button></div>
-      <p class="muted small">Everyone added sees and checks off this list together. Open an item to assign it to someone.</p>
-      ${list.shared && list.members.length ? `<div class="label">Members</div><div class="member-rows">${list.members.map(m => {
-          const me = m.user_id === user?.id, removing = state.removing === m.user_id;
-          return `<div class="member-row"><button type="button" class="member-chip" data-member="${m.user_id}">${(a => `<span class="av-sm" style="background:${a.bg}">${avInner(a)}</span>`)(lookOf(m.user_id))}<span>${esc(m.name || m.email)}${me ? ' <i class="muted">(you)</i>' : ''}</span></button>${removing && !me && isOwner ? `<button type="button" class="danger-sm" data-removemember="${m.user_id}">Remove</button>` : ''}</div>`;
-        }).join('')}</div>` : ''}
-      ${shareable.length ? `<div class="label">Share with</div><div class="avatar-grid">${shareable.map(c => `<button type="button" class="avatar-pick ${state.sel.has(c.id) ? 'on' : ''}" data-sel="${c.id}">${(a => `<span class="av-big" style="background:${a.bg}">${avInner(a)}</span>`)(lookOf(c.id))}<span class="av-name">${esc(memberFirstName(c))}</span></button>`).join('')}</div>` : ''}
-      <label>Invite by email<input name="email" type="email" placeholder="their@email.com" autocapitalize="off" autocomplete="off" value="${esc(state.email)}"></label>
+    <form class="panel" id="listSettings">
+      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>List settings</b><button class="link strong">Save</button></div>
+      <label>Name<input name="lname" required value="${esc(st.name)}" autocomplete="off"></label>
+      ${shop ? `<div><div class="label">Stores (optional)</div><div class="chips">${stores.map(x => `<button type="button" class="pill ${st.stores.has(x) ? 'on' : ''}" data-store="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
+        <label>Add a store<input name="newstore" placeholder="e.g. Target" autocomplete="off" value="${esc(st.newstore)}"></label>` : ''}
+      <div class="label lm-label">People</div>
+      ${user ? `<div class="lm-sec">${people}
+        ${shareable.length ? `<button type="button" class="lm-row lm-add" data-addpeople>＋ Add people</button>` : ''}
+        ${st.adding && shareable.length ? `<div class="avatar-grid lm-grid">${shareable.map(c => `<button type="button" class="avatar-pick ${st.sel.has(c.id) ? 'on' : ''}" data-sel="${c.id}">${(a => `<span class="av-big" style="background:${a.bg}">${avInner(a)}</span>`)(lookOf(c.id))}<span class="av-name">${esc(memberFirstName(c))}</span></button>`).join('')}</div>` : ''}</div>
+      <label>Invite by email<input name="email" type="email" placeholder="their@email.com" autocapitalize="off" autocomplete="off" value="${esc(st.email)}"></label>
       ${invites.length ? `<div class="label">Pending</div><div class="list">${invites.map(i => `<div class="log-row"><span>✉️ ${esc(i.email)}</span><button type="button" class="link" data-act="list-invite-cancel" data-list="${list.id}" data-id="${i.id}">Cancel</button></div>`).join('')}</div>` : ''}
-      ${list.shared && isOwner ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : (list.shared ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : '')}
+      <p class="muted small">Everyone here sees and checks off this list together. Open an item to assign it.</p>`
+      : `<p class="muted small">Sign in (Settings → Account) to share this list.</p>`}
+      ${list.shared ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : `<button type="button" class="danger" data-act="deletelist" data-id="${list.id}">Delete list</button>`}
     </form>`;
     s.classList.remove('hidden');
-    const f = $('#listShareForm');
-    f.email.oninput = () => { state.email = f.email.value; };
-    f.querySelectorAll('[data-sel]').forEach(btn => btn.onclick = () => { const id = btn.dataset.sel; state.sel.has(id) ? state.sel.delete(id) : state.sel.add(id); state.email = f.email.value; draw(); });
-    f.querySelectorAll('[data-member]').forEach(btn => btn.onclick = () => { const uid = btn.dataset.member; if (uid === user?.id || !isOwner) return; state.removing = state.removing === uid ? null : uid; state.email = f.email.value; draw(); });
-    f.querySelectorAll('[data-removemember]').forEach(btn => btn.onclick = () => removeListMember(list.id, btn.dataset.removemember));
-    f.onsubmit = e => { e.preventDefault(); const email = f.email.value.trim(); closeSheet(); shareList(list, [...state.sel], email ? [email] : []); };
+    const f = $('#listSettings');
+    f.querySelectorAll('[data-store]').forEach(b => b.onclick = () => { keep(f); const v = b.dataset.store; st.stores.has(v) ? st.stores.delete(v) : st.stores.add(v); draw(); });
+    f.querySelector('[data-addpeople]')?.addEventListener('click', () => { keep(f); st.adding = !st.adding; draw(); });
+    f.querySelectorAll('[data-sel]').forEach(b => b.onclick = () => { keep(f); const id = b.dataset.sel; st.sel.has(id) ? st.sel.delete(id) : st.sel.add(id); draw(); });
+    f.querySelectorAll('[data-member]').forEach(b => b.onclick = () => { const uid = b.dataset.member; if (uid === user?.id || !isOwner) return; keep(f); st.removing = st.removing === uid ? null : uid; draw(); });
+    f.querySelectorAll('[data-removemember]').forEach(b => b.onclick = () => removeListMember(list.id, b.dataset.removemember));
+    f.onsubmit = async e => {
+      e.preventDefault(); keep(f);
+      const name = st.name.trim() || list.name, stores = [...st.stores], ns = (st.newstore || '').trim(); if (ns && !stores.includes(ns)) stores.push(ns);
+      const changed = name !== list.name || (shop && JSON.stringify(stores) !== JSON.stringify(list.stores || []));
+      closeSheet();
+      if (changed) {
+        if (list.shared) { await sb?.from('lists').update({ name, stores }).eq('id', list.id); await loadSharedLists(); }
+        else { const def = items.find(i => i.id === list.id && i.cat === '_list'); if (def) upsertItem({ ...def, name, stores: shop ? stores : (def.stores || []) }, { silent: true }); }
+      }
+      const email = (st.email || '').trim();
+      if (st.sel.size || email) await shareList(listById(list.id) || { ...list, name, stores }, [...st.sel], email ? [email] : []);
+      else { render(); if (changed) toast('List saved'); }
+    };
   };
   draw();
 }
 async function removeListMember(listId, uid) {
   const { error } = await sb.from('list_members').delete().eq('list_id', listId).eq('user_id', uid);
   if (error) { toast('Couldn\'t remove: ' + error.message); return; }
-  await loadSharedLists(); render(); openListShareSheet(listById(listId)); toast('Removed from list');
+  await loadSharedLists(); render(); openListSettings(listById(listId)); toast('Removed from list');
 }
 function openListSheet(existing, kindArg) {
   const l = existing, stores = storesInUse(), kind = l ? listKind(l) : (kindArg || 'shopping'), shop = kind === 'shopping';
@@ -1231,6 +1306,7 @@ function openAddToListSheet(l) {
     // reuse an existing open to-do of the same name so the item links across lists (check once = checked everywhere)
     let existing = items.find(i => i.cat === kind && !i.deleted && isOpen(i) && norm(i.title) === norm(t));
     if (existing && l.shared && existing.sl && existing.sl !== l.id) existing = null;  // can't live in two shared lists
+    touchList(l.id);
     if (existing) addListItem(l.id, existing.id);
     else { const it = newItem(kind, t, kind === 'shopping' ? { store: (l.stores || [])[0] || 'Groceries' } : {}); upsertItem(it, { silent: true }); addListItem(l.id, it.id); }
     f.newitem.value = ''; render(); openAddToListSheet(listById(l.id)); setTimeout(() => $('#addToList [name=newitem]')?.focus(), 0);
@@ -1496,8 +1572,28 @@ const CAT_ICONS = {
   desk: `<svg ${CI}><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>`,
   general: `<svg ${CI}><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg>`,
 };
+// v1.40: put a task in one list (or none). Leaving a shared list keeps it as your own task, like ✕ on the list page.
+const LIST_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></svg>';
+function moveToList(id, to) {
+  privateListDefs().filter(l => l.id !== to && (l.itemIds || []).includes(id)).forEach(l => upsertItem({ ...l, itemIds: l.itemIds.filter(x => x !== id) }, { silent: true }));
+  const it = byId(id); if (!it) return;
+  if (it.sl && it.sl !== to) { removeListItem(it.sl, id); const n = byId(id); if (n?.assignee) upsertItem({ ...n, assignee: null }, { silent: true }); }
+  if (to) { addListItem(to, id); touchList(to); }
+  render();
+}
+// v1.40: Assign to as avatar circles (you first), plus who created the task
+function assignBlock(it) {
+  const ms = (sharedLists.find(l => l.id === it.sl) || {}).members || [], by = it.createdBy ? (it.createdBy === user?.id ? 'you' : memberNameAny(it.createdBy)) : '';
+  const order = [...ms.filter(m => m.user_id === user?.id), ...ms.filter(m => m.user_id !== user?.id)];
+  return `${by ? `<p class="sh-by">Created by ${esc(by)}</p>` : ''}<div class="as-wrap"><div class="label">Assign to</div><input type="hidden" name="assignee2" value="${esc(it.assignee || '')}">
+    <div class="as-av">${order.map(m => { const a = lookOf(m.user_id), on = it.assignee === m.user_id, nm = m.user_id === user?.id ? 'Me' : memberFirstName(m);
+      return `<button type="button" class="avatar-pick ${on ? 'on' : ''}" data-assign="${m.user_id}" aria-pressed="${on}" aria-label="Assign to ${esc(nm)}"><span class="av-big" style="background:${a.bg}">${avInner(a)}</span><span class="av-name">${esc(nm)}</span></button>`; }).join('')}</div></div>`;
+}
 function openSheet(it, isNew) {
   const s = $('#sheet');
+  // v1.40: the list this task is in (a shared list, or the first private list holding it); new tasks start in none
+  const listChoice0 = isNew ? '' : (it.sl || privateListDefs().find(l => (l.itemIds || []).includes(it.id))?.id || '');
+  const listRowOn = cat => listKinds().includes(cat) && (!isNew || !!CATS[ui.tab]);   // new tasks: only when + is pressed on a category page
   const t = today(), dow = new Date().getDay();
   const DATE_CHIPS = [['Today', t], ['Tomorrow', addDays(t, 1)], ['This weekend', addDays(t, (6 - dow + 7) % 7)], ['Next week', addDays(t, ((1 - dow + 7) % 7) || 7)]];
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
@@ -1513,7 +1609,8 @@ function openSheet(it, isNew) {
       <button type="button" class="opt-tile" data-open="schedule"></button>
     </div>
     <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund</label>
-    ${it.sl && user ? `<label>Assign to<select name="assignee2"><option value="">Anyone</option>${((sharedLists.find(l => l.id === it.sl) || {}).members || []).map(m => `<option value="${m.user_id}" ${it.assignee === m.user_id ? 'selected' : ''}>${m.user_id === user.id ? 'Me' : esc(m.name || m.email)}</option>`).join('')}</select></label>` : ''}
+    <button type="button" class="tl-row" data-open="list"></button>
+    ${it.sl && user ? assignBlock(it) : ''}
     <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
     <div class="more-opts">
       <div class="two" data-show="shopping"><label>Store<select name="store">${storesInUse().map(st => `<option ${(it.store || 'Groceries') === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}<option value="__new">＋ Add new store…</option></select></label>
@@ -1559,6 +1656,13 @@ function openSheet(it, isNew) {
     <div class="panel-h"><button type="button" class="link" data-rd-back>‹ Back</button><b>Repeat on</b><span class="ph-sp"></span></div>
     <div class="opt-list rd-list"></div>
    </div>
+   <div class="sub-view" data-view="list">
+    <div class="panel-h"><button type="button" class="link" data-back>‹ Back</button><b>List</b><span class="ph-sp"></span></div>
+    <p class="muted small tl-hint">Add your item to a list to organize or share your tasks.</p>
+    <input type="hidden" name="listId" value="${esc(listChoice0)}">
+    <div class="opt-list tl-list"></div>
+    <div class="tl-new hidden"><input name="newlist" placeholder="List name" autocomplete="off" enterkeyhint="done"><button type="button" class="primary" data-newlist-go>Create</button></div>
+   </div>
   </form>`;
   s.classList.remove('hidden');
   const f = $('#editForm');
@@ -1597,6 +1701,17 @@ function openSheet(it, isNew) {
     f.querySelectorAll('.ntf-chip').forEach(b => b.classList.toggle('on', b.dataset.ntf === 'custom' ? (nv !== '' && !std) || ntfCustom : (b.dataset.ntf === nv && !ntfCustom)));
     f.querySelector('.ntf-custom').classList.toggle('hidden', !(ntfCustom || (nv !== '' && !std)));
     f.querySelector('.notify-row').style.display = due && cat !== 'daily' ? '' : 'none';
+    // v1.40: List row — follows the category (a list from another category resets to none)
+    const lr = f.querySelector('.tl-row'), lid = f.listId.value, cur = lid ? listById(lid) : null;
+    if (lid && (!cur || listHome(cur) !== cat)) f.listId.value = '';
+    lr.classList.toggle('hidden', !listRowOn(cat));
+    const sel = f.listId.value ? listById(f.listId.value) : null;
+    lr.innerHTML = `<span class="ti">${LIST_IC}</span>List<span class="v">${sel ? `${listFaces(sel)}${esc(sel.name)}` : 'None'}</span><span class="chev">›</span>`;
+    f.querySelector('.tl-list').innerHTML = `<button type="button" class="opt-row ${sel ? '' : 'on'}" data-pick-list="">No list<span class="ck">✓</span></button>`
+      + (listRowOn(cat) ? sortedLists(cat) : []).map(l => `<button type="button" class="opt-row ${sel?.id === l.id ? 'on' : ''}" data-pick-list="${l.id}"><span class="tl-nm">${esc(l.name)}</span>${listFaces(l)}<span class="ck">✓</span></button>`).join('')
+      + `<button type="button" class="opt-row tl-add" data-new-list>＋ New list…</button>`;
+    f.querySelectorAll('[data-pick-list]').forEach(b => b.onclick = () => { f.listId.value = b.dataset.pickList; touched.add('list'); updateTiles(); showView(null); });
+    f.querySelector('[data-new-list]').onclick = () => { const w = f.querySelector('.tl-new'); w.classList.remove('hidden'); setTimeout(() => f.newlist.focus(), 0); };
   };
   const showView = v => { if (v) f.dataset.view = v; else delete f.dataset.view; f.scrollTop = 0; };
   f.querySelectorAll('.opt-tile').forEach(b => b.onclick = () => {
@@ -1604,6 +1719,7 @@ function openSheet(it, isNew) {
     showView(b.dataset.open);
   });
   f.querySelectorAll('[data-back]').forEach(b => b.onclick = () => showView(null));
+  f.querySelector('.tl-row').onclick = () => showView('list');
   f.querySelectorAll('[data-pick-cat]').forEach(b => b.onclick = () => { f.cat.value = b.dataset.pickCat; touched.add('cat'); sync(); showView(null); });
   f.querySelectorAll('[data-pick-pri]').forEach(b => b.onclick = () => { f.priority.value = b.dataset.pickPri; touched.add('priority'); updateTiles(); showView(null); });
   f.querySelectorAll('.date-chip').forEach(b => b.onclick = () => { f.due.value = b.dataset.date; touched.add('due'); updateTiles(); });
@@ -1670,6 +1786,14 @@ function openSheet(it, isNew) {
   f.querySelector('[data-sched-clear]').onclick = () => { f.due.value = ''; f.time.value = ''; f.recur.value = ''; f.notify.value = ''; ntfCustom = false; ['due', 'time', 'recur'].forEach(k => touched.add(k)); updateTiles(); };
   ['due', 'time', 'recur'].forEach(k => f.elements[k].addEventListener('change', updateTiles));
   f.querySelector('[data-act=moreopts]').onclick = () => f.classList.toggle('expanded');
+  const makeList = () => { const nm = f.newlist.value.trim(); if (!nm) return; const l = newShoppingList(nm, [], [], f.cat.value); f.newlist.value = ''; f.querySelector('.tl-new').classList.add('hidden'); f.listId.value = l.id; touched.add('list'); updateTiles(); showView(null); };
+  f.querySelector('[data-newlist-go]').onclick = makeList;
+  f.newlist.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); makeList(); } });
+  // v1.40: Assign to — tap an avatar to assign, tap it again for anyone
+  f.querySelectorAll('[data-assign]').forEach(b => b.onclick = () => {
+    f.assignee2.value = f.assignee2.value === b.dataset.assign ? '' : b.dataset.assign;
+    f.querySelectorAll('[data-assign]').forEach(x => { const on = x.dataset.assign === f.assignee2.value; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
+  });
   const nsWrap = f.querySelector('.newstore');
   f.store.onchange = () => { const on = f.store.value === '__new'; nsWrap.classList.toggle('hidden', !on); if (on) f.newstore.focus(); };
 
@@ -1746,6 +1870,8 @@ function openSheet(it, isNew) {
     n.notify = n.due && n.cat !== 'daily' && f.notify.value !== '' ? Number(f.notify.value) : null;
     if (isRepeating(n) && n.hideUntil) n.hideUntil = restingUntil(n); else delete n.hideUntil;   // re-time a resting repeat after edits
     closeSheet(); upsertItem(n);
+    if (f.listId.value !== listChoice0 && listRowOn(n.cat)) moveToList(n.id, f.listId.value);   // v1.40
+    else if (!isNew) touchList(listsOfItem(n.id));
     if (isNew && n.cat !== ui.tab && CATS[n.cat]) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`, null, { tapTo: () => gotoItem(n.id) });
   };
   f.querySelector('[data-act=delete]')?.addEventListener('click', () => { closeSheet(); removeItem(it.id); });
@@ -1755,7 +1881,7 @@ const closeSheet = () => { $('#sheet').classList.add('hidden'); $('#sheet').inne
 // Jump to a todo (from the "Added to…" toast) and open it for editing
 function gotoItem(id) {
   const cur = byId(id); if (!cur || !CATS[cur.cat]) return;
-  ui.tab = cur.cat; ui.openList = null; ui.drawer = false; meta.tab = ui.tab; persist();
+  ui.tab = cur.cat; ui.openList = null; ui.listsPage = null; ui.drawer = false; meta.tab = ui.tab; persist();
   render(); window.scrollTo(0, 0);
   openSheet({ ...cur }, false);
 }
@@ -2050,7 +2176,7 @@ async function acceptListInvite(inv) {
   toast(`You're now sharing “${inv.list_name || 'the list'}”`);
 }
 async function declineListInvite(inv) { await sb.from('list_invites').delete().eq('id', inv.id); myListInvites = myListInvites.filter(i => i.id !== inv.id); render(); }
-async function cancelListInvite(listId, id) { await sb.from('list_invites').delete().eq('id', id); await loadSharedLists(); render(); openListShareSheet(listById(listId)); }
+async function cancelListInvite(listId, id) { await sb.from('list_invites').delete().eq('id', id); await loadSharedLists(); render(); openListSettings(listById(listId)); }
 async function leaveList(listId, { quiet = false, noCopy = false } = {}) {
   const l = sharedLists.find(x => x.id === listId); if (!l) return;
   const copyIds = []; if (!noCopy) items.filter(i => i.sl === listId && !i.deleted).forEach(i => { const n = { ...i, id: uid() }; delete n.sl; delete n.assignee; delete n.createdBy; delete n.movedFromPersonal; upsertItem(n, { silent: true }); copyIds.push(n.id); });
@@ -2549,7 +2675,7 @@ function viewNotifications() {
 }
 function openNotif(id) {
   const x = notifFeed().find(n => n.id === id); if (!x) return;
-  ui.prevTab = 'notifications'; ui.nav = 'fwd'; ui.drawer = false; ui.catPage = null; ui.openList = null;
+  ui.prevTab = 'notifications'; ui.nav = 'fwd'; ui.drawer = false; ui.catPage = null; ui.openList = null; ui.listsPage = null;
   if (x.type === 'shared') { const l = listById(x.n.list_id); if (l) { ui.tab = listHome(l) || 'general'; ui.openList = l.id; } else ui.tab = 'now'; }
   else if (x.type === 'due') { if (x.item) { render(); gotoItem(x.item.id); return; } ui.tab = 'now'; }
   else if (x.type === 'activity') { ui.tab = 'score'; if (ringById(x.ring)) ui.catPage = x.ring; }
@@ -2689,13 +2815,13 @@ function setupBanner() {
 document.addEventListener('click', async e => {
   if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
   const tab = e.target.closest('[data-tab]');
-  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; ui.catPage = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
+  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; ui.catPage = null; ui.listsPage = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#bellBtn')) { if (ui.tab !== 'notifications') { ui.nav = 'fwd'; ui.tab = 'notifications'; ui.openList = null; ui.catPage = null; } ui.drawer = false; meta.tab = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#settingsBtn')) { ui.tab = 'settings'; ui.drawer = false; render(); return; }
   if (e.target.closest('#menuBtn') || e.target.closest('#scrim')) { ui.drawer = !ui.drawer && !e.target.closest('#scrim'); render(); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
   const id = a.closest('.item')?.dataset.id, act = a.dataset.act;
-  if (act === 'toggle') { const it = byId(id); doneTodayRep(it) ? uncomplete(id) : isOpen(it) ? complete(id) : uncomplete(id); }
+  if (act === 'toggle') { const it = byId(id); doneTodayRep(it) ? uncomplete(id) : isOpen(it) ? complete(id) : uncomplete(id); touchList(listsOfItem(id)); }
   else if (act === 'edit') openSheet({ ...byId(id) }, false);
   else if (act === 'menu') { ui.drawer = true; render(); }
   else if (act === 'pin') { const it = byId(a.closest('.item').dataset.id); upsertItem({ ...it, pinned: !it.pinned }); }
@@ -2749,13 +2875,17 @@ document.addEventListener('click', async e => {
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }
   else if (act === 'newlist') openListSheet(null, a.dataset.kind || 'shopping');
-  else if (act === 'openlist') { const k = listHome(listById(a.dataset.id)) || 'general'; ui.nav = 'fwd'; ui.tab = k; ui.openList = a.dataset.id; meta.tab = k; meta.lastCat = k; persist(); render(); window.scrollTo(0, 0); }
+  else if (act === 'openlist') { const k = listHome(listById(a.dataset.id)) || 'general'; if (ui.listsPage !== k) ui.listsPage = null; ui.nav = 'fwd'; ui.tab = k; ui.openList = a.dataset.id; meta.tab = k; meta.lastCat = k; persist(); touchList(a.dataset.id); render(); window.scrollTo(0, 0); }
+  else if (act === 'alllists') { ui.nav = 'fwd'; ui.listsPage = a.dataset.kind; ui.openList = null; render(); window.scrollTo(0, 0); }
+  else if (act === 'alllists-back') { ui.nav = 'back'; ui.listsPage = null; render(); window.scrollTo(0, 0); }
+  else if (act === 'tack') toggleTack(a.dataset.id);
+  else if (act === 'allitems') { ui.allItems = { ...(ui.allItems || {}), [a.dataset.cat]: !ui.allItems?.[a.dataset.cat] }; render(); }
   else if (act === 'backlist') { ui.nav = 'back'; ui.openList = null; render(); }
-  else if (act === 'editlist') openListSheet(listById(a.dataset.id));
+  else if (act === 'editlist') openListSettings(listById(a.dataset.id));
   else if (act === 'deletelist') { const l = listById(a.dataset.id); closeSheet(); if (l) { upsertItem({ ...l, deleted: true }); ui.openList = null; render(); toast(`Deleted list “${l.name}”`, () => upsertItem({ ...l, deleted: false })); } }
   else if (act === 'addtolist') openAddToListSheet(listById(a.dataset.id));
-  else if (act === 'removefromlist') removeListItem(a.dataset.list, id);
-  else if (act === 'list-share') openListShareSheet(listById(a.dataset.id));
+  else if (act === 'removefromlist') { removeListItem(a.dataset.list, id); touchList(a.dataset.list); }
+  else if (act === 'list-share') openListSettings(listById(a.dataset.id));
   else if (act === 'list-leave') { if (confirmLeaveList()) leaveList(a.dataset.id); }
   else if (act === 'list-invite-cancel') cancelListInvite(a.dataset.list, a.dataset.id);
   else if (act === 'list-inv-accept') acceptListInvite(myListInvites.find(i => i.id === a.dataset.id));
@@ -2856,7 +2986,7 @@ document.addEventListener('touchcancel', () => { if (ptr?.active) setPtr(0, { an
 
 // ── v1.30.9: swipe gestures (phones and tablets) ────────────────────────────
 // Edge swipe (from the left 24px) drags the side panel in; a right swipe anywhere else goes back.
-const navKey = () => `${ui.tab}|${ui.openList || ''}|${ui.catPage || ''}`;
+const navKey = () => `${ui.tab}|${ui.openList || ''}|${ui.catPage || ''}|${ui.listsPage || ''}`;
 function trackHistory() {
   const k = navKey();
   if (ui.lastKey && ui.lastKey !== k && !ui.skipHist) { (ui.hist ||= []).push(ui.lastKey); if (ui.hist.length > 20) ui.hist.shift(); }
@@ -2865,13 +2995,14 @@ function trackHistory() {
 function goBack() {
   const before = navKey();
   if (ui.openList) ui.openList = null;
+  else if (ui.listsPage) ui.listsPage = null;   // v1.40: the Lists page
   else if (ui.catPage) ui.catPage = null;
   else if (ui.tab === 'whatsnew') ui.tab = ui.prevTab && ui.prevTab !== 'whatsnew' ? ui.prevTab : 'now';
   else if (ui.tab === 'categories') ui.tab = 'settings';
   else {
     const h = ui.hist || []; while (h.length && h[h.length - 1] === before) h.pop();
     const k = h.pop(); if (!k) return false;
-    const [tab, list, cat] = k.split('|'); ui.tab = tab; ui.openList = list || null; ui.catPage = cat || null;
+    const [tab, list, cat, lp] = k.split('|'); ui.tab = tab; ui.openList = list || null; ui.catPage = cat || null; ui.listsPage = lp || null;
   }
   const h = ui.hist || []; if (h.length && h[h.length - 1] === navKey()) h.pop();
   ui.skipHist = true; ui.nav = 'back'; ui.drawer = false; meta.tab = ui.tab; persist(); render(); window.scrollTo(0, 0);
@@ -2948,10 +3079,10 @@ function swipeAct(wrap) {
 }
 function unpinThing(kind, id) {
   const before = JSON.parse(JSON.stringify(prefs()));
-  if (kind === 'task') { const it = byId(id); if (!it) return; upsertItem({ ...it, pinned: false }); toast(`Unpinned ${it.title}`, () => upsertItem({ ...byId(id), pinned: true })); return; }
+  if (kind === 'task') { const it = byId(id); if (!it) return; upsertItem({ ...it, pinned: false }); toast(`Removed ${it.title} from Favorites`, () => upsertItem({ ...byId(id), pinned: true })); return; }
   const p = { ...prefs() }, label = kind === 'cat' ? CATS[id]?.label : listById(id)?.name;
   if (kind === 'cat') p.pinnedLists = (p.pinnedLists || []).filter(k => k !== id); else p.pinnedListIds = (p.pinnedListIds || []).filter(k => k !== id);
-  upsertItem(p); toast(`Unpinned ${label || ''}`, () => upsertItem({ ...prefs(), pinnedLists: before.pinnedLists, pinnedListIds: before.pinnedListIds }));
+  upsertItem(p); toast(`Removed ${label || ''} from Favorites`, () => upsertItem({ ...prefs(), pinnedLists: before.pinnedLists, pinnedListIds: before.pinnedListIds }));
 }
 document.addEventListener('pointerdown', e => {
   if (swOpen && !e.target.closest('[data-swipe-go]')) { closeSwipe(); swOpen = null; suppressClick = true; setTimeout(() => suppressClick = false, 300); return; }

@@ -997,3 +997,75 @@ button.rl-row { flex-wrap: wrap; }
 .quiet-card[data-act="open-dnd"] p, .quiet-card[data-act="open-dnd"] h3 { padding-right: 24px; }
 .dnd-card { transition: box-shadow .4s ease; }
 .dnd-card.dnd-glow { box-shadow: 0 0 0 3px color-mix(in srgb, #5e5ce6 45%, transparent); }
+
+/* ── v1.40 ───────────────────────────────────────────────────────────────── */
+/* list cards in a 2-column grid, with a progress ring next to the name */
+.lgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.lcard { position: relative; background: var(--card); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; cursor: pointer; text-align: left; }
+.lcard:active { transform: scale(.985); }
+.lc-h { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.lc-ring { flex: none; display: grid; }
+.lc-nm { min-width: 0; display: flex; flex-direction: column; }
+.lc-nm b { font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-nm small { color: var(--muted); font-size: 12.5px; }
+.lcard .lc-nm { padding-right: 18px; }
+.lc-by { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-sh { display: flex; align-items: center; }
+.lc-sh .face, .lrow .face, .ld-sub .face, .tl-row .face, .tl-list .face { width: 20px; height: 20px; font-size: 10px; box-shadow: 0 0 0 2px var(--card); }
+.ld-sub .face { box-shadow: 0 0 0 2px var(--bg); }
+.lc-tack { position: absolute; top: 10px; right: 10px; color: var(--accent); line-height: 0; }
+.lc-tack svg { width: 16px; height: 16px; }
+/* the "Other lists" stack: clear edges (shadow + hairline), darker layers behind */
+.lstack { position: relative; margin-bottom: 12px; cursor: pointer; }
+.lstack .lcard { position: relative; z-index: 2; height: 100%; box-sizing: border-box; justify-content: center; box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.08); }
+.lstack::before, .lstack::after { content: ''; position: absolute; border-radius: var(--radius); box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.1); }
+.lstack::before { top: 6px; bottom: -6px; left: 7px; right: 7px; z-index: 1; background: color-mix(in srgb, var(--card) 92%, #000); }
+.lstack::after { top: 12px; bottom: -12px; left: 14px; right: 14px; z-index: 0; background: color-mix(in srgb, var(--card) 84%, #000); }
+.ls-ic { display: flex; } .ls-ic span { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--card); margin-left: -6px; background: color-mix(in srgb, var(--accent) 22%, var(--bg)); }
+.ls-ic span:first-child { margin-left: 0; }
+.ls-t { font-size: 15.5px; }
+/* All items: Show all / Show less at the bottom */
+.ai-more { display: block; width: 100%; border: 0; border-top: .5px solid var(--line); background: var(--card); color: var(--accent); font-weight: 600; padding: 12px; font-size: 15px; }
+.ai-solo .ai-more { border-top: 0; }
+/* the Lists page: rows with a thumbtack */
+.lrow { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 14px; border-bottom: .5px solid var(--line); background: var(--card); cursor: pointer; }
+.lrow:last-child { border-bottom: 0; }
+.lrow .lc-nm { flex: 1; }
+.lrow .lc-nm small { display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; }
+.tack { flex: none; border: 0; background: none; color: var(--muted); opacity: .55; padding: 8px; display: grid; place-items: center; }
+.tack.on, .tack-btn.on { color: var(--accent); opacity: 1; }
+.tack-btn { display: grid; place-items: center; color: var(--muted); }
+/* list page header: ring, title, sharing, then 📌 ★ ⋯ */
+.ld-top { display: flex; align-items: center; gap: 12px; margin: 2px 0 12px; }
+.ld-ring { flex: none; display: grid; }
+.ld-t { min-width: 0; flex: 1; }
+.ld-t h2 { margin: 0; font-size: 22px; overflow-wrap: anywhere; }
+.ld-sub { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--muted); margin-top: 2px; }
+.ld-acts { display: flex; gap: 6px; flex: none; }
+/* List settings */
+.lm-label { margin: 4px 4px 0; }
+.lm-sec { background: var(--card); border-radius: 14px; overflow: hidden; }
+.lm-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 14px; border: 0; border-bottom: .5px solid var(--line); background: none; font-size: 15px; color: var(--text); text-align: left; }
+.lm-row:last-child { border-bottom: 0; }
+.lm-row .member-chip { padding: 2px 0; }
+.lm-row small { margin-left: auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.lm-add { color: var(--accent); font-weight: 600; padding: 12px 14px; }
+.lm-grid { padding: 10px 14px 12px; border-top: .5px solid var(--line); }
+/* add / edit sheet: List row + picker */
+.panel[data-view=list] .sub-view[data-view=list] { display: flex; }
+.tl-row { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: var(--card); border-radius: 14px; padding: 12px 14px; font-size: 16px; color: var(--text); text-align: left; }
+.tl-row .ti { width: 30px; height: 30px; border-radius: 9px; background: var(--tile); color: var(--tile-ink); display: grid; place-items: center; flex: none; }
+.tl-row .ti svg { width: 18px; height: 18px; }
+.tl-row .v { margin-left: auto; color: var(--muted); font-size: 15px; display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.tl-row .chev { color: var(--muted); font-size: 20px; }
+.tl-hint { margin: 0 4px; }
+.tl-list .faces { margin-left: 8px; }
+.tl-add { color: var(--accent); font-weight: 600; }
+.tl-new { display: flex; gap: 8px; } .tl-new input { flex: 1; min-width: 0; } .tl-new .primary { flex: none; }
+/* Assign to: avatar circles; the ✓ badge sits on the edge (photos stay round via the image's own radius) */
+.avatar-pick .av-big { overflow: visible; }
+.as-av { display: flex; flex-wrap: wrap; gap: 18px; padding: 4px 2px 2px; }
+.as-av .avatar-pick { width: 56px; }
+.as-av .av-big { width: 46px; height: 46px; font-size: 17px; }
+.as-wrap .label { margin: 0 4px 6px; }
+.sh-by { margin: 0 4px -4px; font-size: 13.5px; color: var(--muted); }

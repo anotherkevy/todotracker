@@ -4,6 +4,31 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.40.0',
+    date: '2026-12-03',
+    released: '2026-12-03T12:34:43-08:00',
+    highlights: [
+      'Lists are cards with a progress ring, who made them and who they\'re shared with',
+      'Pin a list to the top with 📌; Pinned is now called Favorites',
+      'Pick a list and tap an avatar to assign, right from a task',
+    ],
+    changes: [
+      'Lists in each category are cards in two columns, each with a progress ring, who created it and the faces of the people it\'s shared with',
+      'With more than 4 lists, the last spot is an "Other lists" stack that opens a page with every list in that category',
+      'Tap 📌 to pin a list to the top of its category. The rest are sorted by when you last opened or changed them',
+      'The ★ page is now called Favorites, so "pin" only means the 📌',
+      '"To-dos" is now "All items", showing 5 at a time with Show all at the bottom (add with the + button)',
+      'A list page shows its ring and who it\'s shared with next to the name; ⋯ opens List settings, where you rename it and manage the people',
+      'Adding or editing a task can put it in a list ("List" under the Category, Priority and Schedule buttons)',
+      'Shared tasks show who created them, and you assign one by tapping a face',
+    ],
+    shots: [
+      { src: 'whatsnew/1.40.0-lists.jpg', caption: 'List cards' },
+      { src: 'whatsnew/1.40.0-all-lists.jpg', caption: 'All lists, pin to top' },
+      { src: 'whatsnew/1.40.0-edit.jpg', caption: 'List and Assign to' },
+    ],
+  },
+  {
     version: '1.39.0',
     date: '2026-12-02',
     released: '2026-12-02T23:57:35-08:00',
