@@ -11,20 +11,22 @@ const MON = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|a
 const LISTS = { errands: 'errands', errand: 'errands', shopping: 'shopping', shop: 'shopping', home: 'household', household: 'household',
   chores: 'household', daily: 'daily', habits: 'daily', finance: 'finance', finances: 'finance', money: 'finance', desk: 'desk', laptop: 'desk', work: 'desk', gym: 'gym', fitness: 'gym', workouts: 'gym', training: 'gym', general: 'general', misc: 'general', other: 'general' };
 
-// Store name patterns → store section. Order matters (first match wins).
+// Store name patterns → shopping list. Order matters (first match wins).
+// v1.41: stores map to the 6 default shopping lists: Online, Groceries, Costco, Hardware store, Gear, Furniture.
 const STORES = [
-  ["costco|sam'?s club|bj'?s(?: wholesale)?|bulk store|wholesale|in bulk", 'Costco / Bulk'],
-  ["grocery store|grocery|groceries|supermarket|safeway|trader joe'?s?|tj'?s|whole foods|kroger|ralphs|vons|sprouts|aldi|publix|h-?e-?b|wegmans|albertsons|food ?4 ?less|99 ranch|h ?mart|farmers'? market", 'Groceries'],
-  ['amazon', 'Amazon'], ['target', 'Target'], ['walmart', 'Walmart'], ['home depot', 'Home Depot'], ["lowe'?s", "Lowe's"],
-  ['best buy', 'Best Buy'], ['ikea', 'IKEA'], ['cvs', 'CVS'], ['walgreens', 'Walgreens'], ['rite aid', 'Rite Aid'],
-  ['apple store', 'Apple Store'], ['rei', 'REI'], ['nordstrom', 'Nordstrom'], ["macy'?s", "Macy's"], ['sephora', 'Sephora'],
-  ['ulta', 'Ulta'], ['petco', 'Petco'], ['petsmart', 'PetSmart'], ['chewy', 'Chewy'], ['etsy', 'Etsy'], ['ebay', 'eBay'],
-  ['wayfair', 'Wayfair'], ['zara', 'Zara'], ['uniqlo', 'Uniqlo'], ['nike', 'Nike'], ['staples', 'Staples'],
-  ['michaels', 'Michaels'], ['ace hardware', 'Ace Hardware'], ['dollar tree', 'Dollar Tree'], ['tj ?maxx', 'TJ Maxx'],
-  ['marshalls', 'Marshalls'], ['old navy', 'Old Navy'], ['h&m', 'H&M'], ['dick\'?s(?: sporting goods)?', "Dick's"],
+  ["costco|sam'?s club|bj'?s(?: wholesale)?|bulk store|wholesale|in bulk", 'Costco'],
+  ["home depot|lowe'?s|ace hardware|hardware store|harbor freight|menards", 'Hardware store'],
+  ["rei|dick'?s(?: sporting goods)?|sporting goods|outdoor store|patagonia|north face|backcountry|nike", 'Gear'],
+  ["ikea|wayfair|west elm|crate (?:&|and) barrel|pottery barn|cb2|furniture store|ashley(?: furniture)?|article", 'Furniture'],
+  ["amazon|etsy|ebay|chewy|temu|shein|aliexpress", 'Online'],
+  ["grocery store|grocery|groceries|supermarket|safeway|trader joe'?s?|tj'?s|whole foods|kroger|ralphs|vons|sprouts|aldi|publix|h-?e-?b|wegmans|albertsons|food ?4 ?less|99 ranch|h ?mart|farmers'? market|qfc|target|walmart|cvs|walgreens|rite aid|dollar tree", 'Groceries'],
 ];
 const BULK_ITEMS = /\b(toilet paper|tp|paper towels?|water bottles|sparkling water|la ?croix|trash bags|garbage bags|laundry detergent|detergent|diapers|wipes|dishwasher pods|kirkland)\b/i;
-const GROCERY_ITEMS = /\b(milk|eggs?|bread|butter|cheese|yogurt|cream|bananas?|apples?|oranges?|berries|strawberries|grapes|lemons?|limes?|fruit|veggies|vegetables|lettuce|spinach|kale|tomato(es)?|onions?|garlic|potato(es)?|avocados?|carrots?|broccoli|peppers?|cucumbers?|chicken|beef|pork|steak|bacon|turkey|ham|fish|salmon|tuna|shrimp|tofu|rice|pasta|noodles|cereal|oatmeal|oats|granola|coffee( beans)?|tea|juice|soda|snacks?|chips|crackers|cookies|chocolate|ice cream|flour|sugar|salt|pepper|olive oil|cooking oil|vinegar|ketchup|mustard|mayo|sauce|salsa|hummus|peanut butter|jam|honey|toothpaste|toothbrush(es)?|floss|mouthwash|shampoo|conditioner|body wash|soap|hand soap|deodorant|razors?|lotion|sunscreen|tissues|kleenex|toilet paper|paper towels?|dish soap|sponges?|detergent|trash bags|diapers|wipes|batteries|light ?bulbs?|groceries|dog food|cat food|cat litter|vitamins|medicine|advil|tylenol)\b/i;
+const GROCERY_ITEMS = /\b(milk|eggs?|bread|butter|cheese|yogurt|cream|bananas?|apples?|oranges?|berries|strawberries|grapes|lemons?|limes?|fruit|veggies|vegetables|lettuce|spinach|kale|tomato(es)?|onions?|garlic|potato(es)?|avocados?|carrots?|broccoli|peppers?|cucumbers?|chicken|beef|pork|steak|bacon|turkey|ham|fish|salmon|tuna|shrimp|tofu|rice|pasta|noodles|cereal|oatmeal|oats|granola|coffee( beans)?|tea|juice|soda|snacks?|chips|crackers|cookies|chocolate|ice cream|flour|sugar|salt|pepper|olive oil|cooking oil|vinegar|ketchup|mustard|mayo|sauce|salsa|hummus|peanut butter|jam|honey|toothpaste|toothbrush(es)?|floss|mouthwash|shampoo|conditioner|body wash|soap|hand soap|deodorant|razors?|lotion|sunscreen|tissues|kleenex|toilet paper|paper towels?|dish soap|sponges?|detergent|trash bags|diapers|wipes|groceries|dog food|cat food|cat litter|vitamins|medicine|advil|tylenol)\b/i;
+const HARDWARE_ITEMS = /\b(screws?|nails|bolts|nuts and bolts|hinges?|anchors|wall anchors|hooks|paint|primer|paint ?brush(es)?|rollers?|caulk|spackle|sandpaper|drill( bits?)?|hammer|screwdriver|wrench|pliers|tape measure|duct tape|painter'?s tape|zip ties|glue|super ?glue|wd-?40|light ?bulbs?|batteries|extension cords?|power strip|outlet covers?|smoke detector|air filters?|furnace filter|lumber|plywood|2x4s?|pvc|pipe|plumbing|faucet|shower ?head|weather ?strip(ping)?|mulch|potting soil|soil|fertilizer|grass seed|hose|shovel|rake|ladder|tool ?box|tools?)\b/i;
+const GEAR_ITEMS = /\b(tent|sleeping bags?|sleeping pad|backpack|day ?pack|hiking (boots|shoes|poles)|trekking poles|camp(ing)? (stove|chairs?|gear)|camping|headlamp|lantern|cooler|hydration pack|rain jacket|down jacket|fleece|base ?layers?|ski(s|ing)?( boots| goggles)?|snowboard|helmet|climbing (shoes|harness)|harness|chalk bag|carabiners?|crash pad|yoga mat|dumbbells?|kettlebells?|resistance bands|foam roller|boxing gloves|hand wraps|shin guards|mouth ?guard|running shoes|bike (lock|lights|pump)|wetsuit|life jacket|paddle|fishing (rod|gear))\b/i;
+const FURNITURE_ITEMS = /\b(couch|sofa|sectional|loveseat|armchair|accent chair|chairs?|dining table|coffee table|side table|end table|desk|desk chair|office chair|dresser|nightstand|bed ?frame|headboard|mattress|bookshelf|bookcase|shelves|shelving|cabinet|wardrobe|tv stand|media console|ottoman|bench|bar stools?|stools?|rug|area rug|floor lamp|table lamp|lamp|mirror|curtains|blinds|futon|crib)\b/i;
+const ONLINE_WORDS = /\b(online|order online|on amazon|on etsy|on ebay)\b/i;
 
 // Personal places: Muok = Kevin's Muay Thai gym.
 // Category keyword rules. "start" rules only match the first word(s); "any" match anywhere.
@@ -214,8 +216,12 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
   }
   // collaborators only exist on the shared Household list
   if (out.assignee) { if (!out.cat) out.cat = 'household'; else if (out.cat !== 'household') delete out.assignee; }
-  if (out.cat === 'shopping' && !out.store) {
-    if (BULK_ITEMS.test(body)) out.store = 'Costco / Bulk';
+  if (out.cat === 'shopping' && !out.store) {   // v1.41: pick a default shopping list from the words
+    if (ONLINE_WORDS.test(String(input || ''))) out.store = 'Online';
+    else if (FURNITURE_ITEMS.test(body)) out.store = 'Furniture';
+    else if (GEAR_ITEMS.test(body)) out.store = 'Gear';
+    else if (HARDWARE_ITEMS.test(body)) out.store = 'Hardware store';
+    else if (BULK_ITEMS.test(body)) out.store = 'Costco';
     else if (GROCERY_ITEMS.test(body)) out.store = 'Groceries';
   }
   if (/\b(online|on (my|the) laptop|on (my|the) computer)\b/i.test(s) && out.cat !== 'shopping') { out.ctx = ['laptop']; }
@@ -236,4 +242,18 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
   out.title = t ? cap(t) : '';
   out.changed = out.title !== String(input || '').trim();
   return out;
+}
+
+// v1.41: which default shopping list a shopping item belongs in, from its words alone (used when the
+// category is already Shopping but the text had no store or buying verb, e.g. "hiking boots").
+export function shopListFor(text) {
+  const t = String(text || '');
+  for (const [pat, name] of STORES) if (new RegExp(`\\b(?:${pat})\\b`, 'i').test(t)) return name;
+  if (ONLINE_WORDS.test(t)) return 'Online';
+  if (FURNITURE_ITEMS.test(t)) return 'Furniture';
+  if (GEAR_ITEMS.test(t)) return 'Gear';
+  if (HARDWARE_ITEMS.test(t)) return 'Hardware store';
+  if (BULK_ITEMS.test(t)) return 'Costco';
+  if (GROCERY_ITEMS.test(t)) return 'Groceries';
+  return null;
 }

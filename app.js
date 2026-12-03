@@ -1,4 +1,4 @@
-import { parseEntry } from './parse.js';
+import { parseEntry, shopListFor } from './parse.js';
 // Life Todo — app logic.
 // ─────────────────────────────────────────────────────────────────────────────
 // DATA-SAFETY RULES FOR FUTURE UPDATES
@@ -8,11 +8,14 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.40.0';
-const ITEM_SCHEMA = 3;
+const APP_VERSION = '1.41.0';
+const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
-const DEFAULT_STORES = ['Costco / Bulk', 'Groceries'];
+// v1.41: shopping is sorted into 6 default lists (an item's `store` names its default list)
+const SHOP_LISTS = [['online', 'Online', '🌐'], ['groceries', 'Groceries', '🥕'], ['costco', 'Costco', '📦'], ['hardware', 'Hardware store', '🔨'], ['gear', 'Gear', '🎒'], ['furniture', 'Furniture', '🛋️']];
+const DEFAULT_STORES = SHOP_LISTS.map(x => x[1]);
+const mapStore = s => !s ? null : DEFAULT_STORES.includes(s) ? s : /costco|bulk/i.test(s) ? 'Costco' : (shopListFor(s) || 'Groceries');
 const LS_ITEMS = 'lifetodo.items.v1';
 const LS_META = 'lifetodo.meta';
 const LS_DIRTY = 'lifetodo.dirty';
@@ -123,7 +126,9 @@ function migrateItem(it) {
   }
   // v3: priority is none/low/medium/high ('normal' → none)
   if (it.v < 3) { if (it.priority === 'normal') it.priority = null; it.v = 3; }
-  // Future: if (it.v < 4) { ...; it.v = 4; }
+  // v4 (v1.41): old stores move to the default shopping lists (Costco / Bulk → Costco, Amazon → Online, IKEA → Furniture…; others → Groceries)
+  if (it.v < 4) { if (it.cat === 'shopping' && it.store) it.store = mapStore(it.store); it.v = 4; }
+  // Future: if (it.v < 5) { ...; it.v = 5; }
   return it;
 }
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
@@ -138,7 +143,7 @@ function upsertItem(it, { silent } = {}) {
 }
 function newItem(cat, title, extra = {}) {
   const c = CATS[cat] || BUILTIN_CATS[cat] || { ctx: [] };
-  const d = cat === 'shopping' ? { store: 'Groceries' } : {};   // no default due date or repeat — only what you specify
+  const d = {};   // no default due date, repeat or list — only what you specify (v1.41: shopping has no default store either)
   return { id: uid(), v: ITEM_SCHEMA, cat, title, notes: '', ctx: [...c.ctx],
     priority: null, due: null, recur: null, createdAt: new Date().toISOString(), ...d, ...extra };
 }
@@ -280,8 +285,9 @@ function complete(id) {
   const reached = ptsBefore < goal && ptsAfter >= goal;
   // v1.34.3: no points in the pop-up (points live on Activity)
   const nextTxt = n.recur && n.cat !== 'daily' ? `Next: ${fmtDate(n.due)}` : '';
-  const cel = reached
-    ? { icon: '🎉', title: 'Productive day!', sub: 'You reached your daily goal' }
+  const fin = (() => { try { return listsOfItem(id).map(listById).find(l => l && isListDone(l)); } catch { return null; } })();   // v1.41
+  const cel = fin ? { icon: '🎉', title: `Completed ${fin.name}`, sub: 'Moved to Archived' }
+    : reached ? { icon: '🎉', title: 'Productive day!', sub: 'You reached your daily goal' }
     : { icon: '✓', title: n.title, sub: nextTxt };
   toast('', () => upsertItem(before), { center: true, ...cel });
 }
@@ -303,6 +309,10 @@ function completionsByDay() {
     if (it.cat === 'daily' || it.recur) (it.history || []).forEach(d => { if (!sh || !it.historyBy?.[d] || it.historyBy[d] === me) add(d, it); });
     else if (it.done && it.doneAt && (!sh || !it.doneBy || it.doneBy === me)) add(ymd(new Date(it.doneAt)), it);
   }
+  // v1.41: a finished list pays a bonus of LIST_BONUS points, split by how many of its items each person checked off.
+  // It lives only while the list is finished (uncheck an item → it's gone; finish again → it's back, dated that day).
+  try { for (const l of shoppingLists()) { const c = listCompletion(l), pts = listBonusMine(c);
+    if (pts) (map[c.date] ||= []).push({ id: 'listdone-' + l.id, title: `🎉 Completed ${l.name}`, cat: listHome(l) || listKind(l), pts, bonus: true, listDone: true }); } } catch {}
   return map;
 }
 function penaltiesByDay() {
@@ -454,7 +464,7 @@ const FLAG_IC = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="tr
 const pflag = p => `<span class="pflag pf-${p}" role="img" aria-label="${PRIORITIES.find(x => x[0] === p)?.[1] || p} priority" title="${PRIORITIES.find(x => x[0] === p)?.[1] || p} priority">${FLAG_IC}</span>`;
 function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false, rec = null, readonly = false, doneRep = false, unpin = false } = {}) {
   const open = doneRep ? false : isOpen(it), du = daysUntil(it), m = [];
-  if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
+  if (lists) { const n = shoppingLists().filter(l => !l.dflt && (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
   if (it.hh || it.sl) {
     if (it.assignee) { const nm = assigneeNeedsName(it); m.push(`<span class="chip assignee ${it.assignee === user?.id ? 'me' : ''} ${nm ? '' : 'avatar-only'}">${assigneeAvatar(it.assignee)}${nm ? ' ' + esc(memberNameAny(it.assignee)) : ''}</span>`); }
     if (it.createdBy && it.createdBy !== user?.id) m.push(`<span class="by">by ${esc(memberNameAny(it.createdBy))}</span>`);
@@ -491,10 +501,8 @@ const cmp = (a, b) => {
   if (p(a) !== p(b)) return p(a) - p(b);
   return (a.createdAt || '') < (b.createdAt || '') ? -1 : 1;
 };
-const storesInUse = () => {
-  const s = new Set(DEFAULT_STORES);
-  items.forEach(i => { if (i.cat === 'shopping' && !i.deleted && i.store) s.add(i.store); });
-  return [...DEFAULT_STORES, ...[...s].filter(x => !DEFAULT_STORES.includes(x)).sort((a, b) => a.localeCompare(b))];
+const storesInUse = () => {   // v1.41: the default shopping lists
+  return [...DEFAULT_STORES];
 };
 
 // ── App state ───────────────────────────────────────────────────────────────
@@ -949,6 +957,8 @@ function viewCatPage(rid) {   // v1.31.4: a ring's page (its categories together
       <p class="muted small">${esc(ring.cats.map(k => CATS[k].label).join(' · ') || 'No categories')}</p><p class="muted small">${pct}% of this ${kind}'s goal · ${left ? `${left} day${left === 1 ? '' : 's'} left` : 'last day'}</p>${pill}</div></div>
     <div class="seg3 seg2" role="tablist">${['week', 'month'].map(k => `<button class="${k === kind ? 'on' : ''}" data-act="catspan" data-v="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
     <div class="stat-row"><div class="stat"><b>${wk.pts} / ${wk.goalSpan}</b><span>pts this week</span></div><div class="stat"><b>${mo.pts}</b><span>pts this month</span></div><div class="stat"><b>🔥 ${wk.streak}</b><span>week streak</span></div></div>`;
+  { const wkStart = weekStartOf(t), fins = shoppingLists().map(l => [l, listCompletion(l)]).filter(([l, c]) => c && c.date >= wkStart && ring.cats.includes(listHome(l)));   // v1.41
+    if (fins.length) h += `<div class="cp-lists">🎉 ${fins.length} list${fins.length === 1 ? '' : 's'} completed this week<small>${fins.map(([l]) => esc(l.name)).join(' · ')}</small></div>`; }
   const pbd = catPointsByDay(), ptsOn = d => d <= t ? ring.cats.reduce((a, k) => a + ((pbd[d] || {})[k] || 0), 0) : null;
   let bars;
   if (kind === 'week') { const st = weekStartOf(t); bars = [...Array(7)].map((_, i) => { const d = addDays(st, i); return { v: ptsOn(d), l: parseD(d).toLocaleDateString(undefined, { weekday: 'narrow' }), now: d === t }; }); }
@@ -1011,14 +1021,11 @@ function viewCat(cat) {
     const done = closed.length, total = all.length;
     h += total ? `<div class="summary"><div class="bar"><i style="width:${total ? 100 * done / total : 0}%"></i></div><span>${done} of ${total} done today</span></div>` : '';
     h += section('', open.concat(closed));
-  } else if (cat === 'shopping') {
-    if (ui.openList && listById(ui.openList)) return listDetailView(listById(ui.openList));
-    if (ui.listsPage === cat) return viewAllLists(cat);
-    h += shoppingListsSection();
-    h += shoppingTodos(open, closed);
   } else {
     // v1.25.9 / v1.27.5: lists at the top, loose to-dos below (every category except Daily)
     if (ui.openList && listById(ui.openList) && listHome(listById(ui.openList)) === cat) return listDetailView(listById(ui.openList));
+    if (ui.openList && leftCopyById(ui.openList)) return viewLeftCopy(leftCopyById(ui.openList));   // v1.41
+    if (ui.archPage === cat) return viewArchived(cat);
     if (ui.listsPage === cat) return viewAllLists(cat);
     if (cat === 'household') h += householdMovedNote();
     h += shoppingListsSection(cat);
@@ -1034,7 +1041,7 @@ function viewCat(cat) {
     if (shown.length) h += `<div class="list">${shown.map(i => row(i, { lists: true })).join('')}${allItemsBtn(cat, ordered.length)}</div>`;
     if (closed.length) {
       const showing = ui.showDone[cat];
-      h += `<div class="sec-h"><button class="link" data-act="showdone" data-cat="${cat}">${showing ? 'Hide' : 'Show'} completed (${closed.length})</button></div>`;
+      h += `<div class="sec-h"><button class="link" data-act="showdone" data-cat="${cat}">${showing ? 'Hide' : 'Show'} completed (${closed.length})</button>${showing && cat === 'shopping' ? '<button class="link" data-act="clearcart">Clear</button>' : ''}</div>`;   // v1.41: replaces "In the cart"
       if (showing) h += `<div class="list">${closed.sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, 40).map(i => row(i)).join('')}</div>`;
     }
   }
@@ -1053,12 +1060,20 @@ const listKind = l => l?.kind || 'shopping';
 // where a list shows up: its own category, or General for a shared list from a category you don't have
 // (someone else's custom category). Lists from your hidden / deleted categories don't show at all.
 const listHome = l => CATS[listKind(l)] ? listKind(l) : (l.shared && !catKnownToMe(listKind(l)) ? 'general' : null);
-const privateListDefs = () => items.filter(i => i.cat === '_list' && !i.deleted);
+const privateListDefs = () => items.filter(i => i.cat === '_list' && !i.deleted && !i.archived);
+// v1.41: copies of shared lists you left (read-only, under Archived → Shared)
+const leftCopies = kind => items.filter(i => i.cat === '_list' && !i.deleted && i.archived === 'left' && (!kind || (CATS[i.kind] ? i.kind : 'general') === kind))
+  .sort((a, b) => (b.leftAt || '').localeCompare(a.leftAt || ''));
+const leftCopyById = id => items.find(i => i.id === id && i.cat === '_list' && i.archived === 'left' && !i.deleted);
 function shoppingLists(kind) {
   const priv = privateListDefs().map(l => ({ ...l, kind: listKind(l), shared: false }));
   const shared = sharedLists.map(l => ({ id: l.id, name: l.name, kind: listKind(l), stores: l.stores || [], shared: true, ownerId: l.ownerId, members: l.members || [], invites: l.invites || [], createdAt: l.createdAt,
     itemIds: items.filter(i => i.sl === l.id && !i.deleted).map(i => i.id) }));
-  return [...priv, ...shared].filter(l => listHome(l) && (!kind || listHome(l) === kind)).sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
+  // v1.41: the 6 default shopping lists — shopping items whose `store` names them and that aren't in another list
+  const inOther = new Set(priv.flatMap(l => l.itemIds || []));
+  const dflt = CATS.shopping && (!kind || kind === 'shopping') ? SHOP_LISTS.map(([k, name, icon]) => ({ id: 'dl-' + k, name, icon, kind: 'shopping', dflt: true, shared: false, stores: [], createdAt: '',
+    itemIds: items.filter(i => i.cat === 'shopping' && !i.deleted && !i.sl && !i.hh && i.store === name && !inOther.has(i.id)).map(i => i.id) })) : [];
+  return [...dflt, ...priv, ...shared].filter(l => listHome(l) && (!kind || listHome(l) === kind)).sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
 }
 const listById = id => shoppingLists().find(l => l.id === id);
 // hidden = a checked-off repeating item waiting for its next cycle (v1.25.5)
@@ -1068,11 +1083,13 @@ const listItemsOf = l => (l.shared
 function listProgress(l) { const its = listItemsOf(l); const done = its.filter(i => !isOpen(i)).length; return { its, done, total: its.length }; }
 function addListItem(listId, itemId) {
   const l = listById(listId); if (!l) return; const it = byId(itemId); if (!it) return;
+  if (l.dflt) { if (it.store !== l.name) upsertItem({ ...it, store: l.name }, { silent: true }); return; }   // v1.41
   if (l.shared) { if (it.sl === listId) return; upsertItem({ ...it, sl: listId, createdBy: it.createdBy || user?.id, movedFromPersonal: !it.sl }); }
   else { const def = items.find(i => i.id === listId && i.cat === '_list'); if (!def || (def.itemIds || []).includes(itemId)) return; upsertItem({ ...def, itemIds: [...(def.itemIds || []), itemId] }, { silent: true }); }
 }
 function removeListItem(listId, itemId) {
   const l = listById(listId); if (!l) return;
+  if (l.dflt) { const it = byId(itemId); if (it) upsertItem({ ...it, store: null }); return; }   // v1.41
   if (l.shared) {
     const it = byId(itemId); if (!it) return;
     // drop it from the shared list for everyone (tombstone), but keep it as a personal to-do
@@ -1090,21 +1107,6 @@ function newShoppingList(name, stores, itemIds, kind = 'shopping') {
 
 const ALL_ITEMS_MAX = 5;
 const allItemsBtn = (cat, n) => n > ALL_ITEMS_MAX ? `<button class="ai-more" data-act="allitems" data-cat="${cat}">${ui.allItems?.[cat] ? 'Show less' : `Show all ${n}`}</button>` : '';
-function shoppingTodos(open, closed) {
-  let h = `<div class="sec-h"><span>All items${open.length ? ` · ${open.length}` : ''}</span></div>`;
-  if (!open.length) h += `<p class="empty small-empty">Nothing to buy right now 🎉</p>`;
-  else {
-    // v1.40: store groups stay; together they show the first 5 items until "Show all"
-    const groups = {}; open.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
-    const keys = Object.keys(groups).sort((a, b) => DEFAULT_STORES.indexOf(a) - DEFAULT_STORES.indexOf(b) || a.localeCompare(b));
-    let left = ui.allItems?.shopping ? Infinity : ALL_ITEMS_MAX;
-    for (const st of keys) { if (left <= 0) break; const g = groups[st].sort((a, b) => (b.refund ? 1 : 0) - (a.refund ? 1 : 0)).slice(0, left); left -= g.length;
-      h += `<div class="store-h">${esc(st)} · ${groups[st].length}</div><div class="list">${g.map(i => row(i, { lists: true })).join('')}</div>`; }
-    if (open.length > ALL_ITEMS_MAX) h += `<div class="list ai-solo">${allItemsBtn('shopping', open.length)}</div>`;
-  }
-  if (closed.length) h += `<div class="sec-h"><span>In the cart (${closed.length})</span><button class="link" data-act="clearcart">Clear</button></div><div class="list">${closed.map(i => row(i)).join('')}</div>`;
-  return h;
-}
 // ── v1.40: list cards, the Other lists stack, the Lists page, list pins (📌) and recent order ──────────
 // Pins and "last used" times are yours (synced in prefs: listTacks = [ids], listUsed = { id: iso }).
 const listTacks = () => prefs().listTacks || [];
@@ -1137,27 +1139,69 @@ function listRing(done, total, size = 34) {
 const listFaces = l => l.shared ? `<span class="faces">${(l.members || []).map(face).join('')}</span>` : '';
 const listCreator = l => !l.shared ? 'you' : !l.ownerId ? '' : l.ownerId === user?.id ? 'you' : memberNameAny(l.ownerId);
 const whenLabel = iso => { const d = ymd(new Date(iso)), n = diffDays(d, today()); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 7 ? parseD(d).toLocaleDateString(undefined, { weekday: 'short' }) : fmtDate(d); };
+// ── v1.41: finished lists (Completed), lists you left (Shared), the list bonus ──────────────────────
+const LIST_BONUS = 20;
+// a list is finished when it has items and none is open; who checked what decides the bonus split
+function listCompletion(l) {
+  if (!l || l.dflt) return null;
+  const its = listItemsOf(l); if (!its.length || its.some(isOpen)) return null;
+  const me = user?.id || 'me', counts = {}; let lastT = '', lastBy = null;
+  for (const i of its) {
+    const who = l.shared ? (i.doneBy || i.createdBy || '?') : me, t = i.doneAt || i.updatedAt || '';
+    counts[who] = (counts[who] || 0) + 1; if (t > lastT) { lastT = t; lastBy = who; }
+  }
+  return { date: lastT ? ymd(new Date(lastT)) : today(), at: lastT, counts, total: its.length, lastBy, mine: counts[me] || 0 };
+}
+const isListDone = l => !!listCompletion(l);
+const listBonusMine = c => c && c.mine ? Math.round(LIST_BONUS * c.mine / c.total) : 0;
+// lists on the category page: not finished, and default lists only while they have something in them
+const activeLists = kind => sortedLists(kind).filter(l => !isListDone(l) && !(l.dflt && !listItemsOf(l).some(isOpen)));
+const completedLists = kind => sortedLists(kind).filter(isListDone).sort((a, b) => (listCompletion(b).at || '').localeCompare(listCompletion(a).at || ''));
+const ARCHIVE_IC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>';
 function listGridCard(l) {
-  const { done, total } = listProgress(l), by = listCreator(l), stores = listKind(l) === 'shopping' ? (l.stores || []).join(' · ') : '';
+  const { done, total } = listProgress(l), by = listCreator(l), left = total - done;
   return `<div class="lcard" role="button" tabindex="0" data-act="openlist" data-id="${l.id}">${listTacks().includes(l.id) ? `<span class="lc-tack" aria-label="Pinned">${TACK_IC(true)}</span>` : ''}
-    <div class="lc-h"><span class="lc-ring">${listRing(done, total)}</span><span class="lc-nm"><b>${esc(l.name)}</b><small>${total ? `${done} of ${total} done` : 'Empty'}</small></span></div>
-    ${stores ? `<div class="lc-by">${esc(stores)}</div>` : ''}${by ? `<div class="lc-by">Created by ${esc(by)}</div>` : ''}${l.shared ? `<div class="lc-sh">${listFaces(l)}</div>` : ''}</div>`;
+    <div class="lc-h"><span class="lc-ring">${listRing(done, total)}</span><span class="lc-nm"><b>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</b><small>${l.dflt ? `${left} to get` : total ? `${done} of ${total} done` : 'Empty'}</small></span></div>
+    ${l.dflt ? '<div class="lc-by">Default list</div>' : by ? `<div class="lc-by">Created by ${esc(by)}</div>` : ''}${l.shared ? `<div class="lc-sh">${listFaces(l)}</div>` : ''}</div>`;
 }
 function shoppingListsSection(kind = 'shopping') {
-  const all = sortedLists(kind);
+  const all = activeLists(kind), arch = completedLists(kind).length + leftCopies(kind).length;
   let h = `<div class="sec-h"><span>Lists${all.length ? ` · ${all.length}` : ''}</span><button class="link" data-act="newlist" data-kind="${kind}">+ New list</button></div>`;
-  if (!all.length) return h + `<p class="empty small-empty">No lists yet. Group tasks into lists and share with others.</p>`;
-  const stack = all.length > 4, shown = stack ? all.slice(0, 3) : all;
-  return h + `<div class="lgrid">${shown.map(listGridCard).join('')}${stack ? `<div class="lstack" role="button" tabindex="0" data-act="alllists" data-kind="${kind}"><div class="lcard"><div class="ls-ic"><span></span><span></span><span></span></div><b class="ls-t">Other lists</b><span class="lc-by">${all.length - 3} more · see all ${all.length}</span></div></div>` : ''}</div>`;
+  if (!all.length) h += `<p class="empty small-empty">${arch ? 'No open lists.' : 'No lists yet. Group tasks into lists and share with others.'}</p>`;
+  else { const stack = all.length > 4, shown = stack ? all.slice(0, 3) : all;
+    h += `<div class="lgrid">${shown.map(listGridCard).join('')}${stack ? `<div class="lstack" role="button" tabindex="0" data-act="alllists" data-kind="${kind}"><div class="lcard"><div class="ls-ic"><span></span><span></span><span></span></div><b class="ls-t">Other lists</b><span class="lc-by">${all.length - 3} more · see all ${all.length}</span></div></div>` : ''}</div>`; }
+  if (arch) h += `<button class="cmp-row" data-act="archive" data-kind="${kind}"><span class="ci">${ARCHIVE_IC}</span>Archived<span class="n">${arch}</span><span class="chev">›</span></button>`;
+  return h;
+}
+function viewArchived(cat) {
+  const done = completedLists(cat), gone = leftCopies(cat), name = CATS[cat]?.label || '';
+  let h = `<button class="link back" data-act="archive-back">‹ ${esc(name)}</button><div class="list-detail-h"><h2>Archived · ${done.length + gone.length}</h2></div>`;
+  if (done.length) h += `<div class="sec-h"><span>Completed</span></div><div class="list">${done.map(l => { const c = listCompletion(l);
+    return `<div class="lrow" role="button" tabindex="0" data-act="openlist" data-id="${l.id}"><span class="lc-ring">${listRing(c.total, c.total)}</span><span class="lc-nm"><b>${esc(l.name)}</b><small>${listFaces(l)}${c.total} of ${c.total} · done ${esc(fmtDate(c.date))}</small></span><span class="chev lr-chev">›</span></div>`; }).join('')}</div>`;
+  if (gone.length) h += `<div class="sec-h"><span>Shared</span></div><div class="list">${gone.map(c => { const sn = c.snapshot || [], d = sn.filter(x => x.done).length;
+    return `<div class="lrow" role="button" tabindex="0" data-act="openleft" data-id="${c.id}"><span class="lc-ring grey">${listRing(d, sn.length)}</span><span class="lc-nm"><b>${esc(c.name)}</b><small>${copyFaces(c)}${sn.length ? `${d} of ${sn.length}` : 'Empty'} · left ${esc(whenLabel(c.leftAt))}</small></span><span class="chev lr-chev">›</span></div>`; }).join('')}</div>`;
+  if (!done.length && !gone.length) h += `<p class="empty small-empty">Nothing archived.</p>`;
+  return h + `<p class="muted small center">Completed lists come back when you uncheck an item. Lists you left are a copy that no longer updates. Press and hold a list for more.</p>`;
+}
+const copyFaces = c => (c.members || []).filter(m => m.user_id !== user?.id).length ? `<span class="faces">${(c.members || []).filter(m => m.user_id !== user?.id).map(face).join('')}</span>` : '';
+function viewLeftCopy(c) {
+  const sn = c.snapshot || [], d = sn.filter(x => x.done).length, home = CATS[c.kind] ? c.kind : 'general';
+  const it = x => `<div class="swipe ro"><div class="item ${x.done ? 'checked' : ''}"><span class="ro-dot"></span><div class="body"><div class="t">${esc(x.title)}</div>${x.byName ? `<div class="m"><span class="by">by ${esc(x.byName)}</span></div>` : ''}</div></div></div>`;
+  const open = sn.filter(x => !x.done), closed = sn.filter(x => x.done);
+  return `<button class="link back" data-act="backlist">‹ ${ui.archPage === home ? 'Archived' : esc(CATS[home]?.label || '')}</button>
+    <div class="ld-top"><span class="ld-ring grey">${listRing(d, sn.length, 40)}</span><div class="ld-t"><h2>${esc(c.name)}</h2><div class="ld-sub">${copyFaces(c)}<span>Shared by ${esc(c.ownerName || 'someone')}${sn.length ? ` · ${d} of ${sn.length}` : ''}</span></div></div>
+      <div class="ld-acts"><button class="icon-btn" data-act="leftmenu" data-id="${c.id}" aria-label="More">⋯</button></div></div>
+    <div class="left-banner">You left this list ${esc(whenLabel(c.leftAt))}.<small>It's a copy now: ${esc(c.ownerName || 'their')}${c.ownerName ? '’s' : ''} changes won't show here and you can't check items off. Ask to rejoin from ⋯.</small></div>
+    ${open.length ? `<div class="list">${open.map(it).join('')}</div>` : ''}${closed.length ? `<div class="store-h">Checked off · ${closed.length}</div><div class="list">${closed.map(it).join('')}</div>` : ''}${sn.length ? '' : '<p class="empty small-empty">This list was empty.</p>'}`;
 }
 function listRow(l) {
   const { done, total } = listProgress(l), on = listTacks().includes(l.id), when = listUsedAt(l.id) || listModifiedAt(l);
   return `<div class="lrow" role="button" tabindex="0" data-act="openlist" data-id="${l.id}"><span class="lc-ring">${listRing(done, total)}</span>
-    <span class="lc-nm"><b>${esc(l.name)}</b><small>${listFaces(l)}${total ? `${done} of ${total}` : 'Empty'}${when ? ` · ${esc(whenLabel(when))}` : ''}</small></span>
+    <span class="lc-nm"><b>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</b><small>${listFaces(l)}${l.dflt ? `${total - done} to get` : total ? `${done} of ${total}` : 'Empty'}${when ? ` · ${esc(whenLabel(when))}` : ''}</small></span>
     <button class="tack ${on ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${on}" aria-label="${on ? 'Unpin from the top' : 'Pin to the top'}">${TACK_IC(on)}</button></div>`;
 }
 function viewAllLists(cat) {
-  const all = sortedLists(cat), t = listTacks(), pinned = all.filter(l => t.includes(l.id)), rest = all.filter(l => !t.includes(l.id)), name = CATS[cat]?.label || '';
+  const all = activeLists(cat), t = listTacks(), pinned = all.filter(l => t.includes(l.id)), rest = all.filter(l => !t.includes(l.id)), name = CATS[cat]?.label || '';
   let h = `<button class="link back" data-act="alllists-back">‹ ${esc(name)}</button><div class="list-detail-h"><h2>Lists · ${all.length}</h2></div>`;
   if (pinned.length) h += `<div class="sec-h"><span>Pinned</span></div><div class="list">${pinned.map(listRow).join('')}</div>`;
   h += `<div class="sec-h"><span>${pinned.length ? 'Recent' : 'All lists'}</span><button class="link" data-act="newlist" data-kind="${cat}">+ New list</button></div>`;
@@ -1179,20 +1223,15 @@ function listCard(l, { pinned = false } = {}) {
 function listDetailView(l) {
   // v1.40: ring + sharing next to the title; ⋯ opens List settings (name, stores, people); no bar or share link at the bottom
   const { its, done, total } = listProgress(l), kind = listKind(l), home = listHome(l) || 'general', by = listCreator(l);
-  const fav = (prefs().pinnedListIds || []).includes(l.id), tack = listTacks().includes(l.id), stores = (l.stores || []).join(' · ');
-  let h = `<button class="link back" data-act="backlist">‹ ${ui.listsPage === home ? 'Lists' : esc(CATS[home].label)}</button>
-    <div class="ld-top"><span class="ld-ring">${listRing(done, total, 40)}</span><div class="ld-t"><h2>${esc(l.name)}</h2>
+  const fav = (prefs().pinnedListIds || []).includes(l.id), tack = listTacks().includes(l.id), stores = '';   // v1.41: no store chips (default lists replace them)
+  let h = `<button class="link back" data-act="backlist">‹ ${ui.archPage === home ? 'Archived' : ui.listsPage === home ? 'Lists' : esc(CATS[home].label)}</button>
+    <div class="ld-top"><span class="ld-ring">${listRing(done, total, 40)}</span><div class="ld-t"><h2>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</h2>${l.dflt ? '<div class="ld-sub"><span>Default list</span></div>' : ''}
       ${l.shared ? `<div class="ld-sub">${listFaces(l)}${by ? `<span>Created by ${esc(by)}</span>` : ''}</div>` : ''}${stores ? `<div class="ld-sub">${esc(stores)}</div>` : ''}</div>
-      <div class="ld-acts"><button class="icon-btn tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin from the top' : 'Pin to the top'}">${TACK_IC(tack)}</button><button class="icon-btn star-btn ld-star ${fav ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${fav ? 'Remove from Favorites' : 'Add to Favorites'}">${fav ? '★' : '☆'}</button><button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="List settings">⋯</button></div></div>
+      <div class="ld-acts"><button class="icon-btn tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin from the top' : 'Pin to the top'}">${TACK_IC(tack)}</button><button class="icon-btn star-btn ld-star ${fav ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${fav ? 'Remove from Favorites' : 'Add to Favorites'}">${fav ? '★' : '☆'}</button>${l.dflt ? '' : `<button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="List settings">⋯</button>`}</div></div>
     <div class="sec-h"><span>Items${total ? ` · ${done} of ${total} done` : ''}</span><button class="link" data-act="addtolist" data-id="${l.id}">+ Add items</button></div>`;
   if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap “Add items”.</p>`;
   const open = its.filter(isOpen), closed = its.filter(i => !isOpen(i));
-  if (kind !== 'shopping') { if (open.length) h += `<div class="list">${open.sort(cmp).map(i => row(i, { inList: l.id })).join('')}</div>`; }
-  else {
-    const groups = {}; open.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
-    const keys = Object.keys(groups).sort((a, b) => DEFAULT_STORES.indexOf(a) - DEFAULT_STORES.indexOf(b) || a.localeCompare(b));
-    for (const st of keys) h += `<div class="store-h">${esc(st)} · ${groups[st].length}</div><div class="list">${groups[st].map(i => row(i, { inList: l.id })).join('')}</div>`;
-  }
+  if (open.length) h += `<div class="list">${open.sort(cmp).map(i => row(i, { inList: l.id })).join('')}</div>`;   // v1.41: no store groups
   if (closed.length) h += `<div class="store-h">Checked off · ${closed.length}</div><div class="list">${closed.map(i => row(i, { inList: l.id })).join('')}</div>`;
   return h;
 }
@@ -1207,7 +1246,7 @@ function listShareLink(l) {
 function openListShareSheet(list) { openListSettings(list); }
 function openListSettings(list) {
   if (!list) return;
-  const kind = listKind(list), shop = kind === 'shopping';
+  const kind = listKind(list), shop = false;   // v1.41: no store chips — the default shopping lists replace them
   const st = { name: list.name, stores: new Set(list.stores || []), newstore: '', sel: new Set(), email: '', removing: null, adding: false };
   const keep = f => { st.name = f.lname.value; st.email = f.email ? f.email.value : st.email; if (f.newstore) st.newstore = f.newstore.value; };
   const draw = () => {
@@ -1234,7 +1273,8 @@ function openListSettings(list) {
       ${invites.length ? `<div class="label">Pending</div><div class="list">${invites.map(i => `<div class="log-row"><span>✉️ ${esc(i.email)}</span><button type="button" class="link" data-act="list-invite-cancel" data-list="${list.id}" data-id="${i.id}">Cancel</button></div>`).join('')}</div>` : ''}
       <p class="muted small">Everyone here sees and checks off this list together. Open an item to assign it.</p>`
       : `<p class="muted small">Sign in (Settings → Account) to share this list.</p>`}
-      ${list.shared ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : `<button type="button" class="danger" data-act="deletelist" data-id="${list.id}">Delete list</button>`}
+      <button type="button" class="btn-wide" data-act="list-clone" data-id="${list.id}">${CLONE_IC}<span>Clone</span></button>
+      ${list.shared ? (list.ownerId && list.ownerId !== user?.id ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : '') : `<button type="button" class="danger" data-act="deletelist" data-id="${list.id}">Delete list</button>`}
     </form>`;
     s.classList.remove('hidden');
     const f = $('#listSettings');
@@ -1265,7 +1305,7 @@ async function removeListMember(listId, uid) {
   await loadSharedLists(); render(); openListSettings(listById(listId)); toast('Removed from list');
 }
 function openListSheet(existing, kindArg) {
-  const l = existing, stores = storesInUse(), kind = l ? listKind(l) : (kindArg || 'shopping'), shop = kind === 'shopping';
+  const l = existing, stores = storesInUse(), kind = l ? listKind(l) : (kindArg || 'shopping'), shop = false;   // v1.41: no store chips on lists
   const sel = new Set(l ? (l.stores || []) : []);
   const s = $('#sheet');
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
@@ -1308,7 +1348,7 @@ function openAddToListSheet(l) {
     if (existing && l.shared && existing.sl && existing.sl !== l.id) existing = null;  // can't live in two shared lists
     touchList(l.id);
     if (existing) addListItem(l.id, existing.id);
-    else { const it = newItem(kind, t, kind === 'shopping' ? { store: (l.stores || [])[0] || 'Groceries' } : {}); upsertItem(it, { silent: true }); addListItem(l.id, it.id); }
+    else { const it = newItem(kind, t, kind === 'shopping' ? { store: l.dflt ? l.name : (shopListFor(t) || null) } : {}); upsertItem(it, { silent: true }); addListItem(l.id, it.id); }
     f.newitem.value = ''; render(); openAddToListSheet(listById(l.id)); setTimeout(() => $('#addToList [name=newitem]')?.focus(), 0);
   };
   f.querySelectorAll('[data-add]').forEach(btn => btn.onclick = () => { addListItem(l.id, btn.dataset.add); render(); openAddToListSheet(listById(l.id)); });
@@ -1535,13 +1575,13 @@ function storeSuggestions() {
   const shop = suggestionsFor('store').filter(i => i.cat === 'shopping'), other = suggestionsFor('store').filter(i => i.cat !== 'shopping');
   let h = '';
   if (!shop.length && !other.length) return `<div class="sec-h"><span>Suggested · Store</span></div><p class="empty">Your shopping list is empty 🎉</p>`;
-  const groups = {}; shop.forEach(i => (groups[i.store || 'Groceries'] ||= []).push(i));
-  for (const st of storesInUse()) {
+  const groups = {}; shop.forEach(i => (groups[i.store || 'Other'] ||= []).push(i));
+  for (const st of [...storesInUse(), 'Other']) {
     const g = (groups[st] || []).sort((a, b) => (b.refund ? 1 : 0) - (a.refund ? 1 : 0));
     if (g.length) h += `<div class="sec-h"><span>${esc(st)} · ${g.length}</span></div><div class="list">${g.map(i => row(i)).join('')}</div>`;
   }
   if (other.length) h += `<div class="sec-h"><span>Also while you're out</span></div><div class="list">${other.map(i => row(i, { showCat: true })).join('')}</div>`;
-  const lists = shoppingLists('shopping').filter(l => listProgress(l).total > listProgress(l).done);
+  const lists = shoppingLists('shopping').filter(l => !l.dflt && listProgress(l).total > listProgress(l).done);
   if (lists.length) h += `<div class="sec-h"><span>Your lists</span></div><div class="list-cards">${lists.map(listCard).join('')}</div>`;
   return h;
 }
@@ -1573,6 +1613,7 @@ const CAT_ICONS = {
   general: `<svg ${CI}><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg>`,
 };
 // v1.40: put a task in one list (or none). Leaving a shared list keeps it as your own task, like ✕ on the list page.
+const RETURN_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
 const LIST_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></svg>';
 function moveToList(id, to) {
   privateListDefs().filter(l => l.id !== to && (l.itemIds || []).includes(id)).forEach(l => upsertItem({ ...l, itemIds: l.itemIds.filter(x => x !== id) }, { silent: true }));
@@ -1592,7 +1633,8 @@ function assignBlock(it) {
 function openSheet(it, isNew) {
   const s = $('#sheet');
   // v1.40: the list this task is in (a shared list, or the first private list holding it); new tasks start in none
-  const listChoice0 = isNew ? '' : (it.sl || privateListDefs().find(l => (l.itemIds || []).includes(it.id))?.id || '');
+  const dlOf = st => { const k = SHOP_LISTS.find(x => x[1] === st); return k ? 'dl-' + k[0] : ''; };   // v1.41: a default shopping list's id
+  const listChoice0 = isNew ? '' : (it.sl || privateListDefs().find(l => (l.itemIds || []).includes(it.id))?.id || (it.cat === 'shopping' ? dlOf(it.store) : '') || '');
   const listRowOn = cat => listKinds().includes(cat) && (!isNew || !!CATS[ui.tab]);   // new tasks: only when + is pressed on a category page
   const t = today(), dow = new Date().getDay();
   const DATE_CHIPS = [['Today', t], ['Tomorrow', addDays(t, 1)], ['This weekend', addDays(t, (6 - dow + 7) % 7)], ['Next week', addDays(t, ((1 - dow + 7) % 7) || 7)]];
@@ -1608,14 +1650,12 @@ function openSheet(it, isNew) {
       <button type="button" class="opt-tile" data-open="priority"></button>
       <button type="button" class="opt-tile" data-open="schedule"></button>
     </div>
-    <label data-show="shopping" class="mini-check"><input type="checkbox" name="refund" ${it.refund ? 'checked' : ''}>Refund</label>
-    <button type="button" class="tl-row" data-open="list"></button>
+    <div class="tl-card"><button type="button" class="tl-row" data-open="list"></button>
+      <div class="tl-row tl-refund" data-show="shopping"><span class="ti rf">${RETURN_IC}</span>Refund<input type="checkbox" name="refund" hidden ${it.refund ? 'checked' : ''}><button type="button" class="rg-tog rf-tog ${it.refund ? 'on' : ''}" data-refund aria-label="Refund" aria-pressed="${!!it.refund}"></button></div></div>
     ${it.sl && user ? assignBlock(it) : ''}
     <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
     <div class="more-opts">
-      <div class="two" data-show="shopping"><label>Store<select name="store">${storesInUse().map(st => `<option ${(it.store || 'Groceries') === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}<option value="__new">＋ Add new store…</option></select></label>
-        <label>Qty<input name="qty" value="${esc(it.qty || '')}" placeholder="1"></label></div>
-      <label data-show="shopping" class="newstore hidden">New store name<input name="newstore" placeholder="e.g. Target" autocomplete="off"></label>
+      <div data-show="shopping"><label>Qty<input name="qty" value="${esc(it.qty || '')}" placeholder="1"></label></div>
       <label data-show="finance errands shopping">Amount ($)<input type="number" step="0.01" inputmode="decimal" name="amount" value="${it.amount ?? ''}"></label>
       <div data-hide="shopping"><div class="label">Where</div>
         <div class="chips">${Object.entries(CTX).map(([k, c]) => `<label class="pill check-pill"><input type="checkbox" name="ctx" value="${k}" ${(it.ctx || []).includes(k) ? 'checked' : ''}>${c.icon} ${c.label}</label>`).join('')}</div></div>
@@ -1706,9 +1746,10 @@ function openSheet(it, isNew) {
     if (lid && (!cur || listHome(cur) !== cat)) f.listId.value = '';
     lr.classList.toggle('hidden', !listRowOn(cat));
     const sel = f.listId.value ? listById(f.listId.value) : null;
-    lr.innerHTML = `<span class="ti">${LIST_IC}</span>List<span class="v">${sel ? `${listFaces(sel)}${esc(sel.name)}` : 'None'}</span><span class="chev">›</span>`;
+    lr.innerHTML = `<span class="ti">${LIST_IC}</span>List<span class="v">${sel ? `${listFaces(sel)}${sel.icon ? `${sel.icon} ` : ''}${esc(sel.name)}` : 'None'}</span><span class="chev">›</span>`;
+    { const t = f.querySelector('[data-refund]'); t.classList.toggle('on', f.refund.checked); t.setAttribute('aria-pressed', f.refund.checked); }
     f.querySelector('.tl-list').innerHTML = `<button type="button" class="opt-row ${sel ? '' : 'on'}" data-pick-list="">No list<span class="ck">✓</span></button>`
-      + (listRowOn(cat) ? sortedLists(cat) : []).map(l => `<button type="button" class="opt-row ${sel?.id === l.id ? 'on' : ''}" data-pick-list="${l.id}"><span class="tl-nm">${esc(l.name)}</span>${listFaces(l)}<span class="ck">✓</span></button>`).join('')
+      + (listRowOn(cat) ? sortedLists(cat) : []).map(l => `<button type="button" class="opt-row ${sel?.id === l.id ? 'on' : ''}" data-pick-list="${l.id}"><span class="tl-nm">${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</span>${listFaces(l)}<span class="ck">✓</span></button>`).join('')
       + `<button type="button" class="opt-row tl-add" data-new-list>＋ New list…</button>`;
     f.querySelectorAll('[data-pick-list]').forEach(b => b.onclick = () => { f.listId.value = b.dataset.pickList; touched.add('list'); updateTiles(); showView(null); });
     f.querySelector('[data-new-list]').onclick = () => { const w = f.querySelector('.tl-new'); w.classList.remove('hidden'); setTimeout(() => f.newlist.focus(), 0); };
@@ -1794,13 +1835,12 @@ function openSheet(it, isNew) {
     f.assignee2.value = f.assignee2.value === b.dataset.assign ? '' : b.dataset.assign;
     f.querySelectorAll('[data-assign]').forEach(x => { const on = x.dataset.assign === f.assignee2.value; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
   });
-  const nsWrap = f.querySelector('.newstore');
-  f.store.onchange = () => { const on = f.store.value === '__new'; nsWrap.classList.toggle('hidden', !on); if (on) f.newstore.focus(); };
+  f.querySelector('[data-refund]').onclick = () => { f.refund.checked = !f.refund.checked; touched.add('refund'); updateTiles(); };   // v1.41
 
   // ── Smart entry: read list, store, refund, dates, times, priority… from the name (new items only).
   // Anything you change by hand is left alone; everything else follows what you type.
   const touched = new Set();
-  const FIELDS = ['cat', 'store', 'refund', 'priority', 'due', 'time', 'recur', 'qty', 'amount', 'assignee'];
+  const FIELDS = ['cat', 'refund', 'priority', 'due', 'time', 'recur', 'qty', 'amount', 'assignee'];
   FIELDS.forEach(k => f.querySelectorAll(`[name=${k}]`).forEach(el => el.addEventListener('change', () => touched.add(k))));
   f.querySelectorAll('input[name=ctx]').forEach(el => el.addEventListener('change', () => touched.add('ctx')));
   const setField = (k, v) => {
@@ -1808,23 +1848,23 @@ function openSheet(it, isNew) {
     else if (k === 'priority') f.priority.value = v || '';
     else if (k === 'ctx') f.querySelectorAll('input[name=ctx]').forEach(x => x.checked = (v || []).includes(x.value));
     else if (k === 'assignee') { if (f.elements.assignee) f.elements.assignee.value = v || ''; }
-    else if (k === 'store') {
-      if (v && ![...f.store.options].some(o => o.value === v)) f.store.insertBefore(new Option(v, v), f.store.querySelector('option[value=__new]'));
-      f.store.value = v || 'Groceries';
-    } else f.elements[k].value = v ?? '';
+    else f.elements[k].value = v ?? '';
   };
   let parsed = {};
-  const baseStore = it.store || 'Groceries';
   const sync = () => {
     if (isNew) {
       parsed = f.title.value.trim() ? parseEntry(f.title.value, { stores: storesInUse(), members: [] }) : {};
       if (parsed.cat && !CATS[parsed.cat]) delete parsed.cat;   // v1.27.4: never guess a hidden category
       const cat = touched.has('cat') ? f.cat.value : (parsed.cat || it.cat);
       const d = newItem(cat, '');
-      const want = { cat, store: parsed.store || baseStore, refund: parsed.refund, priority: parsed.priority || '',
+      const want = { cat, refund: parsed.refund, priority: parsed.priority || '',
         due: parsed.due || d.due || '', time: parsed.time || '', recur: recurToCode(parsed.recur || d.recur),
         qty: parsed.qty || '', amount: parsed.amount ?? '', ctx: parsed.ctx || d.ctx, assignee: parsed.assignee || '' };
       for (const k of [...FIELDS, 'ctx']) if (!touched.has(k)) setField(k, want[k]);
+      if (!touched.has('list')) {   // v1.41: smart pick of a default shopping list
+        const det = cat === 'shopping' ? (parsed.store || shopListFor(f.title.value)) : null;
+        if (det && dlOf(det)) f.listId.value = dlOf(det); else if (f.listId.value.startsWith('dl-')) f.listId.value = '';
+      }
       renderDetected();
     }
     vis();
@@ -1832,7 +1872,7 @@ function openSheet(it, isNew) {
   const renderDetected = () => {
     const p = parsed, chips = [];
     if (p.cat) chips.push(`${CATS[p.cat].icon} ${CATS[p.cat].label}`);
-    if (p.store) chips.push(`🏬 ${esc(p.store)}`);
+    if (p.store) chips.push(`${(SHOP_LISTS.find(x => x[1] === p.store) || [])[2] || '🏬'} ${esc(p.store)}`);
     if (p.refund) chips.push('↩︎ Refund');
     if (p.due) chips.push(`📅 ${fmtDue(p.due, p.time)}`);
     else if (p.time) chips.push(`🕒 ${fmtTime(p.time)}`);
@@ -1852,8 +1892,8 @@ function openSheet(it, isNew) {
 
   f.onsubmit = e => {
     e.preventDefault();
-    let store = f.store.value === '__new' ? f.newstore.value.trim() : f.store.value;
-    if (f.cat.value === 'shopping' && !store) { f.classList.add('expanded'); f.newstore.focus(); return; }
+    const choice = f.listId.value, dl = choice.startsWith('dl-') ? listById(choice) : null;
+    const store = dl ? dl.name : choice ? (it.store || null) : null;   // v1.41: a shopping item's store = its default list
     // use the cleaned-up name unless you overrode the list it was cleaned for (e.g. kept "order printer ink" on Desk)
     const title = isNew && parsed.changed && parsed.title && (!parsed.cat || parsed.cat === f.cat.value) ? parsed.title : f.title.value.trim();
     const n = { ...it, demo: undefined, title, cat: f.cat.value, notes: f.notes.value.trim(),
@@ -1870,7 +1910,7 @@ function openSheet(it, isNew) {
     n.notify = n.due && n.cat !== 'daily' && f.notify.value !== '' ? Number(f.notify.value) : null;
     if (isRepeating(n) && n.hideUntil) n.hideUntil = restingUntil(n); else delete n.hideUntil;   // re-time a resting repeat after edits
     closeSheet(); upsertItem(n);
-    if (f.listId.value !== listChoice0 && listRowOn(n.cat)) moveToList(n.id, f.listId.value);   // v1.40
+    if (f.listId.value !== listChoice0) moveToList(n.id, f.listId.value);   // v1.40 / v1.41
     else if (!isNew) touchList(listsOfItem(n.id));
     if (isNew && n.cat !== ui.tab && CATS[n.cat]) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`, null, { tapTo: () => gotoItem(n.id) });
   };
@@ -1881,7 +1921,7 @@ const closeSheet = () => { $('#sheet').classList.add('hidden'); $('#sheet').inne
 // Jump to a todo (from the "Added to…" toast) and open it for editing
 function gotoItem(id) {
   const cur = byId(id); if (!cur || !CATS[cur.cat]) return;
-  ui.tab = cur.cat; ui.openList = null; ui.listsPage = null; ui.drawer = false; meta.tab = ui.tab; persist();
+  ui.tab = cur.cat; ui.openList = null; ui.listsPage = null; ui.archPage = null; ui.drawer = false; meta.tab = ui.tab; persist();
   render(); window.scrollTo(0, 0);
   openSheet({ ...cur }, false);
 }
@@ -2137,7 +2177,9 @@ async function loadSharedLists() {
       sb.from('list_invites').select('id,email').eq('list_id', id).is('accepted_at', null)]);
     if (l) out.push({ id, name: l.name, kind: l.kind || 'shopping', stores: l.stores || [], ownerId: l.owner_id, createdAt: l.created_at, members: members || [], invites: invites || [] });
   }
-  sharedLists = out; meta.sharedLists = out; persist();
+  sharedLists = out; meta.sharedLists = out;
+  items.filter(i => i.archived === 'left' && !i.deleted && ids.includes(i.origin)).forEach(c => upsertItem({ ...c, deleted: true }, { silent: true }));   // v1.41: added back → the copy goes
+  persist();
   for (const l of sharedLists) { const me = l.members.find(m => m.user_id === user.id), nm = profileName(); if (me && nm && me.name !== nm) sb.from('list_members').update({ name: nm }).eq('list_id', l.id).eq('user_id', user.id).then(() => {}); }
   const inSet = new Set(ids);
   const { data: inv } = await sb.from('list_invites').select('id,list_id,inviter_name,list_name').is('accepted_at', null).eq('email', (user.email || '').toLowerCase());
@@ -2177,15 +2219,150 @@ async function acceptListInvite(inv) {
 }
 async function declineListInvite(inv) { await sb.from('list_invites').delete().eq('id', inv.id); myListInvites = myListInvites.filter(i => i.id !== inv.id); render(); }
 async function cancelListInvite(listId, id) { await sb.from('list_invites').delete().eq('id', id); await loadSharedLists(); render(); openListSettings(listById(listId)); }
+// v1.41: leaving a shared list archives it — a read-only copy under Archived → Shared, no more updates from the others.
+// Its tasks leave your lists, except ones that also sit in one of your own lists (those stay as your tasks).
 async function leaveList(listId, { quiet = false, noCopy = false } = {}) {
   const l = sharedLists.find(x => x.id === listId); if (!l) return;
-  const copyIds = []; if (!noCopy) items.filter(i => i.sl === listId && !i.deleted).forEach(i => { const n = { ...i, id: uid() }; delete n.sl; delete n.assignee; delete n.createdBy; delete n.movedFromPersonal; upsertItem(n, { silent: true }); copyIds.push(n.id); });
-  if (copyIds.length) newShoppingList(l.name, l.stores, copyIds, listKind(l));
+  const its = items.filter(i => i.sl === listId && !i.deleted);
+  if (!noCopy) upsertItem({ id: 'arch-' + listId, v: ITEM_SCHEMA, cat: '_list', kind: listKind(l), name: l.name, archived: 'left', origin: listId, ownerId: l.ownerId || null,
+    ownerName: l.ownerId === user?.id ? 'you' : l.ownerId ? memberNameAny(l.ownerId) : '', members: (l.members || []).map(m => ({ user_id: m.user_id, name: m.name, email: m.email, avatar: m.avatar })),
+    snapshot: its.map(i => ({ title: i.title, done: !isOpen(i), notes: i.notes || '', store: i.store || null, qty: i.qty || null, priority: i.priority || null, amount: i.amount ?? null, ctx: i.ctx || [], recur: i.recur || null, refund: i.refund || undefined, byName: i.createdBy && i.createdBy !== user?.id ? memberNameAny(i.createdBy) : '' })),
+    leftAt: new Date().toISOString(), createdAt: l.createdAt || new Date().toISOString() }, { silent: true });
+  const holders = privateListDefs();
+  for (const i of its) {
+    const hs = holders.filter(p => (p.itemIds || []).includes(i.id)); if (!hs.length) continue;
+    const n = { ...i, id: uid() }; delete n.sl; delete n.assignee; delete n.createdBy; delete n.movedFromPersonal; upsertItem(n, { silent: true });
+    hs.forEach(p => upsertItem({ ...byId(p.id), itemIds: (byId(p.id).itemIds || []).map(x => x === i.id ? n.id : x) }, { silent: true }));
+  }
   items = items.filter(i => i.sl !== listId);
   await sb.from('list_members').delete().eq('list_id', listId).eq('user_id', user.id);
   sharedLists = sharedLists.filter(x => x.id !== listId); meta.sharedLists = sharedLists;
-  persist(); if (quiet) return; closeSheet(); ui.openList = null; render(); toast('Left the shared list — kept a private copy');
+  persist(); if (quiet) return; closeSheet(); ui.openList = null; render(); toast(`Left “${l.name}” · moved to Archived`);
 }
+function confirmLeave(l) {
+  if (!l) return;
+  const owner = l.ownerId && l.ownerId !== user?.id ? memberNameAny(l.ownerId) : '';
+  confirmSheet(`Leave “${l.name}”?`, `Are you sure you want to leave this list${owner ? ` shared by ${owner}` : ''}? The list will move to archives.`, 'Leave list', () => leaveList(l.id));
+}
+// ask the list's creator to add you back (they get a notification and a push; once a day at most)
+async function askRejoin(c) {
+  if (!c) return; if (!sb || !user) { toast('Sign in to ask to rejoin'); return; }
+  const { data, error } = await sb.rpc('request_rejoin', { p_list: c.origin });
+  if (error) { toast('Couldn’t send: ' + error.message); return; }
+  const who = c.ownerName && c.ownerName !== 'you' ? c.ownerName : 'the list’s creator';
+  if (data === 'sent' || data === 'already asked') { upsertItem({ ...c, rejoinAt: new Date().toISOString() }, { silent: true }); render(); }
+  toast(data === 'sent' ? `Asked ${who} to share it again` : data === 'already asked' ? `You already asked ${who} today` : data === 'gone' ? 'That list no longer exists' : data === 'already a member' ? 'You’re already on this list' : 'You can’t rejoin this list');
+}
+const rejoinPending = c => !!c?.rejoinAt && Date.now() - new Date(c.rejoinAt) < 86400000;
+// the creator answers a rejoin request: Share adds them back (needs the database's list_left record), Not now just clears it
+async function answerRejoin(nid, yes) {
+  const x = notifFeed().find(n => n.id === nid); if (!x?.n) return;
+  const n = x.n, d = n.data || {};
+  if (yes) {
+    const { error } = await sb.from('list_members').insert({ list_id: n.list_id, user_id: n.actor, name: d.actorName || null, email: d.email || null });
+    if (error && !/duplicate/i.test(error.message)) { toast('Couldn’t share: ' + error.message); return; }
+    await loadSharedLists(); toast(`Shared “${d.list || 'the list'}” with ${d.actorName || 'them'} again`);
+  }
+  const p = prefs(); upsertItem({ ...p, notifHidden: [nid, ...(p.notifHidden || []).filter(z => z !== nid)].slice(0, 500) });
+}
+
+// ── v1.41: Clone a list — same items, all unchecked, as a new list (optionally shared) ──────────────
+function cloneSource(id) {
+  const c = leftCopyById(id);
+  if (c) return { name: c.name, kind: c.kind, members: c.members || [], items: c.snapshot || [] };
+  const l = listById(id); if (!l) return null;
+  const its = l.shared ? items.filter(i => i.sl === l.id && !i.deleted) : (l.itemIds || []).map(byId).filter(i => i && !i.deleted);
+  return { name: l.name, kind: listKind(l), members: l.shared ? (l.members || []) : [], items: its };
+}
+function openClone(id) {
+  const src = cloneSource(id); if (!src) return;
+  const others = src.members.filter(m => m.user_id && m.user_id !== user?.id);
+  const st = { name: `${src.name} (copy)`, on: new Set(others.map(m => m.user_id)), sel: new Set(), adding: false, email: '' };
+  const draw = () => {
+    const known = user ? knownCollaborators().filter(c => !others.some(m => m.user_id === c.id)) : [];
+    const avSm = uid => (a => `<span class="av-sm" style="background:${a.bg}">${avInner(a)}</span>`)(lookOf(uid));
+    const s = $('#sheet');
+    s.innerHTML = `<div class="backdrop" data-act="close"></div>
+    <form class="panel" id="cloneForm">
+      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Clone</b><button class="link strong">Create</button></div>
+      <label>Name<input name="cname" required value="${esc(st.name)}" autocomplete="off"></label>
+      ${user ? `<div class="label lm-label">Share with</div>
+      <div class="lm-sec"><div class="lm-row">${avSm(user.id)}<span>${esc(profileName() || 'You')} <i class="muted">(you)</i></span></div>
+        ${others.map(m => `<div class="lm-row">${avSm(m.user_id)}<span>${esc(m.name || m.email || 'Someone')}</span><button type="button" class="rg-tog ${st.on.has(m.user_id) ? 'on' : ''}" data-cl-on="${m.user_id}" aria-label="Share with ${esc(m.name || '')}"></button></div>`).join('')}
+        ${known.length ? `<button type="button" class="lm-row lm-add" data-cl-add>＋ Add people</button>` : ''}
+        ${st.adding && known.length ? `<div class="avatar-grid lm-grid">${known.map(c => `<button type="button" class="avatar-pick ${st.sel.has(c.id) ? 'on' : ''}" data-cl-sel="${c.id}">${(a => `<span class="av-big" style="background:${a.bg}">${avInner(a)}</span>`)(lookOf(c.id))}<span class="av-name">${esc(memberFirstName(c))}</span></button>`).join('')}</div>` : ''}</div>
+      <label>Invite by email<input name="email" type="email" placeholder="their@email.com" autocapitalize="off" autocomplete="off" value="${esc(st.email)}"></label>
+      ${others.length ? `<p class="muted small">Starts with the same people as “${esc(src.name)}”. Switch someone off to keep the copy to yourself.</p>` : ''}` : ''}
+    </form>`;
+    s.classList.remove('hidden');
+    const f = $('#cloneForm'), keep = () => { st.name = f.cname.value; if (f.email) st.email = f.email.value; };
+    f.querySelectorAll('[data-cl-on]').forEach(b => b.onclick = () => { keep(); const v = b.dataset.clOn; st.on.has(v) ? st.on.delete(v) : st.on.add(v); draw(); });
+    f.querySelector('[data-cl-add]')?.addEventListener('click', () => { keep(); st.adding = !st.adding; draw(); });
+    f.querySelectorAll('[data-cl-sel]').forEach(b => b.onclick = () => { keep(); const v = b.dataset.clSel; st.sel.has(v) ? st.sel.delete(v) : st.sel.add(v); draw(); });
+    f.onsubmit = async e => {
+      e.preventDefault(); keep(); closeSheet();
+      const kind = CATS[src.kind] ? src.kind : 'general', base = Date.now();
+      // copied: name, notes, store, quantity, priority, amount, where and repeats; not dates, assignees or history
+      const ids = src.items.map((d, k) => { const it = newItem(kind, d.title, { notes: d.notes || '', qty: d.qty || null, priority: d.priority || null, amount: d.amount ?? null, ctx: [...(d.ctx || [])], recur: d.recur || null,
+        ...(kind === 'shopping' ? { store: d.store || null, refund: d.refund || undefined } : {}), createdAt: new Date(base + k).toISOString() });
+        if (it.recur && kind !== 'daily') it.due = today();
+        upsertItem(it, { silent: true }); return it.id; });
+      const l = newShoppingList(st.name.trim() || `${src.name} (copy)`, [], ids, kind);
+      ui.tab = listHome(listById(l.id)) || kind; ui.openList = l.id; ui.listsPage = null; ui.archPage = null; ui.nav = 'fwd'; meta.tab = ui.tab;
+      const share = [...st.on, ...st.sel], email = (st.email || '').trim();
+      if (share.length || email) await shareList(listById(l.id), share, email ? [email] : []);
+      else { persist(); render(); window.scrollTo(0, 0); }
+      toast(`Cloned “${src.name}”`);
+    };
+  };
+  draw();
+}
+
+// ── v1.41: press and hold a list (cards, rows, Favorites, Archived) for its menu ───────────────────
+const CLONE_IC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+const EXIT_IC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 16l-4-4 4-4M6 12h10"/></svg>';
+const REJOIN_IC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M14 8l4 4-4 4M18 12H8"/></svg>';
+function listMenuActs(id) {
+  const c = leftCopyById(id);
+  if (c) return [rejoinPending(c) ? ['', 'Request sent', REJOIN_IC, 'off'] : ['rejoin', 'Ask to rejoin', REJOIN_IC], ['clone', 'Clone', CLONE_IC], ['delcopy', 'Delete copy', TRASH_IC, 'red']];
+  const l = listById(id); if (!l) return [];
+  return [...(l.dflt ? [] : [['edit', 'Edit', PEN_IC]]), ['clone', 'Clone', CLONE_IC], ...(l.shared && l.ownerId && l.ownerId !== user?.id ? [['leave', 'Leave', EXIT_IC, 'red']] : [])];
+}
+function runListAct(act, id) {
+  if (act === 'edit') openListSettings(listById(id));
+  else if (act === 'clone') openClone(id);
+  else if (act === 'leave') confirmLeave(listById(id));
+  else if (act === 'rejoin') askRejoin(leftCopyById(id));
+  else if (act === 'delcopy') { const c = leftCopyById(id); if (c) confirmSheet(`Delete your copy of “${c.name}”?`, 'This removes it from Archived. It doesn’t affect the shared list.', 'Delete copy', () => { upsertItem({ ...c, deleted: true }); if (ui.openList === id) { ui.openList = null; render(); } toast('Copy deleted'); }); }
+}
+const closeListMenu = () => document.getElementById('lpMenu')?.remove();
+function openListMenu(el, id, fresh = false) {
+  closeListMenu(); const acts = listMenuActs(id); if (!acts.length) return;
+  try { navigator.vibrate?.(10); } catch {}
+  const r = el.getBoundingClientRect(), w = Math.min(240, innerWidth - 32), mh = 52 * acts.length;
+  const top = r.bottom + 10 + mh < innerHeight - 10 ? r.bottom + 10 : Math.max(10, r.top - 10 - mh), left = Math.max(16, Math.min(r.right - w, innerWidth - w - 16));
+  const wrap = document.createElement('div'); wrap.id = 'lpMenu';
+  wrap.innerHTML = `<div class="cm-scrim" data-lp="close"></div><div class="cm-menu" role="menu" style="top:${top}px;left:${left}px;width:${w}px">${acts.map(([a, l, ic, cls]) => `<button type="button" role="menuitem" class="${cls || ''}" data-lp="${a || 'close'}" ${cls === 'off' ? 'disabled' : ''}><span>${esc(l)}</span>${ic}</button>`).join('')}</div>`;
+  const lift = el.cloneNode(true); lift.classList.add('cm-lift'); lift.removeAttribute('data-act');
+  Object.assign(lift.style, { top: r.top + 'px', left: r.left + 'px', width: r.width + 'px', height: r.height + 'px' });
+  wrap.insertBefore(lift, wrap.lastChild);
+  document.body.appendChild(wrap);
+  if (fresh) wrap.dataset.fresh = 'hold';   // the finger lifting after a long press isn't a tap (see pointerup below)
+  wrap.addEventListener('click', e => { e.stopPropagation(); const fr = wrap.dataset.fresh; if (fr === 'hold' || (fr && Date.now() - Number(fr) < 120)) return; const b = e.target.closest('[data-lp]'); if (!b) return; closeListMenu(); if (b.dataset.lp !== 'close') runListAct(b.dataset.lp, id); });
+}
+let lp = null;
+const lpTarget = t => t.closest?.('[data-act=openlist][data-id], [data-act=openleft][data-id]');
+document.addEventListener('pointerdown', e => {
+  const el = lpTarget(e.target); if (!el || e.button > 0 || document.getElementById('lpMenu')) return;
+  lp = { el, x: e.clientX, y: e.clientY, timer: setTimeout(() => { const s = lp; lp = null; if (!s || swipe?.active) return; suppressClick = true; openListMenu(s.el, s.el.dataset.id, true); }, 480) };
+});
+const lpCancel = () => { if (lp) { clearTimeout(lp.timer); lp = null; } };
+document.addEventListener('pointermove', e => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 8) lpCancel(); });
+document.addEventListener('pointerup', () => { if (lp) { lpCancel(); return; } const m = document.getElementById('lpMenu');
+  if (m?.dataset.fresh === 'hold') { m.dataset.fresh = String(Date.now()); setTimeout(() => { suppressClick = false; delete m.dataset.fresh; }, 120); } });
+document.addEventListener('pointercancel', lpCancel);
+document.addEventListener('scroll', lpCancel, { passive: true });
+document.addEventListener('contextmenu', e => { const el = lpTarget(e.target); if (!el) return; e.preventDefault(); lpCancel(); openListMenu(el, el.dataset.id); });
 
 // ── Settings / sync UI ──────────────────────────────────────────────────────
 function viewSettings() {
@@ -2364,7 +2541,7 @@ async function push() {
   persist(); setSync('ok'); if (dirty.size) scheduleSync();
 }
 
-const confirmLeave = () => { try { return confirm('Leave shared Household? You\'ll keep a copy of its tasks.'); } catch { return true; } };
+const confirmLeaveHH = () => { try { return confirm('Leave shared Household? You\'ll keep a copy of its tasks.'); } catch { return true; } };
 const confirmLeaveList = () => { try { return confirm('Leave this shared list? You\'ll keep a private copy of its items.'); } catch { return true; } };
 // ── Shared Household list ───────────────────────────────────────────────────
 // One household per person. Household tasks live in shared_items and sync between members.
@@ -2630,11 +2807,14 @@ function recordMilestones() {
     else if (r.pts * 2 >= r.goalSpan) put(`act-half-${r.id}-${wk}`, `Halfway to your <b>${esc(r.name)}</b> goal this week`, `${r.pts} of ${r.goalSpan} pts · ${r.left ? `${r.left} day${r.left === 1 ? '' : 's'} left` : 'last day'}`, r.id);
     if (r.pts >= r.goalSpan && [2, 4, 8, 12, 26, 52].includes(r.streak)) put(`act-streak-${r.id}-${r.streak}-${wk}`, `🔥 ${r.streak}-week streak on <b>${esc(r.name)}</b>`, 'Keep it going', r.id);
   }
+  // v1.41: you checked off the last item of a list
+  try { for (const l of shoppingLists()) { const c = listCompletion(l); if (!c || c.lastBy !== (user?.id || 'me') || c.date !== t) continue;
+    const pts = listBonusMine(c); put(`act-list-${l.id}-${t}`, `You completed <b>${esc(l.name)}</b> 🎉`, `${CATS[listHome(l)]?.icon || ''} ${esc(l.name)}${pts ? ` · +${pts} pts` : ''}`, ringOfCat(listHome(l))?.id); } } catch {}
   if (!add.length && p.notifRead) return;
   upsertItem({ ...p, notifLog: [...add, ...log].slice(0, 80), notifRead: p.notifRead || { before: localISO(t, '00:00'), ids: [], since: APP_VERSION } }, { silent: true });
 }
 const NF_FILTERS = [['all', 'All'], ['tasks', 'Tasks'], ['activity', 'Activity'], ['update', 'Updates']];
-const nfGroup = x => x.type === 'shared' || x.type === 'due' ? 'tasks' : x.type;   // v1.38.3: Tasks = due + shared-task updates
+const nfGroup = x => x.type === 'shared' && x.n?.kind === 'list_done' ? 'activity' : x.type === 'shared' || x.type === 'due' ? 'tasks' : x.type;   // v1.38.3: Tasks = due + shared-task updates; v1.41: finished lists = Activity
 const PRI_NAME = { high: 'High', medium: 'Medium', low: 'Low' };
 function notifView(x) {
   if (x.type === 'shared') {
@@ -2644,7 +2824,11 @@ function notifView(x) {
       : n.kind === 'assigned' ? (d.assignee === user?.id ? `${who} assigned you ${ti}` : `${who} assigned ${ti} to ${esc(memberNameAny(d.assignee))}`)
       : n.kind === 'priority' ? (d.priority ? `${who} changed ${ti} to ${PRI_NAME[d.priority] || d.priority} priority` : `${who} removed the priority from ${ti}`)
       : n.kind === 'due' ? (d.due ? `${who} moved ${ti} to ${esc(fmtDate(d.due))}` : `${who} removed the due date from ${ti}`)
-      : n.kind === 'done' ? `${who} checked off ${ti}` : `${who} removed ${ti} from ${list}`;
+      : n.kind === 'done' ? `${who} checked off ${ti}`
+      : n.kind === 'list_done' ? `${who} completed ${list} 🎉`   // v1.41
+      : n.kind === 'left' ? `${who} left ${list}`
+      : n.kind === 'rejoin' ? `${who} asked to rejoin ${list}`
+      : `${who} removed ${ti} from ${list}`;
     const c = CATS[d.cat] || CATS[d.kind];
     return { ic: avInner(a), bg: a.bg, text, sub: `${c ? c.icon + ' ' : ''}${esc(d.list || '')}` };
   }
@@ -2666,7 +2850,12 @@ function viewNotifications() {
   // v1.38.3: scrolling outlined pills; Today / Earlier; no read state; Clear all
   let h = `<div class="nf-pills" role="tablist">${NF_FILTERS.map(([k, l]) => `<button class="${k === f ? 'on' : ''}" data-act="nffilter" data-v="${k}">${l}</button>`).join('')}</div>`;
   if (!list.length) return h + `<p class="empty">${all.length ? 'Nothing here right now.' : 'No notifications.'}<br><span class="small">Tasks due today, updates from shared lists, your goals and app updates show up here.</span></p>`;
-  const rowH = x => { const v = notifView(x); return `<div class="swipe nf-sw" data-id="${esc(x.id)}" data-swipe="clear" data-kind="notif">${swipeBg('Clear', 'clear')}<button class="nf-row sw-item" data-act="nfopen" data-nid="${esc(x.id)}"><span class="nf-ic" style="background:${v.bg}">${v.ic}</span><span class="nf-t">${v.text}${v.sub ? `<small>${v.sub}</small>` : ''}</span><span class="nf-time">${nfTime(x.t)}</span></button></div>`; };
+  const rowH = x => { const v = notifView(x);
+    if (x.n?.kind === 'rejoin') {   // v1.41: the creator answers right here
+      const back = (sharedLists.find(l => l.id === x.n.list_id)?.members || []).some(m => m.user_id === x.n.actor);
+      return `<div class="swipe nf-sw" data-id="${esc(x.id)}" data-swipe="clear" data-kind="notif">${swipeBg('Clear', 'clear')}<div class="nf-row sw-item" role="button" tabindex="0" data-act="nfopen" data-nid="${esc(x.id)}"><span class="nf-ic" style="background:${v.bg}">${v.ic}</span><span class="nf-t">${v.text}${v.sub ? `<small>${v.sub}</small>` : ''}${back ? '<small class="nf-done">Shared ✓</small>' : `<span class="nf-acts"><button type="button" class="primary" data-act="rejoin-share" data-nid="${esc(x.id)}">Share</button><button type="button" class="btn" data-act="rejoin-no" data-nid="${esc(x.id)}">Not now</button></span>`}</span><span class="nf-time">${nfTime(x.t)}</span></div></div>`;
+    }
+    return `<div class="swipe nf-sw" data-id="${esc(x.id)}" data-swipe="clear" data-kind="notif">${swipeBg('Clear', 'clear')}<button class="nf-row sw-item" data-act="nfopen" data-nid="${esc(x.id)}"><span class="nf-ic" style="background:${v.bg}">${v.ic}</span><span class="nf-t">${v.text}${v.sub ? `<small>${v.sub}</small>` : ''}</span><span class="nf-time">${nfTime(x.t)}</span></button></div>`; };
   const todayL = list.filter(x => ymd(new Date(x.t)) === t), earlier = list.filter(x => ymd(new Date(x.t)) !== t);
   const clear = `<button class="link" data-act="nfclearall">Clear all</button>`;
   if (todayL.length) h += `<div class="sec-h"><span>Today</span>${clear}</div><div class="list nf-list">${todayL.map(rowH).join('')}</div>`;
@@ -2675,8 +2864,9 @@ function viewNotifications() {
 }
 function openNotif(id) {
   const x = notifFeed().find(n => n.id === id); if (!x) return;
-  ui.prevTab = 'notifications'; ui.nav = 'fwd'; ui.drawer = false; ui.catPage = null; ui.openList = null; ui.listsPage = null;
-  if (x.type === 'shared') { const l = listById(x.n.list_id); if (l) { ui.tab = listHome(l) || 'general'; ui.openList = l.id; } else ui.tab = 'now'; }
+  ui.prevTab = 'notifications'; ui.nav = 'fwd'; ui.drawer = false; ui.catPage = null; ui.openList = null; ui.listsPage = null; ui.archPage = null;
+  if (x.type === 'shared') { const l = listById(x.n.list_id), c = leftCopyById('arch-' + x.n.list_id);
+    if (l) { ui.tab = listHome(l) || 'general'; ui.openList = l.id; } else if (c) { ui.tab = CATS[c.kind] ? c.kind : 'general'; ui.openList = c.id; } else ui.tab = 'now'; }
   else if (x.type === 'due') { if (x.item) { render(); gotoItem(x.item.id); return; } ui.tab = 'now'; }
   else if (x.type === 'activity') { ui.tab = 'score'; if (ringById(x.ring)) ui.catPage = x.ring; }
   else ui.tab = 'whatsnew';
@@ -2750,8 +2940,8 @@ function seedDemo() {
    D('oil', 'errands', 'Oil change', { due: addDays(t, 6) }),
    D('dentist', 'errands', 'Call dentist to book cleaning', { ctx: ['phone'], priority: 'high' }),
    D('milk', 'shopping', 'Milk', { store: 'Groceries' }), D('eggs', 'shopping', 'Eggs', { store: 'Groceries', qty: '2 dozen' }),
-   D('towels', 'shopping', 'Paper towels', { store: 'Costco / Bulk' }),
-   D('headphones', 'shopping', 'Refund headphones', { store: 'Amazon', refund: true }),
+   D('towels', 'shopping', 'Paper towels', { store: 'Costco' }),
+   D('headphones', 'shopping', 'Refund headphones', { store: 'Online', refund: true }),
    D('vacuum', 'household', 'Vacuum', { recur: { n: 1, unit: 'week' }, due: t }),
    D('counters', 'household', 'Clean countertops', { recur: { n: 3, unit: 'day' }, due: addDays(t, 1) }),
    D('laundry', 'household', 'Laundry', { recur: { n: 1, unit: 'week' }, due: addDays(t, 3) }),
@@ -2771,7 +2961,7 @@ function seedDemo() {
   items.push({ ...newItem('desk', 'Set up budget spreadsheet', { priority: 'high' }), id: 'demo-done1', demo: true, done: true, doneAt: new Date(Date.now() - 86400000).toISOString() });
   items.push({ ...newItem('errands', 'Drop off dry cleaning'), id: 'demo-done2', demo: true, done: true, doneAt: new Date(Date.now() - 2 * 86400000).toISOString() });
   items.push({ id: 'demo-sl1', cat: '_list', demo: true, name: 'Weekend groceries', stores: ['Groceries'], itemIds: ['demo-milk', 'demo-eggs'], createdAt: new Date().toISOString() });
-  items.push({ id: 'demo-sl2', cat: '_list', demo: true, name: 'Costco run', stores: ['Costco / Bulk'], itemIds: ['demo-towels'], createdAt: new Date().toISOString() });
+  items.push({ id: 'demo-sl2', cat: '_list', demo: true, name: 'Costco run', stores: [], itemIds: ['demo-towels'], createdAt: new Date().toISOString() });
 }
 const hasDemo = () => items.some(i => i.demo && !i.deleted);
 function clearDemo() { items = items.filter(i => !i.demo); dirty = new Set([...dirty].filter(id => !id.startsWith('demo-'))); persist(); }
@@ -2815,7 +3005,7 @@ function setupBanner() {
 document.addEventListener('click', async e => {
   if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
   const tab = e.target.closest('[data-tab]');
-  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; ui.catPage = null; ui.listsPage = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
+  if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; ui.catPage = null; ui.listsPage = null; ui.archPage = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#bellBtn')) { if (ui.tab !== 'notifications') { ui.nav = 'fwd'; ui.tab = 'notifications'; ui.openList = null; ui.catPage = null; } ui.drawer = false; meta.tab = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#settingsBtn')) { ui.tab = 'settings'; ui.drawer = false; render(); return; }
   if (e.target.closest('#menuBtn') || e.target.closest('#scrim')) { ui.drawer = !ui.drawer && !e.target.closest('#scrim'); render(); return; }
@@ -2834,7 +3024,7 @@ document.addEventListener('click', async e => {
   else if (act === 'inv-accept') acceptInvite(myInvites.find(i => i.id === a.dataset.id));
   else if (act === 'inv-decline') declineInvite(myInvites.find(i => i.id === a.dataset.id));
   else if (act === 'inv-cancel') cancelInvite(a.dataset.id);
-  else if (act === 'leave-hh') { if (confirmLeave()) leaveHousehold(); }
+  else if (act === 'leave-hh') { if (confirmLeaveHH()) leaveHousehold(); }
   else if (act === 'copy-invite') { navigator.clipboard?.writeText(a.dataset.msg).then(() => toast('Invite message copied'), () => toast('Couldn\'t copy — select the text instead')); }
   else if (act === 'forgot') { ui.forgot = 'request'; syncMsg = ''; const em = a.closest('form')?.email?.value; if (em) ui.lastEmail = em.trim(); render(); }
   else if (act === 'forgot-cancel') { ui.forgot = null; syncMsg = ''; render(); }
@@ -2875,10 +3065,15 @@ document.addEventListener('click', async e => {
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }
   else if (act === 'newlist') openListSheet(null, a.dataset.kind || 'shopping');
-  else if (act === 'openlist') { const k = listHome(listById(a.dataset.id)) || 'general'; if (ui.listsPage !== k) ui.listsPage = null; ui.nav = 'fwd'; ui.tab = k; ui.openList = a.dataset.id; meta.tab = k; meta.lastCat = k; persist(); touchList(a.dataset.id); render(); window.scrollTo(0, 0); }
+  else if (act === 'openlist') { const k = listHome(listById(a.dataset.id)) || 'general'; if (ui.listsPage !== k) ui.listsPage = null; if (ui.archPage !== k) ui.archPage = null; ui.nav = 'fwd'; ui.tab = k; ui.openList = a.dataset.id; meta.tab = k; meta.lastCat = k; persist(); touchList(a.dataset.id); render(); window.scrollTo(0, 0); }
   else if (act === 'alllists') { ui.nav = 'fwd'; ui.listsPage = a.dataset.kind; ui.openList = null; render(); window.scrollTo(0, 0); }
   else if (act === 'alllists-back') { ui.nav = 'back'; ui.listsPage = null; render(); window.scrollTo(0, 0); }
   else if (act === 'tack') toggleTack(a.dataset.id);
+  else if (act === 'archive') { ui.nav = 'fwd'; ui.archPage = a.dataset.kind; ui.openList = null; ui.listsPage = null; render(); window.scrollTo(0, 0); }
+  else if (act === 'archive-back') { ui.nav = 'back'; ui.archPage = null; render(); window.scrollTo(0, 0); }
+  else if (act === 'openleft') { const c = leftCopyById(a.dataset.id); if (c) { const k = CATS[c.kind] ? c.kind : 'general'; if (ui.archPage !== k) ui.archPage = null; ui.nav = 'fwd'; ui.tab = k; ui.openList = c.id; meta.tab = k; persist(); render(); window.scrollTo(0, 0); } }
+  else if (act === 'leftmenu') openListMenu(a, a.dataset.id);
+  else if (act === 'rejoin-share' || act === 'rejoin-no') answerRejoin(a.dataset.nid, act === 'rejoin-share');
   else if (act === 'allitems') { ui.allItems = { ...(ui.allItems || {}), [a.dataset.cat]: !ui.allItems?.[a.dataset.cat] }; render(); }
   else if (act === 'backlist') { ui.nav = 'back'; ui.openList = null; render(); }
   else if (act === 'editlist') openListSettings(listById(a.dataset.id));
@@ -2886,7 +3081,8 @@ document.addEventListener('click', async e => {
   else if (act === 'addtolist') openAddToListSheet(listById(a.dataset.id));
   else if (act === 'removefromlist') { removeListItem(a.dataset.list, id); touchList(a.dataset.list); }
   else if (act === 'list-share') openListSettings(listById(a.dataset.id));
-  else if (act === 'list-leave') { if (confirmLeaveList()) leaveList(a.dataset.id); }
+  else if (act === 'list-leave') { closeSheet(); confirmLeave(listById(a.dataset.id)); }
+  else if (act === 'list-clone') { closeSheet(); openClone(a.dataset.id); }
   else if (act === 'list-invite-cancel') cancelListInvite(a.dataset.list, a.dataset.id);
   else if (act === 'list-inv-accept') acceptListInvite(myListInvites.find(i => i.id === a.dataset.id));
   else if (act === 'list-inv-decline') declineListInvite(myListInvites.find(i => i.id === a.dataset.id));
@@ -2986,7 +3182,7 @@ document.addEventListener('touchcancel', () => { if (ptr?.active) setPtr(0, { an
 
 // ── v1.30.9: swipe gestures (phones and tablets) ────────────────────────────
 // Edge swipe (from the left 24px) drags the side panel in; a right swipe anywhere else goes back.
-const navKey = () => `${ui.tab}|${ui.openList || ''}|${ui.catPage || ''}|${ui.listsPage || ''}`;
+const navKey = () => `${ui.tab}|${ui.openList || ''}|${ui.catPage || ''}|${ui.listsPage || ''}|${ui.archPage || ''}`;
 function trackHistory() {
   const k = navKey();
   if (ui.lastKey && ui.lastKey !== k && !ui.skipHist) { (ui.hist ||= []).push(ui.lastKey); if (ui.hist.length > 20) ui.hist.shift(); }
@@ -2995,6 +3191,7 @@ function trackHistory() {
 function goBack() {
   const before = navKey();
   if (ui.openList) ui.openList = null;
+  else if (ui.archPage) ui.archPage = null;   // v1.41: the Archived page
   else if (ui.listsPage) ui.listsPage = null;   // v1.40: the Lists page
   else if (ui.catPage) ui.catPage = null;
   else if (ui.tab === 'whatsnew') ui.tab = ui.prevTab && ui.prevTab !== 'whatsnew' ? ui.prevTab : 'now';
@@ -3002,7 +3199,7 @@ function goBack() {
   else {
     const h = ui.hist || []; while (h.length && h[h.length - 1] === before) h.pop();
     const k = h.pop(); if (!k) return false;
-    const [tab, list, cat, lp] = k.split('|'); ui.tab = tab; ui.openList = list || null; ui.catPage = cat || null; ui.listsPage = lp || null;
+    const [tab, list, cat, lsp, arp] = k.split('|'); ui.tab = tab; ui.openList = list || null; ui.catPage = cat || null; ui.listsPage = lsp || null; ui.archPage = arp || null;
   }
   const h = ui.hist || []; if (h.length && h[h.length - 1] === navKey()) h.pop();
   ui.skipHist = true; ui.nav = 'back'; ui.drawer = false; meta.tab = ui.tab; persist(); render(); window.scrollTo(0, 0);

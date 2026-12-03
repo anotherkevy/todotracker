@@ -1069,3 +1069,35 @@ button.rl-row { flex-wrap: wrap; }
 .as-av .av-big { width: 46px; height: 46px; font-size: 17px; }
 .as-wrap .label { margin: 0 4px 6px; }
 .sh-by { margin: 0 4px -4px; font-size: 13.5px; color: var(--muted); }
+
+/* ── v1.41 ───────────────────────────────────────────────────────────────── */
+/* Archived row under a category's lists */
+.cmp-row { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: var(--card); border-radius: var(--radius); padding: 12px 14px; margin: 0 0 12px; font-size: 15.5px; color: var(--text); text-align: left; }
+.cmp-row .ci { width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--ok) 16%, var(--card)); color: #1a9d42; display: grid; place-items: center; flex: none; }
+.cmp-row .n { margin-left: auto; color: var(--muted); } .cmp-row .chev, .lr-chev { color: var(--muted); font-size: 20px; opacity: .7; padding-right: 6px; }
+.lc-ring.grey svg circle, .ld-ring.grey svg circle { stroke: var(--muted) !important; }
+.left-banner { background: color-mix(in srgb, var(--muted) 14%, var(--card)); border-radius: 14px; padding: 12px 14px; font-size: 14px; color: var(--text); margin: 0 0 12px; }
+.left-banner small { display: block; color: var(--muted); margin-top: 2px; font-size: 13px; }
+/* press-and-hold menu */
+.lcard, .lrow, .list-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.cm-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.25); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade .15s; }
+.cm-lift { position: fixed; z-index: 41; margin: 0; border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.25); transform: scale(1.02); pointer-events: none; box-sizing: border-box; overflow: hidden; }
+.cm-menu { position: fixed; z-index: 41; background: color-mix(in srgb, var(--card) 97%, transparent); border-radius: 14px; overflow: hidden; box-shadow: 0 12px 32px rgba(0,0,0,.25); animation: cmIn .16s ease-out; }
+@keyframes cmIn { from { opacity: 0; transform: scale(.96); } }
+.cm-menu button { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; border-bottom: .5px solid var(--line); background: none; padding: 13px 16px; font-size: 16px; color: var(--text); text-align: left; }
+.cm-menu button:last-child { border-bottom: 0; } .cm-menu .red { color: var(--bad); } .cm-menu .off { color: var(--muted); }
+/* Clone in List settings */
+.btn-wide { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; border: 0; background: var(--card); color: var(--accent); border-radius: 10px; padding: 12px; font-size: 16px; font-weight: 600; margin-top: 6px; }
+/* rejoin request: Share / Not now */
+.nf-acts { display: flex; gap: 8px; margin-top: 8px; } .nf-acts button { padding: 7px 14px; font-size: 14px; border-radius: 9px; }
+.nf-done { color: var(--ok) !important; }
+div.nf-row { cursor: pointer; }
+/* Activity: lists finished this week */
+.cp-lists { background: var(--card); border-radius: var(--radius); padding: 10px 14px; margin: 8px 0 0; font-size: 14.5px; }
+.cp-lists small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+/* add / edit sheet: List + Refund in one card */
+.tl-card { background: var(--card); border-radius: 14px; overflow: hidden; }
+.tl-card .tl-row { border-radius: 0; background: none; }
+.tl-card .tl-row:not(.hidden) ~ .tl-row:not([style*="none"]) { border-top: .5px solid var(--line); }
+.tl-row .ti.rf { background: color-mix(in srgb, var(--refund) 16%, var(--card)); color: var(--refund); }
+.tl-refund .rf-tog { margin-left: auto; } .rf-tog.on { background: var(--refund); }

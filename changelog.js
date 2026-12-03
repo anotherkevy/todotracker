@@ -4,6 +4,31 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.41.0',
+    date: '2026-12-03',
+    released: '2026-12-03T13:56:46-08:00',
+    highlights: [
+      'Finished lists move to Archived, with bonus points for everyone who helped',
+      'Press and hold a list to edit, clone or leave it',
+      'Shopping has 6 ready-made lists, and new items find their list on their own',
+    ],
+    changes: [
+      'When everything on a list is checked off, it moves to Archived (at the bottom of a category\'s lists). Uncheck an item and it comes back',
+      'Finishing a list earns 20 bonus points, split by how many items each person checked off. Everyone on the list gets a notification',
+      'Press and hold any list for Edit, Clone and Leave. Clone makes a fresh copy of every item, unchecked, and you choose who to share it with',
+      'Leaving a list someone shared with you keeps a read-only copy under Archived → Shared. From its ⋯ menu you can ask to rejoin; they get a notification with a Share button',
+      'Shopping: Online, Groceries, Costco, Hardware store, Gear and Furniture replace the store groups and "In the cart". They show up when they have something in them',
+      'Typing an item picks its list for you (paper towels → Costco, a tent → Gear, a rug → Furniture). Your old stores moved to the matching list',
+      'Refund is now a switch under List when adding a shopping item',
+    ],
+    shots: [
+      { src: 'whatsnew/1.41.0-shopping.jpg', caption: 'Shopping lists' },
+      { src: 'whatsnew/1.41.0-archived.jpg', caption: 'Archived' },
+      { src: 'whatsnew/1.41.0-hold.jpg', caption: 'Press and hold' },
+      { src: 'whatsnew/1.41.0-clone.jpg', caption: 'Clone' },
+    ],
+  },
+  {
     version: '1.40.0',
     date: '2026-12-03',
     released: '2026-12-03T12:34:43-08:00',

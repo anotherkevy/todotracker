@@ -3,7 +3,8 @@
 // POST ?action=test  -> sends a summary to the signed-in user's devices (Bearer user JWT)
 // POST ?action=cron  -> hourly job (x-cron-secret header); sends to devices whose local hour matches
 // POST ?action=notify -> { id } of a notifications row (x-cron-secret header; called by a database trigger when
-//                        a collaborator shares a new task or assigns you one) → push to that person's devices
+//                        a collaborator shares a new task or assigns you one, finishes a shared list, or asks to rejoin
+//                        a list you created) → push to that person's devices
 // v1.34 / v1.38: nothing is sent while someone is in Do Not Disturb (switched on, or outside their productive hours, per day),
 //        and reminders no longer mention overdue tasks.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -163,7 +164,10 @@ Deno.serve(async (req) => {
       const { data: subs } = await sb.from("push_subscriptions").select("*").eq("user_id", n.user_id);
       const who = n.data?.actorName || "Someone", what = `“${n.data?.title || "a task"}”${n.data?.list ? ` · ${n.data.list}` : ""}`;
       const tag = `lifetodo-shared-${n.id}`;
+      const lname = n.data?.list || "a list";
       const msg = n.kind === "assigned" ? { title: `${who} assigned you a task`, body: what, url: "./#notifications", tag }
+        : n.kind === "list_done" ? { title: `${who} completed ${lname} 🎉`, body: "Everything on the list is checked off.", url: "./#notifications", tag }   // v1.41
+        : n.kind === "rejoin" ? { title: `${who} asked to rejoin ${lname}`, body: "Open Notifications to share it with them again.", url: "./#notifications", tag }   // v1.41
         : { title: `${who} shared a task`, body: what, url: "./#notifications", tag };
       let sent = 0;
       for (const s of subs || []) {

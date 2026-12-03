@@ -213,7 +213,7 @@ create trigger li_stamp before insert or update on public.list_items
 create table if not exists public.notifications (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users on delete cascade,
-  kind text not null,            -- added | assigned | priority | due | done | removed
+  kind text not null,            -- added | assigned | priority | due | done | removed | list_done | left | rejoin (v1.41)
   list_id uuid, item_id text, actor uuid,
   data jsonb not null default '{}',
   created_at timestamptz not null default now(),
@@ -294,3 +294,105 @@ revoke all on function private.li_stamp(), private.li_notify(), private.notif_pu
 
 -- Keep 60 days of notifications.
 select cron.schedule('lifetodo-notif-cleanup', '17 3 * * *', $$ delete from public.notifications where created_at < now() - interval '60 days' $$);
+
+-- ── v1.41: finished lists, leaving a list (archive) and asking to rejoin ─────────────────────────
+-- People who left a list themselves. Lets them ask to rejoin, and lets the creator add them back.
+create table if not exists public.list_left (
+  list_id uuid not null references public.lists on delete cascade,
+  user_id uuid not null references auth.users on delete cascade,
+  left_at timestamptz not null default now(),
+  primary key (list_id, user_id));
+alter table public.list_left enable row level security;
+drop policy if exists "left read own" on public.list_left;
+create policy "left read own" on public.list_left for select to authenticated
+  using (user_id = (select auth.uid()) or exists (select 1 from public.lists l where l.id = list_id and l.owner_id = (select auth.uid())));
+
+-- The creator can add back someone who left (even if they no longer share any other space).
+drop policy if exists "lm join" on public.list_members;
+create policy "lm join" on public.list_members for insert to authenticated with check (
+  (user_id = (select auth.uid()) and (exists (select 1 from public.lists l where l.id = list_id and l.owner_id = (select auth.uid()))
+     or exists (select 1 from public.list_invites i where i.list_id = list_members.list_id and i.email = public.my_email())))
+  or (exists (select 1 from public.lists l where l.id = list_id and l.owner_id = (select auth.uid()))
+      and (private.shares_space(user_id) or exists (select 1 from public.list_left x where x.list_id = list_members.list_id and x.user_id = list_members.user_id))));
+
+-- Someone leaves → remember it and tell the creator (in the app only). Someone (re)joins → forget it.
+create or replace function private.lm_left() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+declare l record;
+begin
+  if auth.uid() is null or auth.uid() <> old.user_id then return old; end if;   -- removed by the creator: no record, no note
+  select id, name, kind, owner_id into l from public.lists where id = old.list_id;
+  if l.id is null then return old; end if;
+  insert into public.list_left (list_id, user_id) values (old.list_id, old.user_id)
+    on conflict (list_id, user_id) do update set left_at = now();
+  if l.owner_id is not null and l.owner_id <> old.user_id then
+    insert into public.notifications (user_id, kind, list_id, actor, data)
+    values (l.owner_id, 'left', l.id, old.user_id, jsonb_build_object('list', l.name, 'kind', l.kind, 'title', l.name,
+      'actorName', coalesce(nullif(old.name, ''), split_part(old.email, '@', 1))));
+  end if;
+  return old;
+end $$;
+drop trigger if exists lm_left on public.list_members;
+create trigger lm_left after delete on public.list_members for each row execute function private.lm_left();
+create or replace function private.lm_joined() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.list_left where list_id = new.list_id and user_id = new.user_id;
+  return new;
+end $$;
+drop trigger if exists lm_joined on public.list_members;
+create trigger lm_joined after insert on public.list_members for each row execute function private.lm_joined();
+
+-- Ask the creator to be added back: only for a list you left yourself, at most once a day.
+create or replace function public.request_rejoin(p_list uuid) returns text
+  language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); l record; nm text;
+begin
+  if me is null then return 'signed out'; end if;
+  if not exists (select 1 from public.list_left where list_id = p_list and user_id = me) then return 'not allowed'; end if;
+  if exists (select 1 from public.list_members where list_id = p_list and user_id = me) then return 'already a member'; end if;
+  select id, name, kind, owner_id into l from public.lists where id = p_list;
+  if l.id is null or l.owner_id is null then return 'gone'; end if;
+  if exists (select 1 from public.notifications where user_id = l.owner_id and kind = 'rejoin' and list_id = p_list and actor = me
+             and created_at > now() - interval '1 day') then return 'already asked'; end if;
+  select coalesce(nullif(u.raw_user_meta_data->>'name', ''), split_part(u.email, '@', 1)) into nm from auth.users u where u.id = me;
+  insert into public.notifications (user_id, kind, list_id, actor, data)
+  values (l.owner_id, 'rejoin', l.id, me, jsonb_build_object('list', l.name, 'kind', l.kind, 'title', l.name, 'actorName', coalesce(nm, 'Someone'),
+    'email', (select email from auth.users where id = me)));
+  return 'sent';
+end $$;
+revoke all on function public.request_rejoin(uuid) from public, anon;
+grant execute on function public.request_rejoin(uuid) to authenticated;
+
+-- Finished list: when the last open task in a shared list is checked off, tell everyone else on it.
+create or replace function private.li_list_done() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+declare actor uuid := coalesce(auth.uid(), new.updated_by); l record;
+begin
+  if actor is null or tg_op <> 'UPDATE' then return new; end if;
+  if not (coalesce((new.data->>'done')::boolean, false) and not coalesce((old.data->>'done')::boolean, false)) then return new; end if;
+  if exists (select 1 from public.list_items i where i.list_id = new.list_id and not coalesce((i.data->>'deleted')::boolean, false)
+             and not coalesce((i.data->>'done')::boolean, false) and coalesce(i.data->'recur', 'null'::jsonb) = 'null'::jsonb) then return new; end if;
+  select id, name, kind into l from public.lists where id = new.list_id;
+  insert into public.notifications (user_id, kind, list_id, item_id, actor, data)
+  select m.user_id, 'list_done', l.id, new.id, actor, jsonb_build_object('list', l.name, 'kind', l.kind, 'title', l.name,
+    'actorName', (select coalesce(nullif(a.name, ''), split_part(a.email, '@', 1)) from public.list_members a where a.list_id = l.id and a.user_id = actor limit 1))
+  from public.list_members m where m.list_id = new.list_id and m.user_id <> actor;
+  return new;
+end $$;
+drop trigger if exists li_list_done on public.list_items;
+create trigger li_list_done after update on public.list_items for each row execute function private.li_list_done();
+
+-- Push also for a finished list and a rejoin request (not for "left").
+create or replace function private.notif_push() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+begin
+  if new.kind in ('added', 'list_done', 'rejoin') or (new.kind = 'assigned' and new.data->>'assignee' = new.user_id::text) then
+    perform net.http_post(
+      url := 'https://ngpooibvjyhxjxeqvefv.supabase.co/functions/v1/send-reminders?action=notify',
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select cron_secret from public.push_config where id = 1)),
+      body := jsonb_build_object('id', new.id));
+  end if;
+  return new;
+end $$;
+revoke all on function private.lm_left(), private.lm_joined(), private.li_list_done(), private.notif_push() from public, anon, authenticated;
