@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.36.0';
+const APP_VERSION = '1.37.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -2406,10 +2406,13 @@ function notifFeed() {
     out.push({ id: `ntf-${i.id}-${d}`, type: 'due', t: localISO(d, q.from), item: i });
   }
   for (const a of prefs().notifLog || []) out.push({ ...a, type: 'activity' });
-  // app updates from the version notifications started with (same time on every device: release day, start of productive hours)
+  // app updates from the version notifications started with (same time on every device: the release time in changelog.js)
   const since = notifRead().since || APP_VERSION;
-  CHANGELOG().filter(e => verCmp(e.version, APP_VERSION) <= 0 && verCmp(e.version, since) >= 0 && e.date && diffDays(e.date, t) <= 14).slice(0, 3)
-    .forEach(e => { const at = localISO(e.date, q.from); if (at <= new Date().toISOString()) out.push({ id: 'upd-' + e.version, type: 'update', t: at, e }); });
+  const nowISO = new Date().toISOString();
+  CHANGELOG().filter(e => verCmp(e.version, APP_VERSION) <= 0 && verCmp(e.version, since) >= 0 && e.date && diffDays(e.date, t) <= 14)
+    .map(e => ({ e, at: e.released ? new Date(e.released).toISOString() : localISO(e.date, q.from) }))   // v1.37.1: the real release time when known
+    .filter(x => x.at <= nowISO).slice(0, 3)
+    .forEach(({ e, at }) => out.push({ id: 'upd-' + e.version, type: 'update', t: at, e }));
   const hidden = new Set(prefs().notifHidden || []);   // v1.36.2: cleared with a swipe (synced)
   return out.filter(x => !hidden.has(x.id)).sort((a, b) => (b.t || '').localeCompare(a.t || ''));
 }

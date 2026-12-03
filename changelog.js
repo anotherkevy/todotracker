@@ -1,9 +1,22 @@
 // Release notes shown in the app's "What's new" popup and page (newest first).
 // Add an entry with every release: `highlights` feed the popup, `changes` the full page,
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
+// `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.37.0',
+    date: '2026-12-02',
+    released: '2026-12-02T20:42:26-08:00',
+    highlights: [
+      'Update notifications show when the update came out',
+    ],
+    changes: [
+      'App update notifications now show the time the update came out, instead of 9am for every update that day',
+    ],
+  },
+  {
     version: '1.36.0',
+    released: '2026-12-02T20:34:01-08:00',
     date: '2026-12-02',
     highlights: [
       'Notifications: one Filter button instead of the row of types',
@@ -22,6 +35,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.35.0',
+    released: '2026-12-02T19:13:51-08:00',
     date: '2026-12-02',
     highlights: [
       'A little more room around the bell, and a slightly deeper blue Due card',
@@ -36,6 +50,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.34.0',
+    released: '2026-12-02T19:08:01-08:00',
     date: '2026-12-02',
     highlights: [
       'Notifications: tap the bell next to your avatar',
@@ -61,6 +76,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.33.0',
+    released: '2026-12-02T16:47:31-08:00',
     date: '2026-12-02',
     highlights: [
       '"Where are you?" explains what picking a place does',
@@ -74,6 +90,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.32.0',
+    released: '2026-12-02T15:15:23-08:00',
     date: '2026-12-02',
     highlights: [
       'Swipe to unpin works while editing the order on Pinned',
@@ -90,6 +107,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.31.0',
+    released: '2026-12-02T14:59:09-08:00',
     date: '2026-12-02',
     highlights: [
       '4 rings by life area: Home, Lifestyle, Money & admin, Errands',
@@ -114,6 +132,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.30.0',
+    released: '2026-12-02T14:27:52-08:00',
     date: '2026-12-02',
     highlights: [
       'Custom repeats: any number of days, weeks, months or years, on the day you pick',
@@ -142,6 +161,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.29.0',
+    released: '2026-12-02T10:35:49-08:00',
     date: '2026-12-02',
     highlights: [
       'Scheduled: sections are now Current and Upcoming',
@@ -162,6 +182,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.28.0',
+    released: '2026-12-02T10:20:40-08:00',
     date: '2026-12-02',
     highlights: [
       'Scheduled: Current cycle and Upcoming, with Skip',
@@ -184,6 +205,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.27.0',
+    released: '2026-12-02T09:40:10-08:00',
     date: '2026-12-02',
     highlights: [
       'Recommended tasks on Home, with why each one is picked',
@@ -215,6 +237,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.26.0',
+    released: '2026-12-02T06:02:21-08:00',
     date: '2026-12-02',
     highlights: [
       'Rings for each category, by day, week and month',
@@ -240,6 +263,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.25.0',
+    released: '2026-12-02T05:44:01-08:00',
     date: '2026-12-02',
     highlights: [
       'Lists in General, shareable with others',
@@ -269,6 +293,7 @@ window.LIFETODO_CHANGELOG = [
   },
   {
     version: '1.24.0',
+    released: '2026-12-02T04:50:01-08:00',
     date: '2026-12-02',
     highlights: [
       'Category, Priority and Schedule buttons when adding a task',
