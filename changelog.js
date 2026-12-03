@@ -3,6 +3,24 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.36.0',
+    date: '2026-12-02',
+    highlights: [
+      'Notifications: one Filter button instead of the row of types',
+      'Swipe left on a notification to clear it',
+      'Swipe pills now grow out of the edge as you swipe',
+    ],
+    changes: [
+      'Notifications always open on everything; tap Filter to show only Shared, Due soon, Activity or Updates. Tap ✕ on the pill to see everything again',
+      'Swipe left on a notification and tap Clear (or swipe all the way) to clear it, with Undo. Cleared notifications are gone on all your devices',
+      'Every left swipe now grows its pill from the edge as you drag, and it shrinks back if you let go early',
+    ],
+    shots: [
+      { src: 'whatsnew/1.36.0-clear.jpg', caption: 'Swipe to clear' },
+      { src: 'whatsnew/1.36.0-filter.jpg', caption: 'Filter' },
+    ],
+  },
+  {
     version: '1.35.0',
     date: '2026-12-02',
     highlights: [

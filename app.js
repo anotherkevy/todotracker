@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.35.0';
+const APP_VERSION = '1.36.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -447,7 +447,8 @@ function dueChip(du, time) {
 }
 const TRASH_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
 const PEN_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
-const swipeBg = label => `<div class="swipe-bg"><button class="swipe-pill" data-swipe-go aria-label="${label}">${TRASH_IC}</button></div>`;
+// v1.36.3: the pill grows out of the right edge as the row slides (sized in pillTo); notifications use a grey "Clear" pill
+const swipeBg = (label, kind = '') => `<div class="swipe-bg"><button class="swipe-pill ${kind}" data-swipe-go aria-label="${label}">${kind === 'clear' ? '<span class="pl">Clear</span>' : TRASH_IC}</button></div>`;
 function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false, rec = null, readonly = false, doneRep = false, unpin = false } = {}) {
   const open = doneRep ? false : isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
@@ -505,6 +506,7 @@ function render() {
   applyCatPrefs();
   try { recordAllClear(); } catch {}
   try { recordMilestones(); } catch {}
+  if (ui.tab !== 'notifications') ui.nfFilter = null;   // the filter isn't remembered: the page opens on All
   trackHistory();
   if (!['now', 'pinned', 'score', 'scheduled', 'settings', 'whatsnew', 'categories', 'notifications'].includes(ui.tab) && !CATS[ui.tab]) { ui.tab = 'now'; ui.openList = null; }
   // Side drawer (mobile: slides in from ☰; desktop: always-visible sidebar)
@@ -2408,7 +2410,24 @@ function notifFeed() {
   const since = notifRead().since || APP_VERSION;
   CHANGELOG().filter(e => verCmp(e.version, APP_VERSION) <= 0 && verCmp(e.version, since) >= 0 && e.date && diffDays(e.date, t) <= 14).slice(0, 3)
     .forEach(e => { const at = localISO(e.date, q.from); if (at <= new Date().toISOString()) out.push({ id: 'upd-' + e.version, type: 'update', t: at, e }); });
-  return out.sort((a, b) => (b.t || '').localeCompare(a.t || ''));
+  const hidden = new Set(prefs().notifHidden || []);   // v1.36.2: cleared with a swipe (synced)
+  return out.filter(x => !hidden.has(x.id)).sort((a, b) => (b.t || '').localeCompare(a.t || ''));
+}
+function clearNotif(id) {
+  const p = prefs(), before = p.notifHidden || [];
+  upsertItem({ ...p, notifHidden: [id, ...before.filter(x => x !== id)].slice(0, 500) });
+  toast('Notification cleared', () => upsertItem({ ...prefs(), notifHidden: (prefs().notifHidden || []).filter(x => x !== id) }));
+}
+const FILTER_IC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>';
+function openNotifFilter() {
+  const f = ui.nfFilter || 'all', s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-nff="cancel"></div>
+  <div class="action-sheet" role="dialog" aria-label="Filter notifications">
+    <div class="as-group"><div class="as-h"><b>Show</b>Pick which notifications to see</div>
+      ${NF_FILTERS.map(([k, l]) => `<button class="as-btn as-blue nf-opt" data-nff="${k}"><span>${l}</span><span>${k === f ? '✓' : ''}</span></button>`).join('')}</div>
+    <button class="as-cancel" data-nff="cancel">Cancel</button></div>`;
+  s.classList.remove('hidden');
+  s.querySelectorAll('[data-nff]').forEach(b => b.onclick = e => { e.stopPropagation(); closeSheet(); if (b.dataset.nff !== 'cancel') ui.nfFilter = b.dataset.nff; render(); });
 }
 const isRead = x => x.type === 'shared' ? x.read : (x.t <= notifRead().before || notifRead().ids.includes(x.id));
 const hasUnread = () => { try { return notifFeed().some(x => !isRead(x)); } catch { return false; } };
@@ -2459,9 +2478,11 @@ function nfTime(iso) {
 function viewNotifications() {
   const all = notifFeed(), f = ui.nfFilter || 'all', list = f === 'all' ? all : all.filter(x => x.type === f), t = today();
   const anyUnread = all.some(x => !isRead(x));
-  let h = `<div class="nf-chips" role="tablist">${NF_FILTERS.map(([k, l]) => `<button class="${k === f ? 'on' : ''}" data-act="nffilter" data-v="${k}">${l}</button>`).join('')}</div>`;
+  // v1.36.1: no chips — one Filter button; a pill shows the active filter (✕ goes back to All)
+  const fl = NF_FILTERS.find(([k]) => k === f)?.[1];
+  let h = `<div class="nf-bar">${f !== 'all' ? `<button class="nf-active" data-act="nffilter" data-v="all" aria-label="Show all notifications">${esc(fl)} only <span aria-hidden="true">✕</span></button>` : '<span></span>'}<button class="nf-filt ${f !== 'all' ? 'on' : ''}" data-act="nffilt-open">${FILTER_IC} Filter</button></div>`;
   if (!list.length) return h + `<p class="empty">${f === 'all' ? 'No notifications yet.' : 'Nothing here yet.'}<br><span class="small">Updates from shared lists, tasks due today, your goals and app updates show up here.</span></p>`;
-  const rowH = x => { const v = notifView(x); return `<button class="nf-row ${isRead(x) ? '' : 'unread'}" data-act="nfopen" data-nid="${esc(x.id)}"><span class="nf-ic" style="background:${v.bg}">${v.ic}</span><span class="nf-t">${v.text}${v.sub ? `<small>${v.sub}</small>` : ''}</span><span class="nf-time">${nfTime(x.t)}</span></button>`; };
+  const rowH = x => { const v = notifView(x); return `<div class="swipe nf-sw" data-id="${esc(x.id)}" data-swipe="clear" data-kind="notif">${swipeBg('Clear', 'clear')}<button class="nf-row sw-item ${isRead(x) ? '' : 'unread'}" data-act="nfopen" data-nid="${esc(x.id)}"><span class="nf-ic" style="background:${v.bg}">${v.ic}</span><span class="nf-t">${v.text}${v.sub ? `<small>${v.sub}</small>` : ''}</span><span class="nf-time">${nfTime(x.t)}</span></button></div>`; };
   const todayL = list.filter(x => ymd(new Date(x.t)) === t), earlier = list.filter(x => ymd(new Date(x.t)) !== t);
   const mark = anyUnread ? `<button class="link" data-act="nfreadall">Mark all read</button>` : '';
   if (todayL.length) h += `<div class="sec-h"><span>Today</span>${mark}</div><div class="list nf-list">${todayL.map(rowH).join('')}</div>`;
@@ -2651,6 +2672,7 @@ document.addEventListener('click', async e => {
   else if (act === 'changepw') openNewPasswordSheet(false);
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
   else if (act === 'nffilter') { ui.nfFilter = a.dataset.v; render(); }
+  else if (act === 'nffilt-open') openNotifFilter();
   else if (act === 'nfopen') openNotif(a.dataset.nid);
   else if (act === 'nfreadall') markAllNotifsRead();
   else if (act === 'reordermode') { ui.reorderMode = !ui.reorderMode; render(); }
@@ -2853,17 +2875,28 @@ const SW_OPEN = 100, SW_MIN = 60, SW_LONG_MIN = 200;
 // v1.32.3: a long swipe must cross 55% of the row AND at least 200px, so narrow cards don't act on a normal swipe
 const isLongSwipe = (dx, el) => -dx > Math.max(el.offsetWidth * 0.55, SW_LONG_MIN);
 const swItemOf = t => t.closest('.swipe > .sw-item, .swipe > .item');
+// v1.36.3: size the pill to the gap the row leaves (a dot first, then a pill up to 52px tall, 8px from each side);
+// `fill` = long swipe: the pill takes the whole row. The row's right corners round off as it moves.
+function pillTo(wrap, gap, anim, fill = false) {
+  const pill = wrap.querySelector(':scope > .swipe-bg .swipe-pill'), el = wrap.querySelector(':scope > .sw-item, :scope > .item'); if (!pill) return;
+  const w = Math.max(0, (fill ? wrap.offsetWidth : gap) - 16), h = Math.min(52, Math.max(0, wrap.offsetHeight - 16), w);
+  const ease = 'cubic-bezier(.2,.8,.2,1)';
+  pill.style.transition = anim ? `width .2s ${ease}, height .2s ${ease}` : 'none';
+  pill.style.width = w + 'px'; pill.style.height = h + 'px';
+  pill.classList.toggle('show-ic', w >= (pill.classList.contains('clear') ? 64 : 40));
+  if (el && !wrap.classList.contains('swipe-card')) { const r = gap > 0 ? Math.min(16, gap / 4) + 'px' : ''; el.style.borderTopRightRadius = r; el.style.borderBottomRightRadius = r; }
+}
 function closeSwipe(anim = true) {
   if (!swOpen) return; const el = swOpen.el; swOpen = null;
   el.style.transition = anim ? '' : 'none'; el.style.transform = '';
-  const w = el.parentElement; setTimeout(() => w.classList.remove('swiping', 'open'), 200);
+  const w = el.parentElement; pillTo(w, 0, anim); setTimeout(() => w.classList.remove('swiping', 'open'), 200);
 }
 function swipeAct(wrap) {
   const id = wrap.dataset.id, kind = wrap.dataset.kind || 'task', mode = wrap.dataset.swipe || 'delete';
   const el = wrap.querySelector(':scope > .sw-item, :scope > .item');
-  swOpen = null; el.style.transform = 'translateX(-110%)';
+  swOpen = null; el.style.transform = 'translateX(-110%)'; pillTo(wrap, 0, true, true);
   wrap.style.height = wrap.offsetHeight + 'px'; requestAnimationFrame(() => wrap.classList.add('collapsing'));
-  setTimeout(() => mode === 'unpin' ? unpinThing(kind, id) : removeItem(id), 220);
+  setTimeout(() => mode === 'unpin' ? unpinThing(kind, id) : mode === 'clear' ? clearNotif(id) : removeItem(id), 220);
 }
 function unpinThing(kind, id) {
   const before = JSON.parse(JSON.stringify(prefs()));
@@ -2887,7 +2920,9 @@ document.addEventListener('pointermove', e => {
   }
   swipe.dx = Math.min(0, swipe.base + dx);
   swipe.el.style.transform = `translateX(${swipe.dx}px)`;
-  swipe.el.parentElement.classList.toggle('armed', isLongSwipe(swipe.dx, swipe.el));
+  const armed = isLongSwipe(swipe.dx, swipe.el);
+  swipe.el.parentElement.classList.toggle('armed', armed);
+  pillTo(swipe.el.parentElement, -swipe.dx, armed !== swipe.armed, armed); swipe.armed = armed;
 });
 const endSwipe = () => {
   if (!swipe) return; const s = swipe; swipe = null;
@@ -2895,8 +2930,8 @@ const endSwipe = () => {
   suppressClick = true; setTimeout(() => suppressClick = false, 300);
   const w = s.el.parentElement; s.el.style.transition = ''; w.classList.remove('armed');
   if (isLongSwipe(s.dx, s.el)) swipeAct(w);
-  else if (-s.dx > SW_MIN) { if (swOpen && swOpen.el !== s.el) closeSwipe(); s.el.style.transform = `translateX(${-SW_OPEN}px)`; w.classList.add('open'); swOpen = { el: s.el, y: window.scrollY }; }
-  else { s.el.style.transform = ''; if (swOpen?.el === s.el) swOpen = null; setTimeout(() => w.classList.remove('swiping', 'open'), 200); }
+  else if (-s.dx > SW_MIN) { if (swOpen && swOpen.el !== s.el) closeSwipe(); s.el.style.transform = `translateX(${-SW_OPEN}px)`; pillTo(w, SW_OPEN, true); w.classList.add('open'); swOpen = { el: s.el, y: window.scrollY }; }
+  else { s.el.style.transform = ''; pillTo(w, 0, true); if (swOpen?.el === s.el) swOpen = null; setTimeout(() => w.classList.remove('swiping', 'open'), 200); }
 };
 document.addEventListener('pointerup', endSwipe);
 document.addEventListener('pointercancel', endSwipe);

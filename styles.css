@@ -932,3 +932,23 @@ button.rl-row { flex-wrap: wrap; }
 @media (max-width: 430px) { .on-home .top { gap: 6px; } .on-home .top h1 { font-size: 20px; } }
 /* v1.35.2: Due card a little darker */
 .alert-area { background: color-mix(in srgb, var(--accent) 17%, var(--card)); }
+
+/* ── v1.36 ───────────────────────────────────────────────────────────────── */
+/* v1.36.3: the swipe pill grows out of the right edge (pillTo sets its size) */
+.swipe-bg { padding: 0 8px; }
+.swipe-pill { width: 0; height: 0; min-height: 0; max-height: none; padding: 0; overflow: hidden; background: #e5483d; }
+.swipe-pill svg, .swipe-pill .pl { opacity: 0; transition: opacity .12s; flex: none; }
+.swipe-pill.show-ic svg, .swipe-pill.show-ic .pl { opacity: 1; }
+.swipe-pill.clear { background: color-mix(in srgb, var(--text) 10%, var(--bg)); color: var(--text); font-weight: 600; font-size: 16px; white-space: nowrap; }
+.swipe.swiping .item, .swipe.open .item { border-radius: 0; }
+/* v1.36.2: notifications can be swiped to Clear */
+.nf-sw { border-bottom: .5px solid var(--line); }
+.nf-sw:last-child { border-bottom: 0; }
+.nf-sw > .nf-row { border-bottom: 0; position: relative; z-index: 1; transition: transform .2s ease; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+/* v1.36.1: Filter button instead of chips */
+.nf-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 2px 0; min-height: 38px; }
+.nf-filt { display: inline-flex; align-items: center; gap: 6px; border: 0; background: var(--card); color: var(--accent); font-weight: 600; font-size: 15px; padding: 7px 13px; border-radius: 999px; }
+.nf-filt.on { background: var(--accent); color: #fff; }
+.nf-active { display: inline-flex; align-items: center; gap: 6px; border: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 14px; padding: 6px 12px; border-radius: 999px; }
+.nf-active span { opacity: .7; }
+.as-btn.nf-opt { display: flex; justify-content: space-between; padding: 15px 20px; font-size: 17px; }
