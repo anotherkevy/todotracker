@@ -4,6 +4,28 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.42.0',
+    date: '2026-12-03',
+    released: '2026-12-03T14:24:09-08:00',
+    highlights: [
+      'Home is now Today, with a sunrise icon',
+      'Categories, rings and shopping lists have new line icons',
+      'Pick from 35 icons for your own categories, or keep using an emoji',
+    ],
+    changes: [
+      'The start page is called Today and has a sunrise icon in the menu and bottom bar',
+      'Built-in categories use line icons that match the rest of the app. Household has a house, Daily has a habit loop',
+      'New category: choose from 35 icons (pets, plants, music, travel, kids and more). "Use an emoji instead…" still lets you pick any emoji, and your existing emoji categories keep theirs',
+      'Rings and the six shopping lists use line icons too',
+    ],
+    shots: [
+      { src: 'whatsnew/1.42.0-today.jpg', caption: 'Today' },
+      { src: 'whatsnew/1.42.0-menu.jpg', caption: 'New icons' },
+      { src: 'whatsnew/1.42.0-picker.jpg', caption: 'Icon picker' },
+      { src: 'whatsnew/1.42.0-categories.jpg', caption: 'Categories' },
+    ],
+  },
+  {
     version: '1.41.0',
     date: '2026-12-03',
     released: '2026-12-03T13:56:46-08:00',

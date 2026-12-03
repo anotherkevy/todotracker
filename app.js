@@ -8,12 +8,12 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.41.0';
+const APP_VERSION = '1.42.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
 // v1.41: shopping is sorted into 6 default lists (an item's `store` names its default list)
-const SHOP_LISTS = [['online', 'Online', '🌐'], ['groceries', 'Groceries', '🥕'], ['costco', 'Costco', '📦'], ['hardware', 'Hardware store', '🔨'], ['gear', 'Gear', '🎒'], ['furniture', 'Furniture', '🛋️']];
+const SHOP_LISTS = [['online', 'Online', 'globe'], ['groceries', 'Groceries', 'bag'], ['costco', 'Costco', 'box'], ['hardware', 'Hardware store', 'tools'], ['gear', 'Gear', 'backpack'], ['furniture', 'Furniture', 'sofa']];   // v1.42: line icons
 const DEFAULT_STORES = SHOP_LISTS.map(x => x[1]);
 const mapStore = s => !s ? null : DEFAULT_STORES.includes(s) ? s : /costco|bulk/i.test(s) ? 'Costco' : (shopListFor(s) || 'Groceries');
 const LS_ITEMS = 'lifetodo.items.v1';
@@ -23,26 +23,84 @@ const LS_SEEN = 'lifetodo.seenVersion'; // v1.25.11: last app version opened on 
 const LS_STASH = 'lifetodo.stash'; // your tasks, set aside on this device while signed out (restored on sign-in)
 
 const BUILTIN_CATS = {
-  general:   { label: 'General',   icon: '📋', ctx: ['home', 'laptop'], add: 'Add anything…' },   // v1.25.10: first category
-  errands:   { label: 'Errands',   icon: '🚗', ctx: ['out'], add: 'Add an errand…' },
-  shopping:  { label: 'Shopping',  icon: '🛒', ctx: ['store'], add: 'Add item (e.g. milk @costco)…' },
-  household: { label: 'Household', icon: '🧹', ctx: ['home'], add: 'Add a household task…' },
-  daily:     { label: 'Daily',     icon: '☀️', ctx: ['home'], add: 'Add a daily habit…' },
-  gym:       { label: 'Gym',       icon: '🏋️', ctx: ['gym'], add: 'Add a workout or class…' },
-  finance:   { label: 'Finance',   icon: '💵', ctx: ['laptop'], add: 'Add a bill or money task…' },
-  desk:      { label: 'Desk',      icon: '💻', ctx: ['laptop'], add: 'Add a desk / laptop task…' },
+  general:   { label: 'General',   icon: 'i:general', ctx: ['home', 'laptop'], add: 'Add anything…' },   // v1.25.10: first category
+  errands:   { label: 'Errands',   icon: 'i:errands', ctx: ['out'], add: 'Add an errand…' },
+  shopping:  { label: 'Shopping',  icon: 'i:shopping', ctx: ['store'], add: 'Add item (e.g. milk @costco)…' },
+  household: { label: 'Household', icon: 'i:household', ctx: ['home'], add: 'Add a household task…' },
+  daily:     { label: 'Daily',     icon: 'i:daily', ctx: ['home'], add: 'Add a daily habit…' },
+  gym:       { label: 'Gym',       icon: 'i:gym', ctx: ['gym'], add: 'Add a workout or class…' },
+  finance:   { label: 'Finance',   icon: 'i:finance', ctx: ['laptop'], add: 'Add a bill or money task…' },
+  desk:      { label: 'Desk',      icon: 'i:desk', ctx: ['laptop'], add: 'Add a desk / laptop task…' },
 };
 // v1.27.4: the live category set. Built-ins can be hidden and reordered (not renamed); people can add
 // their own (id 'c_…', emoji, name, ring colour, weekly goal, places). Hidden / deleted categories are
 // simply absent from CATS, so every `CATS[i.cat]` check already leaves their tasks out everywhere.
 // Settings live in the synced prefs record as `catPrefs` = { order: [], hidden: [], custom: [] }.
 const CATS = {};
+// v1.42: line icons in the style of Today / Favorites / Activity (24×24, 2px stroke, round ends). A category, ring or
+// list icon stored as "i:<name>" draws one of these; anything else is an emoji (custom categories can still use 1–2 emoji).
+const ICONS = {
+
+  // built-in categories
+  general: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
+  errands: '<path d="M5 17h14v-5l-2-5H7l-2 5z"/><path d="M5 12h14"/><circle cx="8" cy="17" r="2"/><circle cx="16" cy="17" r="2"/>',
+  shopping: '<circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path d="M3 4h2l2.4 11h10.8L20 8H6.2"/>',
+  household: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
+  daily: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',   // habit: a loop around a check
+  gym: '<path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/>',
+  finance: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M7 9.5v5M17 9.5v5"/>',
+  desk: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+  // library for your own categories
+  paw: '<circle cx="7" cy="9" r="1.8"/><circle cx="17" cy="9" r="1.8"/><circle cx="10" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/><path d="M12 12c-3 0-5.5 3-5.5 5.5 0 2 1.5 3 3 3 1 0 1.5-.5 2.5-.5s1.5.5 2.5.5c1.5 0 3-1 3-3C17.5 15 15 12 12 12z"/>',
+  plant: '<path d="M12 21v-9"/><path d="M12 12c0-4 3-7 7-7 0 4-3 7-7 7z"/><path d="M12 14c0-3-2.5-5.5-6-5.5 0 3 2.5 5.5 6 5.5z"/><path d="M7 21h10"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2z"/><path d="M4 20a2 2 0 0 0 2 2h13v-4"/><path d="M9 7h6"/>',
+  music: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  bike: '<circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h6l3.5 7.5M9 9 12 16.5h-6.5M15 9l-1.5-3H11"/>',
+  baby: '<path d="M10 3h4v3h-4z"/><path d="M9 6h6l1 3v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V9z"/><path d="M8 12h8M8 16h8"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/>',
+  cook: '<path d="M4 10h16v3a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6z"/><path d="M2 10h20M9 6c0-1 1-1 1-2M14 6c0-1 1-1 1-2"/>',
+  plane: '<path d="M10.5 13 3 10.5l1.5-1.5 7.5 1L16 6c1-1 3-1.5 3.5-1s0 2.5-1 3.5L14.5 12l1 7.5L14 21l-2.5-7.5L8 17v3l-1.5 1-1-3.5L2 16.5l1-1.5h3z"/>',
+  mind: '<circle cx="12" cy="5" r="2"/><path d="M12 8v5M5 12c2.5 0 4.5-1 7-1s4.5 1 7 1M7 20l2-5h6l2 5M5 20h14"/>',
+  bath: '<path d="M4 12h16v2a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M6 12V6a2 2 0 0 1 4 0M7 19l-1 2M17 19l1 2"/>',
+  tools: '<path d="M14.5 6.5a4 4 0 0 0-5.3 5.2L4 17l3 3 5.3-5.2a4 4 0 0 0 5.2-5.3l-2.5 2.5-2.5-.5-.5-2.5z"/>',
+  health: '<rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/><path d="m9.5 9.5 5 5"/>',
+  game: '<rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v3M5.5 12.5h3"/><circle cx="16" cy="11.5" r="1"/><circle cx="18" cy="13.5" r="1"/>',
+  school: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c2 2 10 2 12 0v-5M22 9v6"/>',
+  work: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/>',
+  ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 1 0 18M3.5 9h17M3.5 15h17"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="14" r="3.5"/>',
+  laundry: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4.5"/><path d="M8 6.5h.01M11 6.5h5"/>',
+  idea: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+  heart: '<path d="M12 20s-7-4.4-9-9a4.8 4.8 0 0 1 9-3 4.8 4.8 0 0 1 9 3c-2 4.6-9 9-9 9z"/>',
+  gift: '<rect x="3" y="9" width="18" height="12" rx="1.5"/><path d="M3 13h18M12 9v12M12 9C10 9 7.5 8.5 7.5 6.5S10 4 12 9zM12 9c2 0 4.5-.5 4.5-2.5S14 4 12 9z"/>',
+  calendar: '<rect x="4" y="5" width="16" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M4 10h16"/>',
+  phone: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
+  coffee: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17M8 3v3M12 3v3"/>',
+  shirt: '<path d="M8 3 3 6l2 4 2-1v12h10V9l2 1 2-4-5-3a4 4 0 0 1-8 0z"/>',
+  car: '<path d="M5 17h14v-5l-2-5H7l-2 5z"/><path d="M5 12h14"/><circle cx="8" cy="17" r="2"/><circle cx="16" cy="17" r="2"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
+  tree: '<path d="M12 3 6 11h3l-4 6h14l-4-6h3z"/><path d="M12 17v4"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  code: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.5 6 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-6-3.5-9S9.5 5.5 12 3z"/>',
+  star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+  tooth: '<path d="M7 3c-2 0-3.5 2-3 4.5.4 2 1.5 3 2 5 .6 2.5.5 8.5 2.5 8.5s2-5 3.5-5 1.5 5 3.5 5 1.9-6 2.5-8.5c.5-2 1.6-3 2-5C20.5 5 19 3 17 3c-2 0-3 1-5 1S9 3 7 3z"/>',
+  kid: '<circle cx="12" cy="6" r="3"/><path d="M8 21v-6l-2-3 3-2h6l3 2-2 3v6M10 21v-4h4v4"/>',
+  // default shopping lists
+  bag: '<path d="M5 8h14l-1 13H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+  box: '<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>',
+  backpack: '<path d="M6 9a6 6 0 0 1 12 0v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z"/><path d="M9 5V3.5h6V5M9 21v-6h6v6M6 13h12"/>',
+  sofa: '<path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 11a2 2 0 0 1 2 2v2h14v-2a2 2 0 0 1 4 0v5H1v-5a2 2 0 0 1 2-2z"/><path d="M4 18v2M20 18v2"/>',
+};
+const ICON_LIB = ['paw', 'plant', 'book', 'music', 'bike', 'baby', 'kid', 'palette', 'cook', 'coffee', 'plane', 'car', 'mind', 'bath', 'tools', 'health', 'tooth', 'game', 'school', 'work', 'ball', 'camera', 'laundry', 'idea', 'heart', 'gift', 'calendar', 'phone', 'shirt', 'home', 'tree', 'film', 'code', 'globe', 'star'];
+const svgIc = (k, cls = 'lic') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
+const isLineIc = icon => typeof icon === 'string' && icon.startsWith('i:') && !!ICONS[icon.slice(2)];
 // v1.28.1: a custom category's icon can be 1–2 emoji. `ic` is the HTML for fixed-size spots (two emoji shrink to fit).
 const graphemes = s => { try { return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s || '')].map(x => x.segment); } catch { return Array.from(s || ''); } };
 const isEmoji = g => /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(g);
 const onlyEmoji = (s, max = 2) => graphemes(s).filter(isEmoji).slice(0, max);
 const escIc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));   // (esc isn't defined yet at load)
-const icHTML = icon => graphemes(icon).length > 1 ? `<span class="ic2">${escIc(icon)}</span>` : escIc(icon);
+const icHTML = icon => isLineIc(icon) ? svgIc(icon.slice(2)) : graphemes(icon).length > 1 ? `<span class="ic2">${escIc(icon)}</span>` : escIc(icon);
 const PLACE_CTX = { home: 'home', desk: 'laptop', out: 'out', gym: 'gym', store: 'store' };   // place id → task "where" key
 const catPrefsRaw = () => (items.find(i => i.id === PREFS_ID) || {}).catPrefs || {};
 const customCats = () => (catPrefsRaw().custom || []).filter(c => c && c.id && !c.deleted);
@@ -59,12 +117,12 @@ const catKnownToMe = k => !!BUILTIN_CATS[k] || (catPrefsRaw().custom || []).some
 function applyCatPrefs() {
   const hid = hiddenCats();
   Object.keys(CATS).forEach(k => delete CATS[k]);
-  for (const [k, c] of allMyCats()) if (!hid.has(k)) CATS[k] = c.ic ? c : { ...c, ic: c.icon };
-  if (!Object.keys(CATS).length) CATS.general = BUILTIN_CATS.general;   // never end up with none
+  for (const [k, c] of allMyCats()) if (!hid.has(k)) CATS[k] = { ...c, raw: c.icon, icon: icHTML(c.icon), ic: icHTML(c.icon) };   // v1.42: .icon is HTML (line icon or emoji)
+  if (!Object.keys(CATS).length) CATS.general = { ...BUILTIN_CATS.general, raw: BUILTIN_CATS.general.icon, icon: icHTML(BUILTIN_CATS.general.icon), ic: icHTML(BUILTIN_CATS.general.icon) };   // never end up with none
 }
-// Home icon (the start page)
+// v1.42: the start page is "Today" — a sunrise (Household now has the house)
 const HOME_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>`;
+  <path d="M3 18h18M6 21h12"/><path d="M7 18a5 5 0 0 1 10 0"/><path d="M12 3v3M4.2 8.2l2 2M19.8 8.2l-2 2M2 14h2.5M19.5 14H22"/></svg>`;
 // Activity icon: concentric progress rings (matches the score ring on the page)
 const ACTIVITY_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.2">
   <circle cx="12" cy="12" r="10" opacity=".25"/><path d="M12 2a10 10 0 1 1-9.6 12.8"/>
@@ -509,7 +567,7 @@ const storesInUse = () => {   // v1.41: the default shopping lists
 if (meta.where === 'remote') meta.where = 'desk';   // v1.27.3: Remote became "At my desk"
 const ui = { tab: meta.tab || 'now', where: CONTEXTS.some(c => c.id === meta.where) ? meta.where : 'all', showDone: {}, drawer: false, openList: null, listsExpanded: false };
 const SCHED_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`;
-const TABS = () => [['now', HOME_ICON, 'Home'], ['pinned', '★', 'Favorites'], ['score', ACTIVITY_ICON, 'Activity'], ['scheduled', SCHED_ICON, 'Scheduled'], ...Object.entries(CATS).map(([k, c]) => [k, c.ic, c.label])];
+const TABS = () => [['now', HOME_ICON, 'Today'], ['pinned', '★', 'Favorites'], ['score', ACTIVITY_ICON, 'Activity'], ['scheduled', SCHED_ICON, 'Scheduled'], ...Object.entries(CATS).map(([k, c]) => [k, c.ic, c.label])];
 const scheduledItems = () => items.filter(i => isRepeating(i) && !i.deleted && CATS[i.cat] && !(i.hh && hh && i.hh !== hh.id)).sort(cmp);
 const badgeCount = k => k === 'scheduled' ? scheduledItems().length : !CATS[k] ? 0 : items.filter(i => i.cat === k && isOpen(i) && !hiddenNow(i) && (k === 'daily' || k === 'shopping' || !i.due || daysUntil(i) <= 0)).length;
 
@@ -531,7 +589,7 @@ function render() {
   document.body.classList.toggle('settings-main', ui.tab === 'settings');   // v1.29.1: no avatar on the main Settings page
   document.body.classList.toggle('on-home', ui.tab === 'now');
   // Bottom bar: Now (home) + add button
-  $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">${HOME_ICON}</span><span>Home</span></button>
+  $('#tabs').innerHTML = `<button data-tab="now" class="${ui.tab === 'now' ? 'on' : ''}"><span class="ic">${HOME_ICON}</span><span>Today</span></button>
     <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Favorites</span></button>
     <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">${ACTIVITY_ICON}</span><span>Activity</span></button>`;
   // List pin toggle in the app bar
@@ -668,16 +726,18 @@ const RING_COLORS = { finance: '#34c759', gym: '#ff2d55', errands: '#ff9f0a', ho
 const ringColor = cat => RING_COLORS[cat] || CATS[cat]?.color || '#8e8e93';
 // v1.31.4: up to 4 rings by life area; each ring adds up the points of its categories (a category is in one ring at most)
 const RING_PALETTE = ['#0a84ff', '#ff2d55', '#34c759', '#ff9f0a', '#af52de', '#30b0c7', '#ffcc00', '#5e5ce6', '#ff6b6b', '#8e8e93'];
-const RING_ICONS = ['🏠', '🌱', '💵', '🚗', '💼', '🎯', '📚', '🧘', '🎨', '⭐'];
+const RING_ICONS = ['i:home', 'i:plant', 'i:finance', 'i:car', 'i:work', 'i:star', 'i:book', 'i:mind', 'i:palette', 'i:heart'];   // v1.42: line icons
+const RING_EMOJI_IC = { '🏠': 'i:home', '🌱': 'i:plant', '💵': 'i:finance', '🚗': 'i:car', '💼': 'i:work', '🎯': 'i:star', '📚': 'i:book', '🧘': 'i:mind', '🎨': 'i:palette', '⭐': 'i:star' };
+const ricon = r => icHTML(r.icon);
 const DEFAULT_RINGS = [
-  { id: 'home', name: 'Home', icon: '🏠', color: '#0a84ff', cats: ['household', 'general'], goal: 90 },
-  { id: 'life', name: 'Lifestyle', icon: '🌱', color: '#ff2d55', cats: ['gym', 'daily'], goal: 100 },
-  { id: 'money', name: 'Money & admin', icon: '💵', color: '#34c759', cats: ['finance', 'desk'], goal: 60 },
-  { id: 'errands', name: 'Errands', icon: '🚗', color: '#ff9f0a', cats: ['errands', 'shopping'], goal: 55 },
+  { id: 'home', name: 'Home', icon: 'i:home', color: '#0a84ff', cats: ['household', 'general'], goal: 90 },
+  { id: 'life', name: 'Lifestyle', icon: 'i:plant', color: '#ff2d55', cats: ['gym', 'daily'], goal: 100 },
+  { id: 'money', name: 'Money & admin', icon: 'i:finance', color: '#34c759', cats: ['finance', 'desk'], goal: 60 },
+  { id: 'errands', name: 'Errands', icon: 'i:car', color: '#ff9f0a', cats: ['errands', 'shopping'], goal: 55 },
 ];
 function ringDefs() {
   const saved = Array.isArray(prefs().rings) && prefs().rings.length ? prefs().rings : DEFAULT_RINGS, seen = new Set();
-  return saved.slice(0, 4).map(r => ({ ...r, goal: Math.max(5, Number(r.goal) || 5),
+  return saved.slice(0, 4).map(r => ({ ...r, icon: RING_EMOJI_IC[r.icon] || r.icon, goal: Math.max(5, Number(r.goal) || 5),
     cats: (r.cats || []).filter(c => CATS[c] && !seen.has(c) && seen.add(c)) }));
 }
 const ringById = id => ringDefs().find(r => r.id === id);
@@ -768,7 +828,7 @@ function viewRings() {
   h += `<div class="card rings-hero">${ringsSVG(big, 220, 20, 5)}<div class="muted small">${esc(sub)}</div></div>
     ${closed.length ? `<div class="ring-cheer">🎉 You closed ${esc(closed.map(r => r.name).join(' and '))} today · <b>+${closed.length * DAY_RING_BONUS} bonus pts</b></div>` : ''}
     <div class="sec-h"><span>Your rings</span><button class="link" data-act="ringgoals">Edit rings</button></div>
-    <div class="card ring-legend">${big.map(r => `<button class="rl-row" data-act="catpage" data-cat="${r.id}"><span class="rl-dot" style="background:${r.color}"></span><b>${r.icon} ${esc(r.name)}</b>${statusPill(r, kind)}${r.streak ? `<span class="rl-streak">${streakLabel(r.streak, kind)}</span>` : ''}<span class="rl-pts" style="color:${r.color}">${r.pts}/${r.goalSpan}</span><span class="chev">›</span><small class="rl-cats">${catsLine(r)}</small></button>`).join('')}</div>`;
+    <div class="card ring-legend">${big.map(r => `<button class="rl-row" data-act="catpage" data-cat="${r.id}"><span class="rl-dot" style="background:${r.color}"></span><b>${ricon(r)} ${esc(r.name)}</b>${statusPill(r, kind)}${r.streak ? `<span class="rl-streak">${streakLabel(r.streak, kind)}</span>` : ''}<span class="rl-pts" style="color:${r.color}">${r.pts}/${r.goalSpan}</span><span class="chev">›</span><small class="rl-cats">${catsLine(r)}</small></button>`).join('')}</div>`;
   return h;
 }
 // v1.31.4: Edit rings — name, icon, goal, categories and a colour no other ring uses (max 4 rings)
@@ -782,7 +842,7 @@ function openRingGoals() {
       <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Edit rings</b><button class="link strong" data-re="save">Save</button></div>
       <p class="muted small">Up to 4 rings. Each category counts toward one ring. Faded colours are taken by another ring.</p>
       ${rs.map((r, i) => `<div class="re-card">
-        <div class="re-top"><span class="rl-dot" style="background:${r.color}"></span><button type="button" class="re-ic" data-re="icon" data-i="${i}" aria-label="Change icon">${r.icon}</button>
+        <div class="re-top"><span class="rl-dot" style="background:${r.color}"></span><button type="button" class="re-ic" data-re="icon" data-i="${i}" aria-label="Change icon">${ricon(r)}</button>
           <input class="re-name" data-i="${i}" value="${esc(r.name)}" maxlength="20" aria-label="Ring name">
           <span class="re-goal"><button type="button" class="rg-step" data-re="dec" data-i="${i}" aria-label="Less">−</button><b>${r.goal} pts</b><button type="button" class="rg-step" data-re="inc" data-i="${i}" aria-label="More">+</button></span></div>
         <div class="chips re-cats">${r.cats.map(c => `<button type="button" class="pill re-cat" data-re="rm" data-i="${i}" data-c="${c}">${CATS[c].icon} ${esc(CATS[c].label)} <span class="x">✕</span></button>`).join('')}
@@ -842,13 +902,13 @@ function viewCategories() {
 }
 function toggleCategory(k) {
   const hid = hiddenCats(), c = allMyCats().find(([x]) => x === k)?.[1]; if (!c) return;
-  if (hid.has(k)) { hid.delete(k); saveCatPrefs({ hidden: [...hid] }); toast(`${c.icon} ${c.label} is shown again`); return; }
+  if (hid.has(k)) { hid.delete(k); saveCatPrefs({ hidden: [...hid] }); toast(`${c.label} is shown again`); return; }
   if (Object.keys(CATS).length <= 1) { toast('Keep at least one category'); return; }
   const leaving = sharedListsOfCat(k);
   const doHide = async () => {
     for (const l of leaving) await leaveList(l.id, { quiet: true });
     const h2 = hiddenCats(); h2.add(k); saveCatPrefs({ hidden: [...h2] });
-    toast(`${c.icon} ${c.label} hidden${leaving.length ? ` · left ${leaving.length} shared list${leaving.length === 1 ? '' : 's'}` : ''}`);
+    toast(`${c.label} hidden${leaving.length ? ` · left ${leaving.length} shared list${leaving.length === 1 ? '' : 's'}` : ''}`);
   };
   if (!leaving.length) { doHide(); return; }
   confirmSheet(`Hide ${c.label}?`, `You'll leave ${leaving.length} shared list${leaving.length === 1 ? '' : 's'}: ${leaving.map(l => `“${l.name}”`).join(', ')}. Turning ${c.label} back on doesn't rejoin; you'd need a new invite.`, 'Hide and leave', doHide);
@@ -866,12 +926,12 @@ function confirmSheet(title, body, okLabel, onOk, danger = true) {
 }
 function openCatEditor(id) {
   const ex = id ? customCats().find(c => c.id === id) : null;
-  const st = ex ? { ...ex, places: [...(ex.places || [])], ring: ringOfCat(ex.id)?.id || '' } : { label: '', icon: CAT_EMOJIS[0], color: CAT_COLORS[6], goal: 40, places: ['home'], ring: '' };
+  const st = ex ? { ...ex, places: [...(ex.places || [])], ring: ringOfCat(ex.id)?.id || '' } : { label: '', icon: 'i:' + ICON_LIB[0], color: CAT_COLORS[6], goal: 40, places: ['home'], ring: '' };
   const s = $('#sheet');
   // v1.28.1: "Select custom…" — type 1–2 emoji. Typing only updates the preview and counter (no redraw),
   // so the iPhone keyboard stays up.
   const openCustomEmoji = () => {
-    const start = CAT_EMOJIS.includes(st.icon) ? '' : st.icon;
+    const start = isLineIc(st.icon) ? '' : st.icon;
     s.innerHTML = `<div class="backdrop" data-act="close"></div>
     <form class="panel" id="emoForm">
       <div class="panel-h"><button type="button" class="link" data-emo-back>‹ Back</button><b>Custom emoji</b><button class="link strong" data-emo-done>Done</button></div>
@@ -901,13 +961,13 @@ function openCatEditor(id) {
       <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>${ex ? 'Edit category' : 'New category'}</b><button class="link strong">${ex ? 'Save' : 'Add'}</button></div>
       <div class="cat-big" style="background:color-mix(in srgb, ${st.color} 22%, transparent)">${icHTML(st.icon)}</div>
       <input name="label" required value="${esc(st.label)}" placeholder="Name, e.g. Pets" autocomplete="off" maxlength="24">
-      <div class="label">Emoji</div>
-      <div class="emo-wrap"><div class="emo-grid">${CAT_EMOJIS.map(e => `<button type="button" class="${e === st.icon ? 'on' : ''}" data-emo="${e}">${e}</button>`).join('')}</div>
-        <button type="button" class="emo-custom ${CAT_EMOJIS.includes(st.icon) ? '' : 'on'}" data-custom>${CAT_EMOJIS.includes(st.icon) ? 'Select custom…' : `Custom: ${esc(st.icon)} · Change`}</button></div>
+      <div class="label">Icon</div>
+      <div class="emo-wrap"><div class="emo-grid ic-grid">${ICON_LIB.map(k => `<button type="button" class="${st.icon === 'i:' + k ? 'on' : ''}" data-emo="i:${k}" aria-label="${k}">${svgIc(k)}</button>`).join('')}</div>
+        <button type="button" class="emo-custom ${isLineIc(st.icon) ? '' : 'on'}" data-custom>${isLineIc(st.icon) ? 'Use an emoji instead…' : `Emoji: ${esc(st.icon)} · Change`}</button></div>
       <div class="label">Colour</div>
       <div class="swatches">${CAT_COLORS.map(c => `<button type="button" class="${c === st.color ? 'on' : ''}" data-col="${c}" style="background:${c}" aria-label="Colour"></button>`).join('')}</div>
       <div class="label">Counts toward</div>
-      <div class="chips">${[...ringDefs().map(r => [r.id, `${r.icon} ${r.name}`]), ['', 'No ring']].map(([v, l]) => `<button type="button" class="pill ${st.ring === v ? 'on' : ''}" data-ring="${v}">${esc(l)}</button>`).join('')}</div>
+      <div class="chips">${[...ringDefs().map(r => [r.id, `${ricon(r)} ${esc(r.name)}`]), ['', 'No ring']].map(([v, l]) => `<button type="button" class="pill ${st.ring === v ? 'on' : ''}" data-ring="${v}">${l}</button>`).join('')}</div>
       <div class="label">Where can you do it?</div>
       <div class="chips">${PLACE_CHIPS.map(([v, l]) => `<button type="button" class="pill ${st.places.includes(v) ? 'on' : ''}" data-place="${v}">${l}</button>`).join('')}</div>
       ${ex ? '<button type="button" class="danger" data-delcat>Delete category</button>' : ''}
@@ -927,7 +987,7 @@ function openCatEditor(id) {
       const raw = catPrefsRaw(), custom = (raw.custom || []).filter(c => c.id !== def.id).concat(def);
       const p = { ...prefs(), catPrefs: { ...raw, custom, order: ex ? (raw.order || []) : [...allMyCats().map(([k]) => k), def.id] } };
       p.rings = ringDefs().map(r => ({ id: r.id, name: r.name, icon: r.icon, color: r.color, goal: r.goal, cats: [...r.cats.filter(c => c !== def.id), ...(r.id === st.ring ? [def.id] : [])] }));   // v1.31.4
-      closeSheet(); upsertItem(p); toast(ex ? 'Category saved' : `Added ${def.icon} ${def.label}`);
+      closeSheet(); upsertItem(p); toast(ex ? 'Category saved' : `Added ${def.label}`);
     };
   };
   draw();
@@ -948,7 +1008,7 @@ function deleteCategory(id) {
 // ── Activity page ──────────────────────────────────────────────────────────────
 // ── Category page in Activity (v1.27.7): one category's ring, stats and open tasks (read-only) ──
 function viewCatPage(rid) {   // v1.31.4: a ring's page (its categories together)
-  const kind = ui.catSpan === 'month' ? 'month' : 'week', t = today(), ring = ringById(rid), c = { icon: ring.icon, label: ring.name };
+  const kind = ui.catSpan === 'month' ? 'month' : 'week', t = today(), ring = ringById(rid), c = { icon: ricon(ring), label: ring.name };
   const wk = ringStats('week').find(r => r.id === rid), mo = ringStats('month').find(r => r.id === rid), cur = kind === 'month' ? mo : wk;
   const pct = Math.round(100 * cur.pts / cur.goalSpan), left = cur.left;
   const pill = cur.status === 'behind' ? '<span class="rpill rp-behind">A little behind</span>' : statusPill(cur, kind);
@@ -1071,7 +1131,7 @@ function shoppingLists(kind) {
     itemIds: items.filter(i => i.sl === l.id && !i.deleted).map(i => i.id) }));
   // v1.41: the 6 default shopping lists — shopping items whose `store` names them and that aren't in another list
   const inOther = new Set(priv.flatMap(l => l.itemIds || []));
-  const dflt = CATS.shopping && (!kind || kind === 'shopping') ? SHOP_LISTS.map(([k, name, icon]) => ({ id: 'dl-' + k, name, icon, kind: 'shopping', dflt: true, shared: false, stores: [], createdAt: '',
+  const dflt = CATS.shopping && (!kind || kind === 'shopping') ? SHOP_LISTS.map(([k, name, ic]) => ({ id: 'dl-' + k, name, icon: svgIc(ic), kind: 'shopping', dflt: true, shared: false, stores: [], createdAt: '',
     itemIds: items.filter(i => i.cat === 'shopping' && !i.deleted && !i.sl && !i.hh && i.store === name && !inOther.has(i.id)).map(i => i.id) })) : [];
   return [...dflt, ...priv, ...shared].filter(l => listHome(l) && (!kind || listHome(l) === kind)).sort((a, b) => (a.createdAt || '') < (b.createdAt || '') ? -1 : 1);
 }
@@ -1421,7 +1481,7 @@ function catchUp(st) {
   const b = st.filter(r => r.on && r.status === 'behind').sort((x, y) => x.pts / x.goalSpan - y.pts / y.goalSpan).slice(0, 3);
   if (!b.length) return '';
   return `<div class="catchup"><div class="cu-h">Catch up</div>${b.map(r => `<button class="cu-row" data-act="catpage" data-cat="${r.id}">${ringsSVG([r], 28, 4.5, 0)}
-    <span class="cu-n">${r.icon} ${esc(r.name)}</span><span class="cu-m">${Math.round(100 * r.pts / r.goalSpan)}% this week · ${r.left ? `${r.left} day${r.left === 1 ? '' : 's'} left` : 'last day'}</span><span class="chev">›</span></button>`).join('')}</div>`;
+    <span class="cu-n">${ricon(r)} ${esc(r.name)}</span><span class="cu-m">${Math.round(100 * r.pts / r.goalSpan)}% this week · ${r.left ? `${r.left} day${r.left === 1 ? '' : 's'} left` : 'last day'}</span><span class="chev">›</span></button>`).join('')}</div>`;
 }
 function placePill() {
   const c = CONTEXTS.find(x => x.id === ui.where) || CONTEXTS[0];
@@ -1533,7 +1593,7 @@ function dndCard() {
   const q = quietPrefs(), on = inDnd();
   const times = (act, c, wd) => `<input type="time" data-act="${act}-from" ${wd !== undefined ? `data-wd="${wd}"` : ''} value="${esc(c.from)}" aria-label="From"><input type="time" data-act="${act}-to" ${wd !== undefined ? `data-wd="${wd}"` : ''} value="${esc(c.to)}" aria-label="To">`;
   let h = `<div class="card dnd-card"><h3><span class="dnd-ic">${MOON_IC}</span><span class="dnd-title">Do Not Disturb</span><button class="rg-tog ${on ? 'on' : ''}" data-act="dnd-toggle" aria-label="Do Not Disturb"></button></h3>
-    <p class="muted small">No reminders or notifications on your devices, and Home won't recommend tasks. Notifications can be seen in the notifications page.</p>
+    <p class="muted small">No reminders or notifications on your devices, and Today won't recommend tasks. Notifications can be seen in the notifications page.</p>
     <div class="dnd-row"><b>Productive hours</b><button class="rg-tog ${q.auto ? 'on' : ''}" data-act="dnd-auto" aria-label="Productive hours"></button></div>`;
   if (q.auto) {
     h += `<p class="muted small">Do Not Disturb turns on outside these hours and off inside them. You can still flip it yourself; it switches back at the next change.</p>
@@ -1718,7 +1778,7 @@ function openSheet(it, isNew) {
     const tile = k => f.querySelector(`.opt-tile[data-open=${k}]`);
     const c = CATS[cat] || BUILTIN_CATS[cat] || { label: 'Shared', icon: '📋' }, catSet = !isNew || cat !== it.cat || touched.has('cat') || !!parsed.cat;
     tile('category').className = 'opt-tile' + (catSet ? ' set' : '');
-    tile('category').innerHTML = `<span class="ti">${CAT_ICONS[cat] || c.ic || c.icon}</span><span class="tv">${c.label}</span>`;
+    tile('category').innerHTML = `<span class="ti">${c.ic || c.icon}</span><span class="tv">${c.label}</span>`;
     tile('priority').className = 'opt-tile' + (pri ? ` pri-${pri}` : '');
     tile('priority').innerHTML = `<span class="ti">${pri ? TILE_FLAG_ON : TILE_FLAG}</span><span class="tv">${pri ? PRIORITIES.find(x => x[0] === pri)[1] : 'Priority'}</span>`;
     let sv = '', fixed = cat === 'daily';
@@ -1872,7 +1932,7 @@ function openSheet(it, isNew) {
   const renderDetected = () => {
     const p = parsed, chips = [];
     if (p.cat) chips.push(`${CATS[p.cat].icon} ${CATS[p.cat].label}`);
-    if (p.store) chips.push(`${(SHOP_LISTS.find(x => x[1] === p.store) || [])[2] || '🏬'} ${esc(p.store)}`);
+    if (p.store) { const k = (SHOP_LISTS.find(x => x[1] === p.store) || [])[2]; chips.push(`${k ? svgIc(k) : '🏬'} ${esc(p.store)}`); }
     if (p.refund) chips.push('↩︎ Refund');
     if (p.due) chips.push(`📅 ${fmtDue(p.due, p.time)}`);
     else if (p.time) chips.push(`🕒 ${fmtTime(p.time)}`);
@@ -1912,7 +1972,7 @@ function openSheet(it, isNew) {
     closeSheet(); upsertItem(n);
     if (f.listId.value !== listChoice0) moveToList(n.id, f.listId.value);   // v1.40 / v1.41
     else if (!isNew) touchList(listsOfItem(n.id));
-    if (isNew && n.cat !== ui.tab && CATS[n.cat]) toast(`Added to ${CATS[n.cat].icon} ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`, null, { tapTo: () => gotoItem(n.id) });
+    if (isNew && n.cat !== ui.tab && CATS[n.cat]) toast(`Added to ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`, null, { tapTo: () => gotoItem(n.id) });
   };
   f.querySelector('[data-act=delete]')?.addEventListener('click', () => { closeSheet(); removeItem(it.id); });
   if (isNew) setTimeout(() => f.title.focus(), 50);
@@ -2802,14 +2862,14 @@ function recordMilestones() {
   for (const r of st) {
     if (!r.cats.length) continue;
     const dayPts = r.cats.reduce((a, c) => a + ((pbd[t] || {})[c] || 0), 0);
-    if (dayPts >= Math.max(1, Math.round(r.goal / 7))) put(`act-day-${r.id}-${t}`, `You closed your <b>${esc(r.name)}</b> ring today 🎉`, `${r.icon} ${esc(r.name)}`, r.id);
+    if (dayPts >= Math.max(1, Math.round(r.goal / 7))) put(`act-day-${r.id}-${t}`, `You closed your <b>${esc(r.name)}</b> ring today 🎉`, `${esc(r.name)}`, r.id);
     if (r.pts >= r.goalSpan) put(`act-week-${r.id}-${wk}`, `You hit your <b>${esc(r.name)}</b> goal this week 🎉`, `${r.pts} of ${r.goalSpan} pts`, r.id);
     else if (r.pts * 2 >= r.goalSpan) put(`act-half-${r.id}-${wk}`, `Halfway to your <b>${esc(r.name)}</b> goal this week`, `${r.pts} of ${r.goalSpan} pts · ${r.left ? `${r.left} day${r.left === 1 ? '' : 's'} left` : 'last day'}`, r.id);
     if (r.pts >= r.goalSpan && [2, 4, 8, 12, 26, 52].includes(r.streak)) put(`act-streak-${r.id}-${r.streak}-${wk}`, `🔥 ${r.streak}-week streak on <b>${esc(r.name)}</b>`, 'Keep it going', r.id);
   }
   // v1.41: you checked off the last item of a list
   try { for (const l of shoppingLists()) { const c = listCompletion(l); if (!c || c.lastBy !== (user?.id || 'me') || c.date !== t) continue;
-    const pts = listBonusMine(c); put(`act-list-${l.id}-${t}`, `You completed <b>${esc(l.name)}</b> 🎉`, `${CATS[listHome(l)]?.icon || ''} ${esc(l.name)}${pts ? ` · +${pts} pts` : ''}`, ringOfCat(listHome(l))?.id); } } catch {}
+    const pts = listBonusMine(c); put(`act-list-${l.id}-${t}`, `You completed <b>${esc(l.name)}</b> 🎉`, `${esc(l.name)}${pts ? ` · +${pts} pts` : ''}`, ringOfCat(listHome(l))?.id); } } catch {}
   if (!add.length && p.notifRead) return;
   upsertItem({ ...p, notifLog: [...add, ...log].slice(0, 80), notifRead: p.notifRead || { before: localISO(t, '00:00'), ids: [], since: APP_VERSION } }, { silent: true });
 }

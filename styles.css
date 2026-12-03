@@ -1101,3 +1101,20 @@ div.nf-row { cursor: pointer; }
 .tl-card .tl-row:not(.hidden) ~ .tl-row:not([style*="none"]) { border-top: .5px solid var(--line); }
 .tl-row .ti.rf { background: color-mix(in srgb, var(--refund) 16%, var(--card)); color: var(--refund); }
 .tl-refund .rf-tog { margin-left: auto; } .rf-tog.on { background: var(--refund); }
+
+/* ── v1.42 ───────────────────────────────────────────────────────────────── */
+/* line icons for categories, rings and default lists: 1em by default, larger in the menus */
+.lic { width: 1.1em; height: 1.1em; vertical-align: -.2em; flex: none; }
+#drawerNav button .ic .lic { width: 22px; height: 22px; display: block; margin: 0 auto; vertical-align: 0; }
+#drawerNav button[data-tab]:not(.on) .ic .lic { color: var(--text); }
+.pin-card .ic .lic, .cat-big .lic { width: 1em; height: 1em; display: block; }
+.cat-e { color: var(--text); } .cat-e .lic { width: 20px; height: 20px; display: block; }
+.opt-row .ic .lic { width: 21px; height: 21px; display: block; margin: 0 auto; }
+.opt-tile .ti .lic { width: 26px; height: 26px; }
+.re-ic .lic { width: 20px; height: 20px; display: block; margin: 0 auto; }
+.cp-head h2 .lic, .ld-t h2 .lic { vertical-align: -.15em; }
+.ic-grid button { display: grid; place-items: center; color: var(--text); padding: 8px 0; }
+.ic-grid button .lic { width: 22px; height: 22px; }
+.ic-grid button.on { color: var(--accent); }
+.rcat .lic { width: 15px; height: 15px; color: var(--muted); }
+.nf-t small .lic, .lc-nm .lic { width: 1em; height: 1em; }
