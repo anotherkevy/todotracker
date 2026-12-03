@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.37.0';
+const APP_VERSION = '1.38.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -527,6 +527,7 @@ function render() {
   const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
   if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin category' : 'Pin category'); }
   renderAvatar();
+  if (ui.tab === 'notifications') markNotifsSeen();   // opening the page clears the bell dot
   { const bb = $('#bellBtn'); if (bb) { bb.classList.toggle('on', ui.tab === 'notifications'); bb.querySelector('.bell-dot').classList.toggle('hidden', !hasUnread()); } }
   try { const n = attention().all.length; n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
   const v = $('#view');
@@ -1343,30 +1344,78 @@ function recSection(title, list, key) {
     <div class="list">${shown.map(x => row(x.i, { rec: x.why })).join('')}</div>
     ${list.length > 3 ? `<button class="link rec-more" data-act="recmore" data-k="${key}">${more ? 'Show less' : `Show ${Math.min(list.length, 30) - 3} more`}</button>` : ''}</div>`;
 }
-// ── v1.34.4: productive hours + Do Not Disturb (synced prefs `quiet`) ──────
-// Outside productive hours (or with the switch on) Home recommends nothing and no reminders /
-// collaborator pushes are sent (the send-reminders function reads the same setting).
-const QUIET_DEFAULT = { manual: false, auto: true, from: '09:00', to: '21:00' };
+// ── Productive hours + Do Not Disturb (v1.34.4, reworked v1.38.2) ──────────
+// Synced prefs `quiet` = { auto (Productive hours on), per: 'daily' | 'each', from, to,
+//   days: { 0–6: { on, from, to } }, override: { on, until } }. Old `manual: true` reads as an override with no end.
+// With Productive hours on, DnD is on outside the day's hours (a day switched off = DnD all day; times may run past
+// midnight). Flipping the switch yourself sets an override that lasts until the schedule's next change.
+// The send-reminders function applies the same rules.
+const QUIET_DEFAULT = { auto: true, per: 'daily', from: '09:00', to: '21:00' };
 const quietPrefs = () => ({ ...QUIET_DEFAULT, ...(prefs().quiet || {}) });
 const nowHM = () => new Date().toTimeString().slice(0, 5);
-const outsideHours = (q = quietPrefs()) => { const t = nowHM(); return q.from <= q.to ? (t < q.from || t >= q.to) : (t < q.from && t >= q.to); };
-const inDnd = () => { const q = quietPrefs(); return !!q.manual || (q.auto && outsideHours(q)); };
+const WD_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const dayCfg = (q, wd) => q.per === 'each' ? { on: true, from: q.from, to: q.to, ...((q.days || {})[wd] || {}) } : { on: true, from: q.from, to: q.to };
+// is it DnD time by the schedule, on weekday wd at "HH:MM"?
+function schedDndAt(q, wd, hm) {
+  if (!q.auto) return false;
+  const prev = dayCfg(q, (wd + 6) % 7);
+  if (prev.on && prev.from > prev.to && hm < prev.to) return false;   // yesterday's hours run past midnight
+  const c = dayCfg(q, wd);
+  if (!c.on) return true;
+  return c.from <= c.to ? !(hm >= c.from && hm < c.to) : !(hm >= c.from);
+}
+const schedDnd = (q, d = new Date()) => schedDndAt(q, d.getDay(), d.toTimeString().slice(0, 5));
+// the next minute the schedule flips (ISO), or null
+function nextChange(q, start = new Date()) {
+  const s0 = schedDnd(q, start), d = new Date(start); d.setSeconds(0, 0);
+  for (let i = 0; i < 8 * 1440; i++) { d.setMinutes(d.getMinutes() + 1); if (schedDnd(q, d) !== s0) return d.toISOString(); }
+  return null;
+}
+const dndOverride = q => q.override || (q.manual ? { on: true, until: null } : null);
+function inDnd(d = new Date()) {
+  const q = quietPrefs(), o = dndOverride(q);
+  if (o && (!o.until || d.toISOString() < o.until)) return !!o.on;
+  return schedDnd(q, d);
+}
+const outsideHours = () => schedDnd(quietPrefs());
 const fmtHM = t => fmtTime(t).replace(/(am|pm)$/, m => ' ' + m.toUpperCase());
-function saveQuiet(patch) { upsertItem({ ...prefs(), quiet: { ...quietPrefs(), ...patch } }); }
+function saveQuiet(patch) { const q = { ...quietPrefs(), ...patch }; if (q.manual && !('override' in patch) && !q.override) q.override = { on: true, until: null }; delete q.manual; upsertItem({ ...prefs(), quiet: q }); }
+function toggleDnd() {
+  const q = quietPrefs(), on = !inDnd();
+  saveQuiet({ override: { on, until: q.auto ? nextChange(q) : null } });
+  toast(on ? 'Do Not Disturb is on' : 'Do Not Disturb is off');
+}
+// when Do Not Disturb ends next, in words: "9 AM" today, "Mon 9 AM" later
+function dndEndsLabel() {
+  const q = quietPrefs(), o = dndOverride(q), now = new Date();
+  const iso = o && (!o.until || now.toISOString() < o.until) ? o.until : nextChange(q);
+  if (!iso) return null;
+  const d = new Date(iso), t = fmtHM(d.toTimeString().slice(0, 5));
+  return ymd(d) === today() ? t : ymd(d) === addDays(today(), 1) ? t : `${WD_SHORT[d.getDay()]} ${t}`;
+}
+const MOON_IC = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M20.2 15.1A8.6 8.6 0 0 1 8.9 3.8a.6.6 0 0 0-.8-.7A9.6 9.6 0 1 0 20.9 15.9a.6.6 0 0 0-.7-.8Z"/></svg>';
 function quietHome() {
-  const q = quietPrefs(), manual = q.manual;
+  const q = quietPrefs(), o = dndOverride(q), byHand = !!(o && o.on && (!o.until || new Date().toISOString() < o.until));
+  const ends = dndEndsLabel();
   const done = (completionsByDay()[today()] || []).filter(c => !c.bonus).slice(0, 12);
-  return `<div class="card quiet-card"><div class="qc-moon">🌙</div><h3>${manual ? 'Do Not Disturb is on' : 'Outside your productive hours'}</h3>
-    <p class="muted">${manual ? 'No recommendations or reminders for now. You can turn it off in Settings.' : `No recommendations until ${esc(fmtHM(q.from))}. Enjoy your ${nowHM() < '12:00' ? 'morning' : 'evening'}.`}</p></div>`
+  return `<div class="card quiet-card"><div class="qc-moon">${MOON_IC}</div><h3>${byHand ? 'Do Not Disturb is on' : 'Outside your productive hours'}</h3>
+    <p class="muted">${byHand ? `No recommendations or reminders${ends ? ` until ${esc(ends)}` : ' for now'}. You can turn it off in Settings.` : `No recommendations until ${esc(ends || fmtHM(q.from))}. Enjoy your ${nowHM() < '12:00' ? 'morning' : 'evening'}.`}</p></div>`
     + (done.length ? `<div class="sec-h"><span>Done today</span></div><div class="list">${done.map(c => `<div class="log-row"><span>${CATS[c.cat]?.icon || ''} ${esc(c.title)}</span><b class="ok-tick">✓</b></div>`).join('')}</div>` : '');
 }
 function dndCard() {
   const q = quietPrefs(), on = inDnd();
-  return `<div class="card dnd-card"><h3>Do Not Disturb ${on ? '<span class="chip">On</span>' : ''}</h3>
-    <div class="dnd-row"><span>Do Not Disturb now</span><button class="rg-tog ${q.manual ? 'on' : ''}" data-act="dnd-manual" aria-label="Do Not Disturb now"></button></div>
-    <p class="muted small">No reminders or notifications on your devices, and Home won't recommend tasks. Notifications still collect under 🔔.</p>
-    <div class="dnd-row"><span>Turn on outside productive hours</span><button class="rg-tog ${q.auto ? 'on' : ''}" data-act="dnd-auto" aria-label="Turn on outside productive hours"></button></div>
-    <div class="dnd-times ${q.auto ? '' : 'off'}"><label>Productive from<input type="time" data-act="dnd-from" value="${esc(q.from)}"></label><label>To<input type="time" data-act="dnd-to" value="${esc(q.to)}"></label></div></div>`;
+  const times = (act, c, wd) => `<input type="time" data-act="${act}-from" ${wd !== undefined ? `data-wd="${wd}"` : ''} value="${esc(c.from)}" aria-label="From"><input type="time" data-act="${act}-to" ${wd !== undefined ? `data-wd="${wd}"` : ''} value="${esc(c.to)}" aria-label="To">`;
+  let h = `<div class="card dnd-card"><h3><span class="dnd-ic">${MOON_IC}</span><span class="dnd-title">Do Not Disturb</span><button class="rg-tog ${on ? 'on' : ''}" data-act="dnd-toggle" aria-label="Do Not Disturb"></button></h3>
+    <p class="muted small">No reminders or notifications on your devices, and Home won't recommend tasks. Notifications can be seen in the notifications page.</p>
+    <div class="dnd-row"><b>Productive hours</b><button class="rg-tog ${q.auto ? 'on' : ''}" data-act="dnd-auto" aria-label="Productive hours"></button></div>`;
+  if (q.auto) {
+    h += `<p class="muted small">Do Not Disturb turns on outside these hours and off inside them. You can still flip it yourself; it switches back at the next change.</p>
+      <div class="seg3 seg2 dnd-seg" role="tablist"><button class="${q.per !== 'each' ? 'on' : ''}" data-act="dnd-per" data-v="daily">Every day</button><button class="${q.per === 'each' ? 'on' : ''}" data-act="dnd-per" data-v="each">Each day</button></div>`;
+    if (q.per !== 'each') h += `<div class="dnd-times"><label>From<input type="time" data-act="dnd-from" value="${esc(q.from)}"></label><label>To<input type="time" data-act="dnd-to" value="${esc(q.to)}"></label></div>`;
+    else h += `<div class="dnd-days">${[1, 2, 3, 4, 5, 6, 0].map(wd => { const c = dayCfg(q, wd);
+      return `<div class="dnd-day ${c.on ? '' : 'off'}"><b>${WD_SHORT[wd]}</b>${c.on ? times('dnd-day', c, wd) : '<small>Rest day · Do Not Disturb all day</small>'}<button class="rg-tog ${c.on ? 'on' : ''}" data-act="dnd-day-on" data-wd="${wd}" aria-label="${WD_SHORT[wd]} productive hours"></button></div>`; }).join('')}</div>`;
+  }
+  return h + '</div>';
 }
 function viewNow() {
   let st = []; try { st = ringStats('week'); } catch {}
@@ -2036,8 +2085,8 @@ function viewSettings() {
   return `<div class="card acct"><h3>Account</h3>${body}
     ${configured && meta.sbUrl ? '<button class="link" data-act="forgetcfg">Disconnect Supabase project</button>' : ''}
   </div>
-  ${remindersCard()}
   ${dndCard()}
+  ${remindersCard()}
   <div class="card"><h3>Backup</h3>
     <p class="muted">Download a copy of everything, or restore from a backup file. Restoring merges with what's here; it never wipes anything.</p>
     <div class="row-btns"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json" data-act="import" hidden></label></div></div>
@@ -2379,7 +2428,8 @@ async function checkPush() {
 // ── Notifications (v1.34.1) ─────────────────────────────────────────────────
 // Shared: rows the database writes when a collaborator changes a shared list (table `notifications`).
 // Due soon / Activity / Updates: worked out by the app with fixed ids, so every device shows the same ones.
-// Read state syncs: server rows via read_at; the app's own rows via prefs.notifRead = { before, ids }.
+// v1.38.3: no read state per row. The bell dot = anything newer than prefs.notifSeenAt (set when you open the page);
+// Clear all = prefs.notifClearedAt; swipe-cleared ids = prefs.notifHidden. All synced.
 let serverNotifs = meta.notifCache || [], notifChannel = null;
 async function loadNotifs() {
   if (!sb || !user) { serverNotifs = []; return; }
@@ -2394,7 +2444,7 @@ async function loadNotifs() {
 const notifRead = () => prefs().notifRead || { before: '', ids: [] };
 const localISO = (d, hm) => new Date(`${d}T${hm}:00`).toISOString();
 function notifFeed() {
-  const out = [], t = today(), q = quietPrefs();
+  const out = [], t = today(), q = { ...quietPrefs(), from: dayCfg(quietPrefs(), new Date().getDay()).from };
   for (const n of serverNotifs) out.push({ id: 's-' + n.id, sid: n.id, type: 'shared', t: n.created_at, read: !!n.read_at, n });
   const mine = i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && i.cat !== 'daily' && !i.deleted && !othersShared(i);
   if (nowHM() >= q.from) {   // tasks due today, from the start of your productive hours (overdue isn't mentioned)
@@ -2413,27 +2463,22 @@ function notifFeed() {
     .map(e => ({ e, at: e.released ? new Date(e.released).toISOString() : localISO(e.date, q.from) }))   // v1.37.1: the real release time when known
     .filter(x => x.at <= nowISO).slice(0, 3)
     .forEach(({ e, at }) => out.push({ id: 'upd-' + e.version, type: 'update', t: at, e }));
-  const hidden = new Set(prefs().notifHidden || []);   // v1.36.2: cleared with a swipe (synced)
-  return out.filter(x => !hidden.has(x.id)).sort((a, b) => (b.t || '').localeCompare(a.t || ''));
+  const hidden = new Set(prefs().notifHidden || []), cleared = prefs().notifClearedAt || '';   // swipe-cleared / Clear all (synced)
+  return out.filter(x => !hidden.has(x.id) && x.t > cleared).sort((a, b) => (b.t || '').localeCompare(a.t || ''));
+}
+function clearAllNotifs() {
+  const before = prefs().notifClearedAt || null;
+  upsertItem({ ...prefs(), notifClearedAt: new Date().toISOString() });
+  toast('Notifications cleared', () => upsertItem({ ...prefs(), notifClearedAt: before }));
 }
 function clearNotif(id) {
   const p = prefs(), before = p.notifHidden || [];
   upsertItem({ ...p, notifHidden: [id, ...before.filter(x => x !== id)].slice(0, 500) });
   toast('Notification cleared', () => upsertItem({ ...prefs(), notifHidden: (prefs().notifHidden || []).filter(x => x !== id) }));
 }
-const FILTER_IC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>';
-function openNotifFilter() {
-  const f = ui.nfFilter || 'all', s = $('#sheet');
-  s.innerHTML = `<div class="backdrop" data-nff="cancel"></div>
-  <div class="action-sheet" role="dialog" aria-label="Filter notifications">
-    <div class="as-group"><div class="as-h"><b>Show</b>Pick which notifications to see</div>
-      ${NF_FILTERS.map(([k, l]) => `<button class="as-btn as-blue nf-opt" data-nff="${k}"><span>${l}</span><span>${k === f ? '✓' : ''}</span></button>`).join('')}</div>
-    <button class="as-cancel" data-nff="cancel">Cancel</button></div>`;
-  s.classList.remove('hidden');
-  s.querySelectorAll('[data-nff]').forEach(b => b.onclick = e => { e.stopPropagation(); closeSheet(); if (b.dataset.nff !== 'cancel') ui.nfFilter = b.dataset.nff; render(); });
-}
-const isRead = x => x.type === 'shared' ? x.read : (x.t <= notifRead().before || notifRead().ids.includes(x.id));
-const hasUnread = () => { try { return notifFeed().some(x => !isRead(x)); } catch { return false; } };
+const notifSeenAt = () => prefs().notifSeenAt || notifRead().before || '';
+const hasUnread = () => { try { const seen = notifSeenAt(); return notifFeed().some(x => x.t > seen); } catch { return false; } };
+function markNotifsSeen() { const f = notifFeed(); if (f.length && f[0].t > notifSeenAt()) upsertItem({ ...prefs(), notifSeenAt: new Date().toISOString() }, { silent: true }); }
 // Activity milestones are written once, when they happen (positive only — never points lost)
 function recordMilestones() {
   if (items.some(i => i.demo)) return;
@@ -2451,7 +2496,8 @@ function recordMilestones() {
   if (!add.length && p.notifRead) return;
   upsertItem({ ...p, notifLog: [...add, ...log].slice(0, 80), notifRead: p.notifRead || { before: localISO(t, '00:00'), ids: [], since: APP_VERSION } }, { silent: true });
 }
-const NF_FILTERS = [['all', 'All'], ['shared', 'Shared'], ['due', 'Due soon'], ['activity', 'Activity'], ['update', 'Updates']];
+const NF_FILTERS = [['all', 'All'], ['tasks', 'Tasks'], ['activity', 'Activity'], ['update', 'Updates']];
+const nfGroup = x => x.type === 'shared' || x.type === 'due' ? 'tasks' : x.type;   // v1.38.3: Tasks = due + shared-task updates
 const PRI_NAME = { high: 'High', medium: 'Medium', low: 'Low' };
 function notifView(x) {
   if (x.type === 'shared') {
@@ -2479,35 +2525,19 @@ function nfTime(iso) {
   return days < 7 ? d.toLocaleDateString(undefined, { weekday: 'short' }) : fmtDate(ymd(d));
 }
 function viewNotifications() {
-  const all = notifFeed(), f = ui.nfFilter || 'all', list = f === 'all' ? all : all.filter(x => x.type === f), t = today();
-  const anyUnread = all.some(x => !isRead(x));
-  // v1.36.1: no chips — one Filter button; a pill shows the active filter (✕ goes back to All)
-  const fl = NF_FILTERS.find(([k]) => k === f)?.[1];
-  let h = `<div class="nf-bar">${f !== 'all' ? `<button class="nf-active" data-act="nffilter" data-v="all" aria-label="Show all notifications">${esc(fl)} only <span aria-hidden="true">✕</span></button>` : '<span></span>'}<button class="nf-filt ${f !== 'all' ? 'on' : ''}" data-act="nffilt-open">${FILTER_IC} Filter</button></div>`;
-  if (!list.length) return h + `<p class="empty">${f === 'all' ? 'No notifications yet.' : 'Nothing here yet.'}<br><span class="small">Updates from shared lists, tasks due today, your goals and app updates show up here.</span></p>`;
-  const rowH = x => { const v = notifView(x); return `<div class="swipe nf-sw" data-id="${esc(x.id)}" data-swipe="clear" data-kind="notif">${swipeBg('Clear', 'clear')}<button class="nf-row sw-item ${isRead(x) ? '' : 'unread'}" data-act="nfopen" data-nid="${esc(x.id)}"><span class="nf-ic" style="background:${v.bg}">${v.ic}</span><span class="nf-t">${v.text}${v.sub ? `<small>${v.sub}</small>` : ''}</span><span class="nf-time">${nfTime(x.t)}</span></button></div>`; };
+  const all = notifFeed(), f = ui.nfFilter || 'all', list = f === 'all' ? all : all.filter(x => nfGroup(x) === f), t = today();
+  // v1.38.3: scrolling outlined pills; Today / Earlier; no read state; Clear all
+  let h = `<div class="nf-pills" role="tablist">${NF_FILTERS.map(([k, l]) => `<button class="${k === f ? 'on' : ''}" data-act="nffilter" data-v="${k}">${l}</button>`).join('')}</div>`;
+  if (!list.length) return h + `<p class="empty">${all.length ? 'Nothing here right now.' : 'No notifications.'}<br><span class="small">Tasks due today, updates from shared lists, your goals and app updates show up here.</span></p>`;
+  const rowH = x => { const v = notifView(x); return `<div class="swipe nf-sw" data-id="${esc(x.id)}" data-swipe="clear" data-kind="notif">${swipeBg('Clear', 'clear')}<button class="nf-row sw-item" data-act="nfopen" data-nid="${esc(x.id)}"><span class="nf-ic" style="background:${v.bg}">${v.ic}</span><span class="nf-t">${v.text}${v.sub ? `<small>${v.sub}</small>` : ''}</span><span class="nf-time">${nfTime(x.t)}</span></button></div>`; };
   const todayL = list.filter(x => ymd(new Date(x.t)) === t), earlier = list.filter(x => ymd(new Date(x.t)) !== t);
-  const mark = anyUnread ? `<button class="link" data-act="nfreadall">Mark all read</button>` : '';
-  if (todayL.length) h += `<div class="sec-h"><span>Today</span>${mark}</div><div class="list nf-list">${todayL.map(rowH).join('')}</div>`;
-  if (earlier.length) h += `<div class="sec-h"><span>Earlier</span>${todayL.length ? '' : mark}</div><div class="list nf-list">${earlier.slice(0, 60).map(rowH).join('')}</div>`;
+  const clear = `<button class="link" data-act="nfclearall">Clear all</button>`;
+  if (todayL.length) h += `<div class="sec-h"><span>Today</span>${clear}</div><div class="list nf-list">${todayL.map(rowH).join('')}</div>`;
+  if (earlier.length) h += `<div class="sec-h"><span>Earlier</span>${todayL.length ? '' : clear}</div><div class="list nf-list">${earlier.slice(0, 60).map(rowH).join('')}</div>`;
   return h;
-}
-function markNotifsRead(list) {
-  const now = new Date().toISOString(), sv = list.filter(x => x.type === 'shared' && !x.read);
-  sv.forEach(x => { x.n.read_at = now; });
-  if (sv.length && sb && user) sb.from('notifications').update({ read_at: now }).in('id', sv.map(x => x.sid)).then(() => {});
-  const loc = list.filter(x => x.type !== 'shared' && !isRead(x)).map(x => x.id);
-  if (loc.length) { const r = notifRead(); upsertItem({ ...prefs(), notifRead: { ...r, ids: [...loc, ...r.ids].slice(0, 300) } }, { silent: true }); }
-}
-function markAllNotifsRead() {
-  const now = new Date().toISOString();
-  serverNotifs.forEach(n => { if (!n.read_at) n.read_at = now; });
-  if (sb && user) sb.from('notifications').update({ read_at: now }).eq('user_id', user.id).is('read_at', null).then(() => {});
-  upsertItem({ ...prefs(), notifRead: { ...notifRead(), before: now, ids: [] } });
 }
 function openNotif(id) {
   const x = notifFeed().find(n => n.id === id); if (!x) return;
-  markNotifsRead([x]);
   ui.prevTab = 'notifications'; ui.nav = 'fwd'; ui.drawer = false; ui.catPage = null; ui.openList = null;
   if (x.type === 'shared') { const l = listById(x.n.list_id); if (l) { ui.tab = listHome(l) || 'general'; ui.openList = l.id; } else ui.tab = 'now'; }
   else if (x.type === 'due') { if (x.item) { render(); gotoItem(x.item.id); return; } ui.tab = 'now'; }
@@ -2675,12 +2705,15 @@ document.addEventListener('click', async e => {
   else if (act === 'changepw') openNewPasswordSheet(false);
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
   else if (act === 'nffilter') { ui.nfFilter = a.dataset.v; render(); }
-  else if (act === 'nffilt-open') openNotifFilter();
   else if (act === 'nfopen') openNotif(a.dataset.nid);
-  else if (act === 'nfreadall') markAllNotifsRead();
+  else if (act === 'nfclearall') clearAllNotifs();
   else if (act === 'reordermode') { ui.reorderMode = !ui.reorderMode; render(); }
-  else if (act === 'dnd-manual') { const on = !quietPrefs().manual; saveQuiet({ manual: on }); toast(on ? 'Do Not Disturb is on' : 'Do Not Disturb is off'); }
-  else if (act === 'dnd-auto') saveQuiet({ auto: !quietPrefs().auto });
+  else if (act === 'dnd-toggle') toggleDnd();
+  else if (act === 'dnd-auto') { const q = quietPrefs(), auto = !q.auto, o = dndOverride(q);
+    // keep a switch you flipped yourself, but let the new schedule take over at its next change
+    saveQuiet({ auto, override: o && o.on ? { on: true, until: auto ? nextChange({ ...q, auto }) : null } : null }); }
+  else if (act === 'dnd-per') { const q = quietPrefs(), per = a.dataset.v; if (per === 'each' && !q.days) { const days = {}; for (let wd = 0; wd < 7; wd++) days[wd] = { on: true, from: q.from, to: q.to }; saveQuiet({ per, days }); } else saveQuiet({ per }); }
+  else if (act === 'dnd-day-on') { const q = quietPrefs(), wd = +a.dataset.wd, c = dayCfg(q, wd); saveQuiet({ days: { ...(q.days || {}), [wd]: { ...c, on: !c.on } } }); }
   else if (act === 'ringspan') { ui.ringSpan = a.dataset.v; meta.ringSpan = ui.ringSpan; persist(); render(); }
   else if (act === 'ringgoals') openRingGoals();
   else if (act === 'skipnext') { const it = byId(id); if (it) skipNextCycle(it); }
@@ -3010,7 +3043,12 @@ document.addEventListener('pointercancel', e => { if (e.pointerType !== 'touch')
 
 document.addEventListener('change', e => {
   if (e.target.dataset.act === 'import' && e.target.files[0]) importBackup(e.target.files[0]);
-  if ((e.target.dataset.act === 'dnd-from' || e.target.dataset.act === 'dnd-to') && /^\d\d:\d\d$/.test(e.target.value)) saveQuiet({ [e.target.dataset.act === 'dnd-from' ? 'from' : 'to']: e.target.value });
+  const da = e.target.dataset.act || '';
+  if ((da === 'dnd-from' || da === 'dnd-to') && /^\d\d:\d\d$/.test(e.target.value)) saveQuiet({ [da === 'dnd-from' ? 'from' : 'to']: e.target.value });
+  if ((da === 'dnd-day-from' || da === 'dnd-day-to') && /^\d\d:\d\d$/.test(e.target.value)) {
+    const q = quietPrefs(), wd = +e.target.dataset.wd, c = dayCfg(q, wd);
+    saveQuiet({ days: { ...(q.days || {}), [wd]: { ...c, [da === 'dnd-day-from' ? 'from' : 'to']: e.target.value } } });
+  }
 });
 // v1.27.3: an unanswered "Still at …?" resets the place to Anywhere the next time the app is opened
 function resetUnansweredPlace(minAgeMs = 0) {

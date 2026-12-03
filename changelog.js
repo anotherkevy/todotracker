@@ -4,6 +4,28 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.38.0',
+    date: '2026-12-02',
+    released: '2026-12-02T23:37:13-08:00',
+    highlights: [
+      'Do Not Disturb: switch next to the title, productive hours for each day of the week',
+      'Notifications: All · Tasks · Activity · Updates, and Clear all',
+      'A calmer moon on Home after hours',
+    ],
+    changes: [
+      'Do Not Disturb sits right under Account. Its switch shows whether it is on right now, and you can flip it any time; your choice holds until your productive hours next start or end',
+      'Productive hours can be the same every day or set for each day of the week. Switch a day off for a rest day with Do Not Disturb all day',
+      'Notifications: scrolling buttons for All, Tasks (due tasks and changes to shared tasks), Activity and Updates; grouped Today and Earlier; Clear all, with Undo',
+      'The bell shows a dot when something new arrived since you last looked',
+      'The after-hours card on Home is left-aligned with a crescent moon icon',
+    ],
+    shots: [
+      { src: 'whatsnew/1.38.0-dnd.jpg', caption: 'Do Not Disturb' },
+      { src: 'whatsnew/1.38.0-notifications.jpg', caption: 'Notifications' },
+      { src: 'whatsnew/1.38.0-home.jpg', caption: 'After hours' },
+    ],
+  },
+  {
     version: '1.37.0',
     date: '2026-12-02',
     released: '2026-12-02T20:42:26-08:00',

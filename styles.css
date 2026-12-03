@@ -952,3 +952,35 @@ button.rl-row { flex-wrap: wrap; }
 .nf-active { display: inline-flex; align-items: center; gap: 6px; border: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 14px; padding: 6px 12px; border-radius: 999px; }
 .nf-active span { opacity: .7; }
 .as-btn.nf-opt { display: flex; justify-content: space-between; padding: 15px 20px; font-size: 17px; }
+
+/* ── v1.38 ───────────────────────────────────────────────────────────────── */
+/* v1.38.1: quiet card left-aligned, crescent icon */
+.quiet-card { text-align: left; padding: 18px; }
+.quiet-card .qc-moon { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; color: #5e5ce6;
+  background: color-mix(in srgb, #5e5ce6 14%, var(--card)); font-size: 0; }
+@media (prefers-color-scheme: dark) { .quiet-card .qc-moon { color: #9d9bff; } }
+/* v1.38.2: Do Not Disturb card */
+.dnd-card h3 { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.dnd-card h3 .dnd-title { flex: 1; }
+.dnd-ic { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #5e5ce6; color: #fff; flex: none; }
+.dnd-ic svg { width: 18px; height: 18px; }
+.dnd-card > .muted.small { margin: 0 0 4px; }
+.dnd-row { margin: 14px 0 4px; }
+.dnd-row b { font-weight: 500; font-size: 16px; }
+.dnd-seg { margin: 10px 0; }
+.dnd-times { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 0; }
+.dnd-times label { min-width: 0; }
+.dnd-times input, .dnd-day input { width: 100%; box-sizing: border-box; border: 0; background: var(--bg); border-radius: 10px; padding: 9px 6px; font-size: 16px; text-align: center; color: var(--text); }
+.dnd-days { display: flex; flex-direction: column; }
+.dnd-day { display: grid; grid-template-columns: 42px 1fr 1fr 46px; gap: 8px; align-items: center; padding: 7px 0; border-top: .5px solid var(--line); font-size: 15px; }
+.dnd-day b { font-weight: 500; }
+.dnd-day input { font-size: 15px; padding: 7px 2px; }
+.dnd-day small { grid-column: 2 / 4; color: var(--muted); font-size: 13px; }
+/* v1.38.3: notifications — outlined scrolling pills */
+.nf-pills { display: flex; gap: 8px; overflow-x: auto; margin: 4px -16px 4px; padding: 0 16px 2px; scrollbar-width: none; }
+.nf-pills::-webkit-scrollbar { display: none; }
+.nf-pills button { flex: none; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); background: none; color: var(--text); font-size: 15px; padding: 8px 16px; border-radius: 999px; }
+.nf-pills button.on { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+.dnd-day { grid-template-columns: 38px minmax(0, 1fr) minmax(0, 1fr) 46px; gap: 6px; }
+.dnd-day input { min-width: 0; font-size: 14.5px; padding: 7px 0; }
+.dnd-times input::-webkit-calendar-picker-indicator, .dnd-day input::-webkit-calendar-picker-indicator { display: none; }

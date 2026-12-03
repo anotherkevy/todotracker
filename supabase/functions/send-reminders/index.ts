@@ -4,7 +4,7 @@
 // POST ?action=cron  -> hourly job (x-cron-secret header); sends to devices whose local hour matches
 // POST ?action=notify -> { id } of a notifications row (x-cron-secret header; called by a database trigger when
 //                        a collaborator shares a new task or assigns you one) → push to that person's devices
-// v1.34: nothing is sent while someone is in Do Not Disturb (switched on, or outside their productive hours),
+// v1.34 / v1.38: nothing is sent while someone is in Do Not Disturb (switched on, or outside their productive hours, per day),
 //        and reminders no longer mention overdue tasks.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
@@ -32,14 +32,28 @@ function local(tz: string) {
   const p = Object.fromEntries(f.formatToParts(new Date()).map((x) => [x.type, x.value]));
   return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) % 24, hm: `${String(Number(p.hour) % 24).padStart(2, "0")}:${p.minute}` };
 }
-// v1.34: Do Not Disturb from the synced prefs record: quiet = { manual, auto, from, to } (default: auto, 09:00–21:00)
+// v1.34 / v1.38: Do Not Disturb from the synced prefs record (same rules as the app):
+// quiet = { auto (Productive hours on), per: 'daily' | 'each', from, to, days: { 0–6: { on, from, to } }, override: { on, until } }
+// (old `manual: true` = an override with no end). Default: Productive hours on, 09:00–21:00 every day.
 // deno-lint-ignore no-explicit-any
-function inDnd(prefs: any, tz: string) {
-  const q = { auto: true, from: "09:00", to: "21:00", ...(prefs?.quiet || {}) };
-  if (q.manual) return true;
+const dayCfg = (q: any, wd: number) => q.per === "each" ? { on: true, from: q.from, to: q.to, ...((q.days || {})[wd] || {}) } : { on: true, from: q.from, to: q.to };
+// deno-lint-ignore no-explicit-any
+function schedDndAt(q: any, wd: number, hm: string) {
   if (!q.auto) return false;
-  const t = local(tz).hm;
-  return q.from <= q.to ? (t < q.from || t >= q.to) : (t < q.from && t >= q.to);
+  const prev = dayCfg(q, (wd + 6) % 7);
+  if (prev.on && prev.from > prev.to && hm < prev.to) return false;   // yesterday's hours run past midnight
+  const c = dayCfg(q, wd);
+  if (!c.on) return true;
+  return c.from <= c.to ? !(hm >= c.from && hm < c.to) : !(hm >= c.from);
+}
+const WD: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+// deno-lint-ignore no-explicit-any
+function inDnd(prefs: any, tz: string, now = new Date()) {
+  const q = { auto: true, per: "daily", from: "09:00", to: "21:00", ...(prefs?.quiet || {}) };
+  const o = q.override || (q.manual ? { on: true, until: null } : null);
+  if (o && (!o.until || now.toISOString() < new Date(o.until).toISOString())) return !!o.on;
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now).map((x) => [x.type, x.value]));
+  return schedDndAt(q, WD[p.weekday] ?? now.getUTCDay(), `${String(Number(p.hour) % 24).padStart(2, "0")}:${p.minute}`);
 }
 
 // Any list counts as tasks except internal records (cat starting with "_", e.g. _prefs),
