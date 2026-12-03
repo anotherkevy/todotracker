@@ -4,6 +4,25 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.43.0',
+    date: '2026-12-03',
+    released: '2026-12-03T14:36:22-08:00',
+    highlights: [
+      'Errands has a dashing runner, and the Lifestyle ring a heart',
+      'The icon picker for new categories shows every icon again',
+    ],
+    changes: [
+      'Errands uses a person dashing instead of the car, in the menu, on tasks and on the Errands ring. The car is still in the icon picker',
+      'The Lifestyle ring uses a heart instead of the plant',
+      'New / Edit category: the icon grid was cut off at the bottom and hid "Use an emoji instead…". It now shows in full',
+    ],
+    shots: [
+      { src: 'whatsnew/1.43.0-errands.jpg', caption: 'Errands' },
+      { src: 'whatsnew/1.43.0-lifestyle.jpg', caption: 'Lifestyle ring' },
+      { src: 'whatsnew/1.43.0-icons.jpg', caption: 'Icon picker' },
+    ],
+  },
+  {
     version: '1.42.0',
     date: '2026-12-03',
     released: '2026-12-03T14:24:09-08:00',

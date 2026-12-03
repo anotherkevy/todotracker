@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.42.0';
+const APP_VERSION = '1.43.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -43,7 +43,7 @@ const ICONS = {
 
   // built-in categories
   general: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
-  errands: '<path d="M5 17h14v-5l-2-5H7l-2 5z"/><path d="M5 12h14"/><circle cx="8" cy="17" r="2"/><circle cx="16" cy="17" r="2"/>',
+  errands: '<circle cx="15" cy="4.5" r="2"/><path d="M8 9.5l3-2h3l2.5 3.5 2.5 1"/><path d="M14 7.5l-3 6"/><path d="M11 13.5l3 2.5-1 5"/><path d="M11 13.5l-2.5 3.5H5"/><path d="M2 9h3M1 13h3"/>',   // v1.43: a person dashing
   shopping: '<circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path d="M3 4h2l2.4 11h10.8L20 8H6.2"/>',
   household: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
   daily: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',   // habit: a loop around a check
@@ -726,14 +726,14 @@ const RING_COLORS = { finance: '#34c759', gym: '#ff2d55', errands: '#ff9f0a', ho
 const ringColor = cat => RING_COLORS[cat] || CATS[cat]?.color || '#8e8e93';
 // v1.31.4: up to 4 rings by life area; each ring adds up the points of its categories (a category is in one ring at most)
 const RING_PALETTE = ['#0a84ff', '#ff2d55', '#34c759', '#ff9f0a', '#af52de', '#30b0c7', '#ffcc00', '#5e5ce6', '#ff6b6b', '#8e8e93'];
-const RING_ICONS = ['i:home', 'i:plant', 'i:finance', 'i:car', 'i:work', 'i:star', 'i:book', 'i:mind', 'i:palette', 'i:heart'];   // v1.42: line icons
-const RING_EMOJI_IC = { '🏠': 'i:home', '🌱': 'i:plant', '💵': 'i:finance', '🚗': 'i:car', '💼': 'i:work', '🎯': 'i:star', '📚': 'i:book', '🧘': 'i:mind', '🎨': 'i:palette', '⭐': 'i:star' };
+const RING_ICONS = ['i:home', 'i:heart', 'i:finance', 'i:errands', 'i:plant', 'i:car', 'i:work', 'i:star', 'i:book', 'i:mind', 'i:palette'];   // v1.42: line icons
+const RING_EMOJI_IC = { '🏠': 'i:home', '🌱': 'i:heart', '💵': 'i:finance', '🚗': 'i:errands', '💼': 'i:work', '🎯': 'i:star', '📚': 'i:book', '🧘': 'i:mind', '🎨': 'i:palette', '⭐': 'i:star' };
 const ricon = r => icHTML(r.icon);
 const DEFAULT_RINGS = [
   { id: 'home', name: 'Home', icon: 'i:home', color: '#0a84ff', cats: ['household', 'general'], goal: 90 },
-  { id: 'life', name: 'Lifestyle', icon: 'i:plant', color: '#ff2d55', cats: ['gym', 'daily'], goal: 100 },
+  { id: 'life', name: 'Lifestyle', icon: 'i:heart', color: '#ff2d55', cats: ['gym', 'daily'], goal: 100 },
   { id: 'money', name: 'Money & admin', icon: 'i:finance', color: '#34c759', cats: ['finance', 'desk'], goal: 60 },
-  { id: 'errands', name: 'Errands', icon: 'i:car', color: '#ff9f0a', cats: ['errands', 'shopping'], goal: 55 },
+  { id: 'errands', name: 'Errands', icon: 'i:errands', color: '#ff9f0a', cats: ['errands', 'shopping'], goal: 55 },
 ];
 function ringDefs() {
   const saved = Array.isArray(prefs().rings) && prefs().rings.length ? prefs().rings : DEFAULT_RINGS, seen = new Set();

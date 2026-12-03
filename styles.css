@@ -1118,3 +1118,5 @@ div.nf-row { cursor: pointer; }
 .ic-grid button.on { color: var(--accent); }
 .rcat .lic { width: 15px; height: 15px; color: var(--muted); }
 .nf-t small .lic, .lc-nm .lic { width: 1em; height: 1em; }
+/* v1.43: sheet sections keep their full height (the icon grid was being squeezed and cropped) */
+.panel > *, .panel .sub-view > * { flex-shrink: 0; }
