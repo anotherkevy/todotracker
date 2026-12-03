@@ -3,6 +3,19 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.33.0',
+    date: '2026-12-02',
+    highlights: [
+      '"Where are you?" explains what picking a place does',
+    ],
+    changes: [
+      '"Where are you?" now says "Choose a location to get relevant task recommendations"',
+    ],
+    shots: [
+      { src: 'whatsnew/1.33.0-place.jpg', caption: 'Where are you?' },
+    ],
+  },
+  {
     version: '1.32.0',
     date: '2026-12-02',
     highlights: [
@@ -59,7 +72,7 @@ window.LIFETODO_CHANGELOG = [
       'Recommended: tasks with no due date rank like ones due in a few days; tasks due more than a week out sit at the bottom',
       'Swipe right from the left edge to open the side menu (swipe left to close it); swipe right anywhere else to go back',
       'The greeting only uses your name when it wishes you something, like "Good morning, Kevin"',
-      '"Where are you?" now says "Tasks are sorted by relevance to your chosen location"',
+      '"Where are you?" explains that picking a place sorts your tasks for it',
       'Side menu: a divider above Settings, matching the one under Scheduled, and Settings highlights with rounded corners',
       'More breathing room in small empty messages',
     ],

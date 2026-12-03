@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.32.0';
+const APP_VERSION = '1.33.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -1317,7 +1317,7 @@ function openPlacePicker(fromPrompt) {
   const s = $('#sheet');
   s.innerHTML = `<div class="backdrop" data-pp="close"></div>
   <div class="panel place-sheet" role="dialog" aria-label="Where are you?"><h4>${fromPrompt ? 'Where are you now?' : 'Where are you?'}</h4>
-    <p class="muted small center pp-sub">Tasks are sorted by relevance to your chosen location</p>
+    <p class="muted small center pp-sub">Choose a location to get relevant task recommendations</p>
     <div class="place-opts">${CONTEXTS.map(c => { const was = fromPrompt && c.id === ui.where, on = !fromPrompt && c.id === ui.where;
       return `<button class="place-opt ${on ? 'on' : ''} ${was ? 'was' : ''}" ${was ? 'disabled' : ''} data-pp="${c.id}"><span class="po-ic" style="background:${c.grad}">${c.icon}</span><span class="po-t"><b>${esc(c.label)}</b><small>${was ? 'You were here' : esc(c.sub)}</small></span></button>`; }).join('')}</div></div>`;
   s.classList.remove('hidden');
