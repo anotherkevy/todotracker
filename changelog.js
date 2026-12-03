@@ -4,6 +4,23 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.39.0',
+    date: '2026-12-02',
+    released: '2026-12-02T23:57:35-08:00',
+    highlights: [
+      'Priority shows as a small coloured flag',
+      'Tap the after-hours card on Home to open Do Not Disturb settings',
+    ],
+    changes: [
+      'Tasks show a small flag in the priority colour (red high, orange medium, blue low) instead of a "High" / "Medium" / "Low" label. On Home, the "High priority" reason is now a red flag',
+      'The after-hours / Do Not Disturb card on Home has a › and opens Settings right at Do Not Disturb, which glows briefly so it is easy to spot. Swipe back to return Home',
+    ],
+    shots: [
+      { src: 'whatsnew/1.39.0-flags.jpg', caption: 'Priority flags' },
+      { src: 'whatsnew/1.39.0-afterhours.jpg', caption: 'Tappable after-hours card' },
+    ],
+  },
+  {
     version: '1.38.0',
     date: '2026-12-02',
     released: '2026-12-02T23:37:13-08:00',

@@ -984,3 +984,16 @@ button.rl-row { flex-wrap: wrap; }
 .dnd-day { grid-template-columns: 38px minmax(0, 1fr) minmax(0, 1fr) 46px; gap: 6px; }
 .dnd-day input { min-width: 0; font-size: 14.5px; padding: 7px 0; }
 .dnd-times input::-webkit-calendar-picker-indicator, .dnd-day input::-webkit-calendar-picker-indicator { display: none; }
+
+/* v1.39: priority pennant (replaces the High / Medium / Low chips) */
+.pflag { display: inline-flex; align-items: center; vertical-align: middle; line-height: 0; }
+.pflag.pf-high { color: #e5483d; }
+.pflag.pf-medium { color: #f29a0a; }
+.pflag.pf-low { color: #3b7ddd; }
+/* v1.39: the after-hours / DnD card on Home opens the Do Not Disturb settings */
+.quiet-card[data-act="open-dnd"] { position: relative; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform .12s ease; }
+.quiet-card[data-act="open-dnd"]:active { transform: scale(.985); }
+.quiet-card .qc-chev { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 26px; opacity: .6; }
+.quiet-card[data-act="open-dnd"] p, .quiet-card[data-act="open-dnd"] h3 { padding-right: 24px; }
+.dnd-card { transition: box-shadow .4s ease; }
+.dnd-card.dnd-glow { box-shadow: 0 0 0 3px color-mix(in srgb, #5e5ce6 45%, transparent); }

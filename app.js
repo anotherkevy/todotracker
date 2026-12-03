@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.38.0';
+const APP_VERSION = '1.39.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -449,6 +449,9 @@ const TRASH_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" st
 const PEN_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
 // v1.36.3: the pill grows out of the right edge as the row slides (sized in pillTo); notifications use a grey "Clear" pill
 const swipeBg = (label, kind = '') => `<div class="swipe-bg"><button class="swipe-pill ${kind}" data-swipe-go aria-label="${label}">${kind === 'clear' ? '<span class="pl">Clear</span>' : TRASH_IC}</button></div>`;
+// v1.39: priority shown as a small pennant in the priority colour (replaces the "High" / "Medium" / "Low" chips)
+const FLAG_IC = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M5.5 3v18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M5.5 3.2 20 8.6 5.5 14z" fill="currentColor"/></svg>';
+const pflag = p => `<span class="pflag pf-${p}" role="img" aria-label="${PRIORITIES.find(x => x[0] === p)?.[1] || p} priority" title="${PRIORITIES.find(x => x[0] === p)?.[1] || p} priority">${FLAG_IC}</span>`;
 function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false, rec = null, readonly = false, doneRep = false, unpin = false } = {}) {
   const open = doneRep ? false : isOpen(it), du = daysUntil(it), m = [];
   if (lists) { const n = shoppingLists().filter(l => (l.itemIds || []).includes(it.id)).length; if (n) m.push(`<span class="chip in-list">📋 ${n}</span>`); }
@@ -464,11 +467,11 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   if (it.amount) m.push(`<span>${money(it.amount)}</span>`);
   if (it.qty) m.push(`<span>×${esc(it.qty)}</span>`);
   if (it.cat !== 'shopping' && !showCat && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
-  if (it.priority) m.unshift(`<span class="chip pchip-${it.priority}">${PRIORITIES.find(p => p[0] === it.priority)[1]}</span>`);
+  if (it.priority) m.unshift(pflag(it.priority));
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
   if (doneRep) { m.length = 0; m.push(`<span class="rchip r-ok">Done today</span>`, `<span>Next: ${fmtDate(it.due)}</span>`); if (showCat && CATS[it.cat]) m.push(`<span>${CATS[it.cat].icon}</span>`); }
   // v1.27.2: Recommended rows show their reason chips and a "Not now" link instead
-  const meta = rec ? rec.map(([k, l]) => `<span class="rchip r-${k}">${esc(l)}</span>`).join('') + (CATS[it.cat] ? `<span class="rcat">${CATS[it.cat].ic}</span>` : '') : m.filter(Boolean).join('');
+  const meta = rec ? rec.map(([k, l]) => k === 'hp' ? pflag('high') : `<span class="rchip r-${k}">${esc(l)}</span>`).join('') + (CATS[it.cat] ? `<span class="rcat">${CATS[it.cat].ic}</span>` : '') : m.filter(Boolean).join('');
   const tail = readonly ? '' : rec ? `<button class="notnow" data-act="notnow">Not now</button>` : reorder
     ? `<span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`
     : inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>`
@@ -1398,9 +1401,17 @@ function quietHome() {
   const q = quietPrefs(), o = dndOverride(q), byHand = !!(o && o.on && (!o.until || new Date().toISOString() < o.until));
   const ends = dndEndsLabel();
   const done = (completionsByDay()[today()] || []).filter(c => !c.bonus).slice(0, 12);
-  return `<div class="card quiet-card"><div class="qc-moon">${MOON_IC}</div><h3>${byHand ? 'Do Not Disturb is on' : 'Outside your productive hours'}</h3>
+  return `<div class="card quiet-card" data-act="open-dnd" role="button" tabindex="0"><span class="qc-chev" aria-hidden="true">›</span><div class="qc-moon">${MOON_IC}</div><h3>${byHand ? 'Do Not Disturb is on' : 'Outside your productive hours'}</h3>
     <p class="muted">${byHand ? `No recommendations or reminders${ends ? ` until ${esc(ends)}` : ' for now'}. You can turn it off in Settings.` : `No recommendations until ${esc(ends || fmtHM(q.from))}. Enjoy your ${nowHM() < '12:00' ? 'morning' : 'evening'}.`}</p></div>`
     + (done.length ? `<div class="sec-h"><span>Done today</span></div><div class="list">${done.map(c => `<div class="log-row"><span>${CATS[c.cat]?.icon || ''} ${esc(c.title)}</span><b class="ok-tick">✓</b></div>`).join('')}</div>` : '');
+}
+// v1.39: the after-hours / DnD card on Home opens Settings at the Do Not Disturb card, which glows briefly
+function openDndSettings() {
+  ui.tab = 'settings'; ui.drawer = false; ui.openList = null; ui.catPage = null; meta.tab = ui.tab; persist(); render();
+  const c = document.querySelector('.dnd-card'); if (!c) return;
+  const top = c.getBoundingClientRect().top + window.scrollY - (document.querySelector('header')?.offsetHeight || 60) - 12;
+  window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+  c.classList.add('dnd-glow'); setTimeout(() => c.classList.remove('dnd-glow'), 1600);
 }
 function dndCard() {
   const q = quietPrefs(), on = inDnd();
@@ -2709,6 +2720,7 @@ document.addEventListener('click', async e => {
   else if (act === 'nfclearall') clearAllNotifs();
   else if (act === 'reordermode') { ui.reorderMode = !ui.reorderMode; render(); }
   else if (act === 'dnd-toggle') toggleDnd();
+  else if (act === 'open-dnd') openDndSettings();
   else if (act === 'dnd-auto') { const q = quietPrefs(), auto = !q.auto, o = dndOverride(q);
     // keep a switch you flipped yourself, but let the new schedule take over at its next change
     saveQuiet({ auto, override: o && o.on ? { on: true, until: auto ? nextChange({ ...q, auto }) : null } : null }); }
@@ -3091,3 +3103,5 @@ render();
 checkWhatsNew();
 initSync();
 checkPush();
+// v1.39: keyboard access for the tappable after-hours card
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-act="open-dnd"]')) { e.preventDefault(); openDndSettings(); } });
