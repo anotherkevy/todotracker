@@ -3,6 +3,20 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.35.0',
+    date: '2026-12-02',
+    highlights: [
+      'A little more room around the bell, and a slightly deeper blue Due card',
+    ],
+    changes: [
+      'More space between the notification bell and your avatar',
+      'The Due card on Home is a slightly deeper light blue',
+    ],
+    shots: [
+      { src: 'whatsnew/1.35.0-home.jpg', caption: 'Home' },
+    ],
+  },
+  {
     version: '1.34.0',
     date: '2026-12-02',
     highlights: [
