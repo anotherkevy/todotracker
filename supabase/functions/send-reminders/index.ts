@@ -2,6 +2,10 @@
 // GET  ?action=key   -> { publicKey } (VAPID public key for the app to subscribe)
 // POST ?action=test  -> sends a summary to the signed-in user's devices (Bearer user JWT)
 // POST ?action=cron  -> hourly job (x-cron-secret header); sends to devices whose local hour matches
+// POST ?action=notify -> { id } of a notifications row (x-cron-secret header; called by a database trigger when
+//                        a collaborator shares a new task or assigns you one) → push to that person's devices
+// v1.34: nothing is sent while someone is in Do Not Disturb (switched on, or outside their productive hours),
+//        and reminders no longer mention overdue tasks.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
@@ -24,9 +28,18 @@ async function config() {
 }
 
 function local(tz: string) {
-  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const p = Object.fromEntries(f.formatToParts(new Date()).map((x) => [x.type, x.value]));
-  return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) % 24 };
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) % 24, hm: `${String(Number(p.hour) % 24).padStart(2, "0")}:${p.minute}` };
+}
+// v1.34: Do Not Disturb from the synced prefs record: quiet = { manual, auto, from, to } (default: auto, 09:00–21:00)
+// deno-lint-ignore no-explicit-any
+function inDnd(prefs: any, tz: string) {
+  const q = { auto: true, from: "09:00", to: "21:00", ...(prefs?.quiet || {}) };
+  if (q.manual) return true;
+  if (!q.auto) return false;
+  const t = local(tz).hm;
+  return q.from <= q.to ? (t < q.from || t >= q.to) : (t < q.from && t >= q.to);
 }
 
 // Any list counts as tasks except internal records (cat starting with "_", e.g. _prefs),
@@ -45,20 +58,19 @@ function summarize(items: any[], date: string, firstOfDay = true) {
     (i.cat === "daily" ? !(i.history || []).includes(date) : i.recur ? true : !i.done) &&
     !(i.recur && i.cat !== "daily" && i.hideUntil && date < i.hideUntil));
   const coming = firstOfDay ? open.filter((i) => i.cat !== "daily" && hasNotify(i) && i.due && Number(i.notify) > 0 && addDays(i.due, -Number(i.notify)) === date) : [];
-  const overdue = open.filter((i) => i.cat !== "daily" && i.due && i.due < date);
+  const overdue = open.filter((i) => i.cat !== "daily" && i.due && i.due < date);   // v1.34: not mentioned
   const dueToday = open.filter((i) => i.cat !== "daily" && i.due === date);
   const high = open.filter((i) => i.priority === "high" && !overdue.includes(i) && !dueToday.includes(i) && !coming.includes(i));
   const parts = [
     coming.length && `${coming.length} coming up`,
-    overdue.length && `${overdue.length} overdue`,
     dueToday.length && `${dueToday.length} due today`,
     high.length && `${high.length} high priority`,
   ].filter(Boolean);
   if (!parts.length) return null;
   const fmtT = (t: string) => { const [h, m] = t.split(":").map(Number); return ` ${h % 12 || 12}${m ? ":" + String(m).padStart(2, "0") : ""}${h < 12 ? "am" : "pm"}`; };
-  const top = [...coming, ...overdue, ...dueToday, ...high].slice(0, 3)
+  const top = [...coming, ...dueToday, ...high].slice(0, 3)
     .map((i) => `• ${i.title}${coming.includes(i) ? ` — due ${fmtD(i.due)}` : i.due === date && i.dueTime ? fmtT(i.dueTime) : ""}`).join("\n");
-  return { title: `Life Todo: ${parts.join(" · ")}`, body: top, badge: overdue.length + high.length, url: "./" };
+  return { title: `Life Todo: ${parts.join(" · ")}`, body: top, badge: dueToday.length, url: "./" };
 }
 
 // deno-lint-ignore no-explicit-any
@@ -75,12 +87,14 @@ async function sendToUser(userId: string, subs: any[], force = false) {
     for (const r of shared || []) if (r.data && !have.has(r.data.id) && (!r.data.assignee || r.data.assignee === userId)) items.push(r.data);
   }
   // v1.27.4: categories hidden in Settings → Categories (and deleted custom ones) send no reminders
-  const prefs = items.find((i) => i.id === "prefs")?.catPrefs || {};
+  const prefsRec = items.find((i) => i.id === "prefs") || {};
+  const prefs = prefsRec.catPrefs || {};
   // deno-lint-ignore no-explicit-any
   const off = new Set([...(prefs.hidden || []), ...((prefs.custom || []).filter((c: any) => c.deleted).map((c: any) => c.id))]);
   if (off.size) items = items.filter((i) => !off.has(i.cat));
   let sent = 0;
   for (const s of subs) {
+    if (!force && inDnd(prefsRec, s.tz)) continue;
     const now = local(s.tz), first = force || now.hour === Math.min(...((s.hours || []).length ? s.hours : [now.hour]));
     const msg = summarize(items, now.date, first) ||
       (force ? { title: "Life Todo", body: "You're all caught up 🎉 Reminders are working.", badge: 0, url: "./" } : null);
@@ -125,6 +139,29 @@ Deno.serve(async (req) => {
       let sent = 0;
       for (const [uid, list] of byUser) sent += await sendToUser(uid, list);
       return json({ checked: subs?.length || 0, due: due.length, sent });
+    }
+    if (action === "notify") {
+      if (req.headers.get("x-cron-secret") !== cfg.cron_secret) return json({ error: "forbidden" }, 403);
+      const { id } = await req.json().catch(() => ({}));
+      const { data: n } = await sb.from("notifications").select("*").eq("id", id).maybeSingle();
+      if (!n) return json({ sent: 0, error: "not found" });
+      const { data: pr } = await sb.from("items").select("data").eq("user_id", n.user_id).eq("id", "prefs").maybeSingle();
+      const { data: subs } = await sb.from("push_subscriptions").select("*").eq("user_id", n.user_id);
+      const who = n.data?.actorName || "Someone", what = `“${n.data?.title || "a task"}”${n.data?.list ? ` · ${n.data.list}` : ""}`;
+      const tag = `lifetodo-shared-${n.id}`;
+      const msg = n.kind === "assigned" ? { title: `${who} assigned you a task`, body: what, url: "./#notifications", tag }
+        : { title: `${who} shared a task`, body: what, url: "./#notifications", tag };
+      let sent = 0;
+      for (const s of subs || []) {
+        if (inDnd(pr?.data, s.tz)) continue;
+        try { await webpush.sendNotification(s.subscription, JSON.stringify(msg), { TTL: 3600 }); sent++; }
+        catch (e) {
+          // deno-lint-ignore no-explicit-any
+          const code = (e as any)?.statusCode;
+          if (code === 404 || code === 410) await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint);
+        }
+      }
+      return json({ sent });
     }
     return json({ error: "unknown action" }, 400);
   } catch (e) {

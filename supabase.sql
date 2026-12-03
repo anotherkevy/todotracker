@@ -197,3 +197,100 @@ on conflict (list_id, id) do update set data = excluded.data, updated_at = exclu
   where public.list_items.updated_at < excluded.updated_at;
 -- Category settings (hidden, order, custom categories) live in each person's synced prefs record
 -- (items.data.catPrefs); the send-reminders function reads it to skip hidden categories.
+-- ── Notifications (v1.34, 2026-12-02) ─────────────────────────────────────────────────
+-- Who last changed a shared list item: set on every write (before, only the first insert set it).
+create or replace function private.li_stamp() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is not null then new.updated_by := auth.uid(); end if;
+  return new;
+end $$;
+drop trigger if exists li_stamp on public.list_items;
+create trigger li_stamp before insert or update on public.list_items
+  for each row execute function private.li_stamp();
+
+-- One row per person per event. Written only by the triggers below; people read and mark their own.
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users on delete cascade,
+  kind text not null,            -- added | assigned | priority | due | done | removed
+  list_id uuid, item_id text, actor uuid,
+  data jsonb not null default '{}',
+  created_at timestamptz not null default now(),
+  read_at timestamptz);
+create index if not exists notifications_user_time on public.notifications (user_id, created_at desc);
+alter table public.notifications enable row level security;
+drop policy if exists "notif read own" on public.notifications;
+create policy "notif read own" on public.notifications for select to authenticated using (user_id = (select auth.uid()));
+drop policy if exists "notif mark own" on public.notifications;
+create policy "notif mark own" on public.notifications for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+drop policy if exists "notif delete own" on public.notifications;
+create policy "notif delete own" on public.notifications for delete to authenticated using (user_id = (select auth.uid()));
+do $$ begin
+  alter publication supabase_realtime add table public.notifications;
+exception when duplicate_object then null; end $$;
+
+-- Compare the old and new task and tell every other list member what changed.
+-- Not notified: notes, renames, unchecking, stores, quantities.
+create or replace function private.li_notify() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+declare
+  o jsonb := case when tg_op = 'UPDATE' then old.data else null end;
+  n jsonb := new.data;
+  actor uuid := coalesce(auth.uid(), new.updated_by);
+  kinds text[] := '{}';
+  odel boolean; ndel boolean; info jsonb;
+begin
+  if actor is null then return new; end if;
+  ndel := coalesce((n->>'deleted')::boolean, false);
+  odel := coalesce((o->>'deleted')::boolean, false);
+  if o is null then
+    if not ndel then kinds := kinds || 'added'::text; end if;
+  elsif ndel and not odel then
+    kinds := kinds || 'removed'::text;
+  elsif not ndel and odel then
+    kinds := kinds || 'added'::text;
+  elsif not ndel then
+    if coalesce(n->>'assignee', '') <> coalesce(o->>'assignee', '') and coalesce(n->>'assignee', '') <> '' then kinds := kinds || 'assigned'::text; end if;
+    if coalesce(n->>'priority', '') <> coalesce(o->>'priority', '') then kinds := kinds || 'priority'::text; end if;
+    if (coalesce((n->>'done')::boolean, false) and not coalesce((o->>'done')::boolean, false))
+       or jsonb_array_length(coalesce(n->'history', '[]')) > jsonb_array_length(coalesce(o->'history', '[]')) then
+      kinds := kinds || 'done'::text;          -- a repeating task moves its due date when checked off: not a "due" change
+    elsif coalesce(n->>'due', '') <> coalesce(o->>'due', '') then
+      kinds := kinds || 'due'::text;
+    end if;
+  end if;
+  if cardinality(kinds) = 0 then return new; end if;
+  info := jsonb_build_object('title', n->>'title', 'cat', n->>'cat', 'assignee', n->>'assignee', 'priority', n->>'priority', 'due', n->>'due',
+    'list', (select l.name from public.lists l where l.id = new.list_id),
+    'kind', (select l.kind from public.lists l where l.id = new.list_id),
+    'actorName', (select coalesce(nullif(m.name, ''), split_part(m.email, '@', 1)) from public.list_members m where m.list_id = new.list_id and m.user_id = actor limit 1));
+  insert into public.notifications (user_id, kind, list_id, item_id, actor, data)
+  select m.user_id, k, new.list_id, new.id, actor, info
+  from public.list_members m cross join unnest(kinds) as k
+  where m.list_id = new.list_id and m.user_id <> actor;
+  return new;
+end $$;
+drop trigger if exists li_notify on public.list_items;
+create trigger li_notify after insert or update on public.list_items
+  for each row execute function private.li_notify();
+
+-- Push to the phone only for a newly shared task, or a task assigned to you.
+create or replace function private.notif_push() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+begin
+  if new.kind = 'added' or (new.kind = 'assigned' and new.data->>'assignee' = new.user_id::text) then
+    perform net.http_post(
+      url := 'https://ngpooibvjyhxjxeqvefv.supabase.co/functions/v1/send-reminders?action=notify',
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select cron_secret from public.push_config where id = 1)),
+      body := jsonb_build_object('id', new.id));
+  end if;
+  return new;
+end $$;
+drop trigger if exists notif_push on public.notifications;
+create trigger notif_push after insert on public.notifications
+  for each row execute function private.notif_push();
+revoke all on function private.li_stamp(), private.li_notify(), private.notif_push() from public, anon, authenticated;
+
+-- Keep 60 days of notifications.
+select cron.schedule('lifetodo-notif-cleanup', '17 3 * * *', $$ delete from public.notifications where created_at < now() - interval '60 days' $$);

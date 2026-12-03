@@ -881,3 +881,52 @@ button.rl-row { flex-wrap: wrap; }
 .lc-star.on { color: #ffcc00; opacity: 1; }
 .list-detail-h h2 { flex: 0 1 auto; }
 .list-detail-h .ld-star { margin-right: auto; flex: none; }
+
+/* ── v1.34 ───────────────────────────────────────────────────────────────── */
+/* v1.34.3: softer palette (animations unchanged) */
+:root { --accent: #3b7ddd; --accent-soft: #e6eefb; --bad: #e5483d; }
+@media (prefers-color-scheme: dark) { :root { --accent: #4c8ff0; --accent-soft: #12284a; --bad: #f0605a; } }
+/* v1.34.2: side panel counts are quiet grey numbers */
+#drawerNav .badge { position: static; background: none; color: var(--muted); font-weight: 500; font-size: 14px; min-width: 0; height: auto; padding: 0; box-shadow: none; border: 0; }
+/* v1.34.3: calm "Due" card in light blue */
+.alert-area { background: color-mix(in srgb, var(--accent) 10%, var(--card)); border: 0; }
+.alert-h { color: #1f4f99; }
+@media (prefers-color-scheme: dark) { .alert-h { color: #9cc2ff; } }
+.item.overdue .check { border-color: var(--line); }
+.chip.from, .rchip.r-from { background: color-mix(in srgb, #e0a030 18%, transparent); color: #9a6400; }
+@media (prefers-color-scheme: dark) { .chip.from, .rchip.r-from { color: #f0bf60; } }
+/* v1.34.4: Do Not Disturb */
+.quiet-card { text-align: center; padding: 22px 18px; }
+.quiet-card .qc-moon { font-size: 34px; line-height: 1; }
+.quiet-card h3 { margin: 8px 0 4px; }
+.quiet-card p { margin: 0; }
+.ok-tick { color: var(--ok); }
+.dnd-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0; }
+.dnd-times { display: flex; gap: 10px; margin-top: 8px; }
+.dnd-times label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
+.dnd-times.off { opacity: .45; pointer-events: none; }
+/* v1.34.1: bell + Notifications page */
+.bell-btn { position: relative; border: 0; background: none; color: var(--text); width: 44px; height: 44px; display: grid; place-items: center; margin-right: 6px; border-radius: 50%; flex: none; }
+.bell-btn.on { color: var(--accent); }
+.bell-btn:active { background: var(--line); }
+.bell-dot { position: absolute; top: 8px; right: 9px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
+.bell-dot.hidden { display: none; }
+.settings-main #bellBtn { display: none; }
+.nf-chips { display: flex; gap: 8px; overflow-x: auto; margin: 4px 0 8px; scrollbar-width: none; }
+.nf-chips::-webkit-scrollbar { display: none; }
+.nf-chips button { border: 0; padding: 7px 14px; border-radius: 999px; background: var(--card); color: var(--text); font-size: 15px; white-space: nowrap; }
+.nf-chips button.on { background: var(--accent); color: #fff; font-weight: 600; }
+.nf-list { overflow: hidden; }
+.nf-row { display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 13px 14px 13px 18px; background: var(--card); border: 0; border-bottom: .5px solid var(--line); position: relative; text-align: left; color: var(--text); font: inherit; }
+.nf-row:last-child { border-bottom: 0; }
+.nf-ic { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 17px; color: #fff; font-weight: 600; overflow: hidden; }
+.nf-ic img { width: 100%; height: 100%; object-fit: cover; }
+.nf-t { flex: 1; font-size: 15.5px; line-height: 1.35; min-width: 0; }
+.nf-t b { font-weight: 600; }
+.nf-t small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+.nf-time { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.nf-row.unread::before { content: ''; position: absolute; left: 6px; top: 28px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.nf-go { color: var(--accent); }
+/* keep the home greeting on one line on phones now that the bell sits in the top bar */
+.bell-btn { width: 40px; margin-right: 0; }
+@media (max-width: 430px) { .on-home .top { gap: 6px; } .on-home .top h1 { font-size: 21px; } }

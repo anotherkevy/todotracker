@@ -3,6 +3,31 @@
 // `shots` are phone screenshots in whatsnew/ (compressed JPEG).
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.34.0',
+    date: '2026-12-02',
+    highlights: [
+      'Notifications: tap the bell next to your avatar',
+      'Do Not Disturb, on its own outside your productive hours',
+      'A calmer look: a light blue Due card and quieter counts',
+    ],
+    changes: [
+      'New bell next to your avatar opens Notifications: changes people make in your shared lists, tasks due today, Notify me tasks, progress on your rings and app updates. A blue dot means something is new, and what you have read stays read on all your devices',
+      'Your phone gets a notification when someone shares a new task with you or assigns you one',
+      'Do Not Disturb in Settings: switch it on any time, and it turns on by itself outside your productive hours (9 AM to 9 PM unless you change them). While it is on there are no reminders or notifications, and Home shows what you got done instead of suggestions',
+      'Home: the "Due" card is a calm light blue, and older tasks say "From Mon" instead of how late they are',
+      'Reminders no longer list overdue tasks',
+      'Missed deadlines no longer take points away',
+      'Checking off a task shows its name and when it is next due, with Undo',
+      'Side menu counts are plain grey numbers, and colours are a little softer',
+    ],
+    shots: [
+      { src: 'whatsnew/1.34.0-notifications.jpg', caption: 'Notifications' },
+      { src: 'whatsnew/1.34.0-home.jpg', caption: 'Calmer Home' },
+      { src: 'whatsnew/1.34.0-dnd.jpg', caption: 'Do Not Disturb' },
+      { src: 'whatsnew/1.34.0-night.jpg', caption: 'After hours' },
+    ],
+  },
+  {
     version: '1.33.0',
     date: '2026-12-02',
     highlights: [

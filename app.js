@@ -8,7 +8,7 @@ import { parseEntry } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.33.0';
+const APP_VERSION = '1.34.0';
 const ITEM_SCHEMA = 3;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -278,10 +278,11 @@ function complete(id) {
   upsertItem(n);
   const ptsAfter = dayPoints(today()), gained = ptsAfter - ptsBefore, goal = dailyGoal();
   const reached = ptsBefore < goal && ptsAfter >= goal;
-  const nextTxt = n.recur && n.cat !== 'daily' ? ` · Next: ${fmtDate(n.due)}` : '';
+  // v1.34.3: no points in the pop-up (points live on Activity)
+  const nextTxt = n.recur && n.cat !== 'daily' ? `Next: ${fmtDate(n.due)}` : '';
   const cel = reached
-    ? { icon: '🎉', title: 'Productive day!', sub: `${ptsAfter} pts · goal reached` }
-    : { icon: '✓', title: n.title, sub: `+${gained} pts${nextTxt}` };
+    ? { icon: '🎉', title: 'Productive day!', sub: 'You reached your daily goal' }
+    : { icon: '✓', title: n.title, sub: nextTxt };
   toast('', () => upsertItem(before), { center: true, ...cel });
 }
 
@@ -305,6 +306,7 @@ function completionsByDay() {
   return map;
 }
 function penaltiesByDay() {
+  return {};   // v1.34.3: late penalties are off (missed dates are still saved on tasks; the old code is kept below)
   const map = {}, t = today(), floor = addDays(t, -120);
   const add = (d, it) => { if (d >= floor) (map[d] ||= []).push({ id: it.id, title: it.title, cat: it.cat, pts: -LATE_PENALTY }); };
   const range = (from, to, it) => { for (let d = from > floor ? from : floor; d <= to; d = addDays(d, 1)) add(d, it); };
@@ -322,7 +324,7 @@ function penaltiesByDay() {
   return map;
 }
 function rating(net, goal) {
-  if (net < 0) return { k: 'neg', label: 'Off track' };
+  if (net < 0) return { k: 'low', label: 'Light day' };
   if (net === 0) return { k: 'none', label: 'No activity' };
   if (net >= goal * 1.5) return { k: 'great', label: 'Great day' };
   if (net >= goal) return { k: 'goal', label: 'Productive' };
@@ -429,10 +431,12 @@ function hideToast() {
   t.classList.remove('show');         // fade out, then hide once the transition ends
   toastHideTimer = setTimeout(() => t.classList.add('hidden'), 260);
 }
+// v1.34.3: an overdue task says when it's from, not how late it is
+const fromLabel = du => du === -1 ? 'From yesterday' : du >= -6 ? `From ${parseD(addDays(today(), du)).toLocaleDateString(undefined, { weekday: 'short' })}` : `From ${fmtDate(addDays(today(), du))}`;
 function dueChip(du, time) {
   if (du === null) return '';
   const t = time ? ' ' + fmtTime(time) : '';
-  if (du < 0) return `<span class="chip bad">Overdue ${-du}d</span>`;
+  if (du < 0) return `<span class="chip from">${fromLabel(du)}</span>`;   // v1.34.3: calmer than "Overdue 2d"
   if (du === 0) {
     const late = time && new Date().toTimeString().slice(0, 5) > time;
     return `<span class="chip ${late ? 'bad' : 'warn'}">Today${t}</span>`;
@@ -500,8 +504,9 @@ const badgeCount = k => k === 'scheduled' ? scheduledItems().length : !CATS[k] ?
 function render() {
   applyCatPrefs();
   try { recordAllClear(); } catch {}
+  try { recordMilestones(); } catch {}
   trackHistory();
-  if (!['now', 'pinned', 'score', 'scheduled', 'settings', 'whatsnew', 'categories'].includes(ui.tab) && !CATS[ui.tab]) { ui.tab = 'now'; ui.openList = null; }
+  if (!['now', 'pinned', 'score', 'scheduled', 'settings', 'whatsnew', 'categories', 'notifications'].includes(ui.tab) && !CATS[ui.tab]) { ui.tab = 'now'; ui.openList = null; }
   // Side drawer (mobile: slides in from ☰; desktop: always-visible sidebar)
   $('#drawerNav').innerHTML = TABS().map(([k, ic, l]) => {
     const n = badgeCount(k);
@@ -520,6 +525,7 @@ function render() {
   const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
   if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Unpin category' : 'Pin category'); }
   renderAvatar();
+  { const bb = $('#bellBtn'); if (bb) { bb.classList.toggle('on', ui.tab === 'notifications'); bb.querySelector('.bell-dot').classList.toggle('hidden', !hasUnread()); } }
   try { const n = attention().all.length; n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
   const v = $('#view');
   const banner = setupBanner();
@@ -530,6 +536,7 @@ function render() {
   else if (ui.tab === 'pinned') { $('#title').textContent = 'Pinned'; v.innerHTML = banner + viewPinned(); }
   else if (ui.tab === 'scheduled') { $('#title').textContent = 'Scheduled'; v.innerHTML = viewScheduled(); }
   else if (ui.tab === 'whatsnew') { $('#title').textContent = "What's new"; v.innerHTML = viewWhatsNew(); }
+  else if (ui.tab === 'notifications') { $('#title').textContent = 'Notifications'; v.innerHTML = viewNotifications(); }
   else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = inviteBanner() + banner + viewCat(ui.tab); }
   // Page-transition slide: forward (into a page) slides left, back slides right.
   if (ui.nav) { v.classList.remove('view-fwd', 'view-back'); void v.offsetWidth; v.classList.add(ui.nav === 'back' ? 'view-back' : 'view-fwd'); ui.nav = null; }
@@ -955,7 +962,7 @@ function viewScore() {
     <svg viewBox="0 0 120 120" class="ring"><circle cx="60" cy="60" r="${RR}" class="ring-bg"/><circle cx="60" cy="60" r="${RR}" class="ring-fg rf-${s.rating.k}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"/></svg>
     <div class="ring-txt"><b class="${s.today < 0 ? 'neg' : ''}">${s.today}</b><span>of ${s.goal} pts</span></div>
     <div class="hero-rate rate rate-${s.rating.k}">${s.rating.label}</div>
-    <div class="hero-sub">+${s.todayEarned} earned${s.todayLost ? ` · <span class="neg">−${s.todayLost} missed deadlines</span>` : ''}</div></div>
+    <div class="hero-sub">+${s.todayEarned} earned</div></div>
   <div class="stat-row">
     <div class="stat"><b>🔥 ${s.streak}</b><span>day streak</span></div>
     <div class="stat"><b>${s.weekAvg}</b><span>avg pts / day (7d)</span></div>
@@ -975,7 +982,7 @@ function viewScore() {
     ${cells.map(d => { if (d > t) return `<div class="cell future">${parseD(d).getDate()}</div>`;
       const p = s.net(d), r = rating(p, s.goal);
       return `<div class="cell c-${r.k} ${d === t ? 'today' : ''}" title="${fmtDate(d)}: ${p} pts · ${r.label}">${parseD(d).getDate()}</div>`; }).join('')}
-    <div class="cal-key">${[['neg', 'Off track'], ['none', 'None'], ['low', 'Light'], ['half', 'Half'], ['goal', 'Goal'], ['great', 'Great']].map(([k, l]) => `<span class="cell c-${k}"></span>${l}`).join('')}</div></div>`;
+    <div class="cal-key">${[['none', 'None'], ['low', 'Light'], ['half', 'Half'], ['goal', 'Goal'], ['great', 'Great']].map(([k, l]) => `<span class="cell c-${k}"></span>${l}`).join('')}</div></div>`;
   // today's breakdown
   const done = s.earned[t] || [], lost = s.lost[t] || [];
   h += `<div class="sec-h"><span>Today</span></div>` + (done.length || lost.length
@@ -983,7 +990,7 @@ function viewScore() {
        ${lost.map(c => `<div class="log-row late"><span>⏰ ${esc(c.title)} <i>overdue</i></span><b>${c.pts}</b></div>`).join('')}</div>`
     : `<p class="empty small">Check something off to start scoring.</p>`);
   h += `<div class="sec-h"><span>Daily goal</span></div><div class="chips">${[30, 50, 80, 100, 150].map(g => `<button class="pill ${s.goal === g ? 'on' : ''}" data-act="goal" data-v="${g}">${g} pts</button>`).join('')}</div>
-    <p class="muted small how">Each completed task is worth 10 pts, plus +5 for low, +10 for medium, or +15 for high priority. Shopping items are worth 3 pts. Every overdue task costs ${LATE_PENALTY} pts for each day it stays incomplete. Closing a category's ring for the day earns +${DAY_RING_BONUS} bonus pts. Hit your daily goal for a productive day.</p>`;
+    <p class="muted small how">Each completed task is worth 10 pts, plus +5 for low, +10 for medium, or +15 for high priority. Shopping items are worth 3 pts. Closing a category's ring for the day earns +${DAY_RING_BONUS} bonus pts. Hit your daily goal for a productive day.</p>`;
   return h;
 }
 
@@ -1232,7 +1239,7 @@ const mineShared = i => !!i.sl && i.assignee === user?.id;
 // due-date reason chip, coloured by how close the deadline is
 function dueReason(i) {
   const du = daysUntil(i); if (du === null || i.cat === 'daily') return null;
-  if (du < 0) return ['d0', du === -1 ? 'Overdue' : `Overdue ${-du}d`];
+  if (du < 0) return ['from', fromLabel(du)];
   if (du === 0) return ['d0', 'Due today'];
   if (du === 1) return ['d1', 'Due tomorrow'];
   if (du <= 6) return ['d3', `Due ${parseD(i.due).toLocaleDateString(undefined, { weekday: 'short' })}`];
@@ -1275,8 +1282,7 @@ function attention() {
 function alertArea() {
   const a = attention(); if (!a.all.length) return '';
   const showAll = ui.showAlerts, list = showAll ? a.all : a.all.slice(0, 4);
-  const parts = [a.overdue.length && `${a.overdue.length} overdue`, a.today.length && `${a.today.length} due today`, a.morning.length && `${a.morning.length} tomorrow morning`].filter(Boolean).join(' · ');
-  return `<div class="alert-area"><div class="alert-h"><span>⏰ Due now</span><span class="alert-count">${parts}</span></div>
+  return `<div class="alert-area"><div class="alert-h"><span>Due</span></div>
     <div class="list">${list.map(i => row(i, { showCat: true })).join('')}</div>
     ${a.all.length > 4 ? `<button class="link alert-more" data-act="alertsall">${showAll ? 'Show less' : `Show all ${a.all.length}`}</button>` : ''}</div>`;
 }
@@ -1335,8 +1341,34 @@ function recSection(title, list, key) {
     <div class="list">${shown.map(x => row(x.i, { rec: x.why })).join('')}</div>
     ${list.length > 3 ? `<button class="link rec-more" data-act="recmore" data-k="${key}">${more ? 'Show less' : `Show ${Math.min(list.length, 30) - 3} more`}</button>` : ''}</div>`;
 }
+// ── v1.34.4: productive hours + Do Not Disturb (synced prefs `quiet`) ──────
+// Outside productive hours (or with the switch on) Home recommends nothing and no reminders /
+// collaborator pushes are sent (the send-reminders function reads the same setting).
+const QUIET_DEFAULT = { manual: false, auto: true, from: '09:00', to: '21:00' };
+const quietPrefs = () => ({ ...QUIET_DEFAULT, ...(prefs().quiet || {}) });
+const nowHM = () => new Date().toTimeString().slice(0, 5);
+const outsideHours = (q = quietPrefs()) => { const t = nowHM(); return q.from <= q.to ? (t < q.from || t >= q.to) : (t < q.from && t >= q.to); };
+const inDnd = () => { const q = quietPrefs(); return !!q.manual || (q.auto && outsideHours(q)); };
+const fmtHM = t => fmtTime(t).replace(/(am|pm)$/, m => ' ' + m.toUpperCase());
+function saveQuiet(patch) { upsertItem({ ...prefs(), quiet: { ...quietPrefs(), ...patch } }); }
+function quietHome() {
+  const q = quietPrefs(), manual = q.manual;
+  const done = (completionsByDay()[today()] || []).filter(c => !c.bonus).slice(0, 12);
+  return `<div class="card quiet-card"><div class="qc-moon">🌙</div><h3>${manual ? 'Do Not Disturb is on' : 'Outside your productive hours'}</h3>
+    <p class="muted">${manual ? 'No recommendations or reminders for now. You can turn it off in Settings.' : `No recommendations until ${esc(fmtHM(q.from))}. Enjoy your ${nowHM() < '12:00' ? 'morning' : 'evening'}.`}</p></div>`
+    + (done.length ? `<div class="sec-h"><span>Done today</span></div><div class="list">${done.map(c => `<div class="log-row"><span>${CATS[c.cat]?.icon || ''} ${esc(c.title)}</span><b class="ok-tick">✓</b></div>`).join('')}</div>` : '');
+}
+function dndCard() {
+  const q = quietPrefs(), on = inDnd();
+  return `<div class="card dnd-card"><h3>Do Not Disturb ${on ? '<span class="chip">On</span>' : ''}</h3>
+    <div class="dnd-row"><span>Do Not Disturb now</span><button class="rg-tog ${q.manual ? 'on' : ''}" data-act="dnd-manual" aria-label="Do Not Disturb now"></button></div>
+    <p class="muted small">No reminders or notifications on your devices, and Home won't recommend tasks. Notifications still collect under 🔔.</p>
+    <div class="dnd-row"><span>Turn on outside productive hours</span><button class="rg-tog ${q.auto ? 'on' : ''}" data-act="dnd-auto" aria-label="Turn on outside productive hours"></button></div>
+    <div class="dnd-times ${q.auto ? '' : 'off'}"><label>Productive from<input type="time" data-act="dnd-from" value="${esc(q.from)}"></label><label>To<input type="time" data-act="dnd-to" value="${esc(q.to)}"></label></div></div>`;
+}
 function viewNow() {
   let st = []; try { st = ringStats('week'); } catch {}
+  if (inDnd()) return placePill() + ringsHome(st) + quietHome();
   const behind = new Map(st.filter(r => r.status === 'behind').flatMap(r => r.cats.map(c => [c, r.name])));   // v1.31.4: category → its ring
   const where = ui.where, c = CONTEXTS.find(x => x.id === where) || CONTEXTS[0];
   if (meta.notNow) { const t = today(); for (const k in meta.notNow) if (meta.notNow[k] !== t) delete meta.notNow[k]; }
@@ -2003,6 +2035,7 @@ function viewSettings() {
     ${configured && meta.sbUrl ? '<button class="link" data-act="forgetcfg">Disconnect Supabase project</button>' : ''}
   </div>
   ${remindersCard()}
+  ${dndCard()}
   <div class="card"><h3>Backup</h3>
     <p class="muted">Download a copy of everything, or restore from a backup file. Restoring merges with what's here; it never wipes anything.</p>
     <div class="row-btns"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json" data-act="import" hidden></label></div></div>
@@ -2061,6 +2094,7 @@ async function pull() {
   await retireHousehold();
   await loadSharedLists();
   await pullSharedLists();
+  await loadNotifs();
   persist(); render();
   if (fromDemo && !openedFromResetLink) { const n = items.filter(i => !i.deleted && CATS[i.cat]).length; ui.tab = 'now'; render(); toast(n ? `Signed in — loaded your ${n} task${n === 1 ? '' : 's'}` : 'Signed in — demo cleared. Tap + to add your first task'); }
   await push();
@@ -2288,7 +2322,7 @@ function remindersCard() {
     ? `<p class="muted">On iPhone, reminders work once the app is on your Home Screen: Safari → Share → <b>Add to Home Screen</b>, then open it from there.</p>`
     : `<p class="muted">This browser doesn't support notifications.</p>`;
   else if (!sb || !user) body = `<p class="muted">Sign in to cloud sync above first — reminders are sent from your synced tasks.</p>`;
-  else if (!pushOn) body = `<p class="muted">Get a notification on this device when tasks are overdue, due today, or high priority.</p>
+  else if (!pushOn) body = `<p class="muted">Get a notification on this device when tasks are due today, coming up, or high priority.</p>
       <div class="row-btns"><button class="primary" data-act="remind-on">Turn on reminders</button></div>`;
   else body = `<p class="muted">You'll get a summary at these times (only when something needs attention):</p>
       <div class="chips">${REMIND_HOURS.map(([h, l]) => `<button class="pill ${reminderHours().includes(h) ? 'on' : ''}" data-act="remind-hour" data-v="${h}">${l}</button>`).join('')}</div>
@@ -2338,6 +2372,124 @@ async function testReminder() {
 async function checkPush() {
   if (!pushSupported()) return;
   try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); pushOn = !!sub && Notification.permission === 'granted'; } catch {}
+}
+
+// ── Notifications (v1.34.1) ─────────────────────────────────────────────────
+// Shared: rows the database writes when a collaborator changes a shared list (table `notifications`).
+// Due soon / Activity / Updates: worked out by the app with fixed ids, so every device shows the same ones.
+// Read state syncs: server rows via read_at; the app's own rows via prefs.notifRead = { before, ids }.
+let serverNotifs = meta.notifCache || [], notifChannel = null;
+async function loadNotifs() {
+  if (!sb || !user) { serverNotifs = []; return; }
+  const { data, error } = await sb.from('notifications').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(150);
+  if (error) return;
+  serverNotifs = data || []; meta.notifCache = serverNotifs.slice(0, 60); persist();
+  if (!notifChannel) notifChannel = sb.channel('my-notifs').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` }, p => {
+    if (!p.new || serverNotifs.some(n => n.id === p.new.id)) return;
+    serverNotifs = [p.new, ...serverNotifs]; meta.notifCache = serverNotifs.slice(0, 60); persist(); render();
+  }).subscribe();
+}
+const notifRead = () => prefs().notifRead || { before: '', ids: [] };
+const localISO = (d, hm) => new Date(`${d}T${hm}:00`).toISOString();
+function notifFeed() {
+  const out = [], t = today(), q = quietPrefs();
+  for (const n of serverNotifs) out.push({ id: 's-' + n.id, sid: n.id, type: 'shared', t: n.created_at, read: !!n.read_at, n });
+  const mine = i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && i.cat !== 'daily' && !i.deleted && !othersShared(i);
+  if (nowHM() >= q.from) {   // tasks due today, from the start of your productive hours (overdue isn't mentioned)
+    const due = items.filter(i => mine(i) && i.due === t).sort(cmp);
+    if (due.length) out.push({ id: 'due-' + t, type: 'due', t: localISO(t, q.from), due });
+  }
+  for (const i of items.filter(i => mine(i) && hasNotify(i) && i.due && isComingUp(i))) {
+    const d = addDays(i.due, -Number(i.notify)); if (d === t && nowHM() < q.from) continue;
+    out.push({ id: `ntf-${i.id}-${d}`, type: 'due', t: localISO(d, q.from), item: i });
+  }
+  for (const a of prefs().notifLog || []) out.push({ ...a, type: 'activity' });
+  // app updates from the version notifications started with (same time on every device: release day, start of productive hours)
+  const since = notifRead().since || APP_VERSION;
+  CHANGELOG().filter(e => verCmp(e.version, APP_VERSION) <= 0 && verCmp(e.version, since) >= 0 && e.date && diffDays(e.date, t) <= 14).slice(0, 3)
+    .forEach(e => { const at = localISO(e.date, q.from); if (at <= new Date().toISOString()) out.push({ id: 'upd-' + e.version, type: 'update', t: at, e }); });
+  return out.sort((a, b) => (b.t || '').localeCompare(a.t || ''));
+}
+const isRead = x => x.type === 'shared' ? x.read : (x.t <= notifRead().before || notifRead().ids.includes(x.id));
+const hasUnread = () => { try { return notifFeed().some(x => !isRead(x)); } catch { return false; } };
+// Activity milestones are written once, when they happen (positive only — never points lost)
+function recordMilestones() {
+  if (items.some(i => i.demo)) return;
+  const p = prefs(), log = p.notifLog || [], have = new Set(log.map(x => x.id)), add = [], t = today(), now = new Date().toISOString(), wk = spanOf('week', t).start;
+  let st, pbd; try { st = ringStats('week'); pbd = catPointsByDay(); } catch { return; }
+  const put = (id, text, sub, ring) => { if (!have.has(id)) add.push({ id, t: now, text, sub, ring }); };
+  for (const r of st) {
+    if (!r.cats.length) continue;
+    const dayPts = r.cats.reduce((a, c) => a + ((pbd[t] || {})[c] || 0), 0);
+    if (dayPts >= Math.max(1, Math.round(r.goal / 7))) put(`act-day-${r.id}-${t}`, `You closed your <b>${esc(r.name)}</b> ring today 🎉`, `${r.icon} ${esc(r.name)}`, r.id);
+    if (r.pts >= r.goalSpan) put(`act-week-${r.id}-${wk}`, `You hit your <b>${esc(r.name)}</b> goal this week 🎉`, `${r.pts} of ${r.goalSpan} pts`, r.id);
+    else if (r.pts * 2 >= r.goalSpan) put(`act-half-${r.id}-${wk}`, `Halfway to your <b>${esc(r.name)}</b> goal this week`, `${r.pts} of ${r.goalSpan} pts · ${r.left ? `${r.left} day${r.left === 1 ? '' : 's'} left` : 'last day'}`, r.id);
+    if (r.pts >= r.goalSpan && [2, 4, 8, 12, 26, 52].includes(r.streak)) put(`act-streak-${r.id}-${r.streak}-${wk}`, `🔥 ${r.streak}-week streak on <b>${esc(r.name)}</b>`, 'Keep it going', r.id);
+  }
+  if (!add.length && p.notifRead) return;
+  upsertItem({ ...p, notifLog: [...add, ...log].slice(0, 80), notifRead: p.notifRead || { before: localISO(t, '00:00'), ids: [], since: APP_VERSION } }, { silent: true });
+}
+const NF_FILTERS = [['all', 'All'], ['shared', 'Shared'], ['due', 'Due soon'], ['activity', 'Activity'], ['update', 'Updates']];
+const PRI_NAME = { high: 'High', medium: 'Medium', low: 'Low' };
+function notifView(x) {
+  if (x.type === 'shared') {
+    const n = x.n, d = n.data || {}, who = `<b>${esc(d.actorName || 'Someone')}</b>`, ti = `“${esc(d.title || 'a task')}”`, list = d.list ? `<b>${esc(d.list)}</b>` : 'a shared list';
+    const a = n.actor ? lookOf(n.actor) : avatarLook(null, d.actorName || '?', d.actorName || '?');
+    const text = n.kind === 'added' ? `${who} added ${ti} to ${list}`
+      : n.kind === 'assigned' ? (d.assignee === user?.id ? `${who} assigned you ${ti}` : `${who} assigned ${ti} to ${esc(memberNameAny(d.assignee))}`)
+      : n.kind === 'priority' ? (d.priority ? `${who} changed ${ti} to ${PRI_NAME[d.priority] || d.priority} priority` : `${who} removed the priority from ${ti}`)
+      : n.kind === 'due' ? (d.due ? `${who} moved ${ti} to ${esc(fmtDate(d.due))}` : `${who} removed the due date from ${ti}`)
+      : n.kind === 'done' ? `${who} checked off ${ti}` : `${who} removed ${ti} from ${list}`;
+    const c = CATS[d.cat] || CATS[d.kind];
+    return { ic: avInner(a), bg: a.bg, text, sub: `${c ? c.icon + ' ' : ''}${esc(d.list || '')}` };
+  }
+  if (x.type === 'due') {
+    if (x.item) return { ic: '🔔', bg: '#f2b04b', text: `“${esc(x.item.title)}” is due ${daysUntil(x.item) === 1 ? 'tomorrow' : esc(fmtDue(x.item.due))}`, sub: `${CATS[x.item.cat]?.icon || ''} ${esc(CATS[x.item.cat]?.label || '')}${x.item.amount ? ' · ' + money(x.item.amount) : ''}` };
+    return { ic: '🔔', bg: '#f2b04b', text: x.due.length === 1 ? `“${esc(x.due[0].title)}” is due today` : `${x.due.length} tasks are due today`, sub: esc(x.due.slice(0, 3).map(i => i.title).join(' · ')) };
+  }
+  if (x.type === 'activity') { const r = ringById(x.ring); return { ic: '◎', bg: r?.color || '#34c759', text: x.text, sub: x.sub }; }
+  return { ic: '✦', bg: 'var(--accent)', text: `Life Todo updated to <b>v${esc(shortVer(x.e.version))}</b>`, sub: `<span class="nf-go">See what's new ›</span>` };
+}
+function nfTime(iso) {
+  const d = new Date(iso), mins = Math.round((Date.now() - d) / 60000);
+  if (ymd(d) === today()) return mins < 1 ? 'now' : mins < 60 ? `${mins}m` : mins < 360 ? `${Math.floor(mins / 60)}h` : fmtTime(d.toTimeString().slice(0, 5));
+  const days = diffDays(ymd(d), today());
+  return days < 7 ? d.toLocaleDateString(undefined, { weekday: 'short' }) : fmtDate(ymd(d));
+}
+function viewNotifications() {
+  const all = notifFeed(), f = ui.nfFilter || 'all', list = f === 'all' ? all : all.filter(x => x.type === f), t = today();
+  const anyUnread = all.some(x => !isRead(x));
+  let h = `<div class="nf-chips" role="tablist">${NF_FILTERS.map(([k, l]) => `<button class="${k === f ? 'on' : ''}" data-act="nffilter" data-v="${k}">${l}</button>`).join('')}</div>`;
+  if (!list.length) return h + `<p class="empty">${f === 'all' ? 'No notifications yet.' : 'Nothing here yet.'}<br><span class="small">Updates from shared lists, tasks due today, your goals and app updates show up here.</span></p>`;
+  const rowH = x => { const v = notifView(x); return `<button class="nf-row ${isRead(x) ? '' : 'unread'}" data-act="nfopen" data-nid="${esc(x.id)}"><span class="nf-ic" style="background:${v.bg}">${v.ic}</span><span class="nf-t">${v.text}${v.sub ? `<small>${v.sub}</small>` : ''}</span><span class="nf-time">${nfTime(x.t)}</span></button>`; };
+  const todayL = list.filter(x => ymd(new Date(x.t)) === t), earlier = list.filter(x => ymd(new Date(x.t)) !== t);
+  const mark = anyUnread ? `<button class="link" data-act="nfreadall">Mark all read</button>` : '';
+  if (todayL.length) h += `<div class="sec-h"><span>Today</span>${mark}</div><div class="list nf-list">${todayL.map(rowH).join('')}</div>`;
+  if (earlier.length) h += `<div class="sec-h"><span>Earlier</span>${todayL.length ? '' : mark}</div><div class="list nf-list">${earlier.slice(0, 60).map(rowH).join('')}</div>`;
+  return h;
+}
+function markNotifsRead(list) {
+  const now = new Date().toISOString(), sv = list.filter(x => x.type === 'shared' && !x.read);
+  sv.forEach(x => { x.n.read_at = now; });
+  if (sv.length && sb && user) sb.from('notifications').update({ read_at: now }).in('id', sv.map(x => x.sid)).then(() => {});
+  const loc = list.filter(x => x.type !== 'shared' && !isRead(x)).map(x => x.id);
+  if (loc.length) { const r = notifRead(); upsertItem({ ...prefs(), notifRead: { ...r, ids: [...loc, ...r.ids].slice(0, 300) } }, { silent: true }); }
+}
+function markAllNotifsRead() {
+  const now = new Date().toISOString();
+  serverNotifs.forEach(n => { if (!n.read_at) n.read_at = now; });
+  if (sb && user) sb.from('notifications').update({ read_at: now }).eq('user_id', user.id).is('read_at', null).then(() => {});
+  upsertItem({ ...prefs(), notifRead: { ...notifRead(), before: now, ids: [] } });
+}
+function openNotif(id) {
+  const x = notifFeed().find(n => n.id === id); if (!x) return;
+  markNotifsRead([x]);
+  ui.prevTab = 'notifications'; ui.nav = 'fwd'; ui.drawer = false; ui.catPage = null; ui.openList = null;
+  if (x.type === 'shared') { const l = listById(x.n.list_id); if (l) { ui.tab = listHome(l) || 'general'; ui.openList = l.id; } else ui.tab = 'now'; }
+  else if (x.type === 'due') { if (x.item) { render(); gotoItem(x.item.id); return; } ui.tab = 'now'; }
+  else if (x.type === 'activity') { ui.tab = 'score'; if (ringById(x.ring)) ui.catPage = x.ring; }
+  else ui.tab = 'whatsnew';
+  meta.tab = ui.tab; persist(); render(); window.scrollTo(0, 0);
 }
 
 // ── What's new (v1.25.11) ───────────────────────────────────────────────────
@@ -2473,6 +2625,7 @@ document.addEventListener('click', async e => {
   if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
   const tab = e.target.closest('[data-tab]');
   if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; ui.catPage = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
+  if (e.target.closest('#bellBtn')) { if (ui.tab !== 'notifications') { ui.nav = 'fwd'; ui.tab = 'notifications'; ui.openList = null; ui.catPage = null; } ui.drawer = false; meta.tab = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#settingsBtn')) { ui.tab = 'settings'; ui.drawer = false; render(); return; }
   if (e.target.closest('#menuBtn') || e.target.closest('#scrim')) { ui.drawer = !ui.drawer && !e.target.closest('#scrim'); render(); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
@@ -2497,7 +2650,12 @@ document.addEventListener('click', async e => {
   else if (act === 'forgot-resend') { await sendRecovery(ui.forgotEmail); if (ui.forgot === 'code') toast('Reset email sent again'); }
   else if (act === 'changepw') openNewPasswordSheet(false);
   else if (act === 'alertsall') { ui.showAlerts = !ui.showAlerts; render(); }
+  else if (act === 'nffilter') { ui.nfFilter = a.dataset.v; render(); }
+  else if (act === 'nfopen') openNotif(a.dataset.nid);
+  else if (act === 'nfreadall') markAllNotifsRead();
   else if (act === 'reordermode') { ui.reorderMode = !ui.reorderMode; render(); }
+  else if (act === 'dnd-manual') { const on = !quietPrefs().manual; saveQuiet({ manual: on }); toast(on ? 'Do Not Disturb is on' : 'Do Not Disturb is off'); }
+  else if (act === 'dnd-auto') saveQuiet({ auto: !quietPrefs().auto });
   else if (act === 'ringspan') { ui.ringSpan = a.dataset.v; meta.ringSpan = ui.ringSpan; persist(); render(); }
   else if (act === 'ringgoals') openRingGoals();
   else if (act === 'skipnext') { const it = byId(id); if (it) skipNextCycle(it); }
@@ -2552,7 +2710,7 @@ document.addEventListener('click', async e => {
   else if (act === 'clearcart') { items.filter(i => i.cat === 'shopping' && i.done && !i.deleted).forEach(i => upsertItem({ ...i, deleted: true }, { silent: true })); render(); }
   else if (act === 'export') exportBackup();
   else if (act === 'syncnow') pull();
-  else if (act === 'signout') { await push(); await sb.auth.signOut(); unsubscribeShared(); if (listsChannel) { sb.removeChannel(listsChannel); listsChannel = null; } hh = null; meta.hh = null; myInvites = []; sharedLists = []; myListInvites = []; meta.sharedLists = []; stashPersonal(); ui.tab = 'now'; render(); toast('Signed out — your tasks are safe in your account'); }
+  else if (act === 'signout') { await push(); await sb.auth.signOut(); unsubscribeShared(); if (listsChannel) { sb.removeChannel(listsChannel); listsChannel = null; } hh = null; meta.hh = null; myInvites = []; sharedLists = []; serverNotifs = []; meta.notifCache = []; if (notifChannel) { sb.removeChannel(notifChannel); notifChannel = null; } myListInvites = []; meta.sharedLists = []; stashPersonal(); ui.tab = 'now'; render(); toast('Signed out — your tasks are safe in your account'); }
   else if (act === 'forgetcfg') { delete meta.sbUrl; delete meta.sbKey; persist(); location.reload(); }
   else if (act === 'signup') {
     const f = a.closest('form'); const { error, data } = await sb.auth.signUp({ email: f.email.value, password: f.pw.value, options: { data: { name: (meta.name || '').trim() } } });
@@ -2812,7 +2970,10 @@ document.addEventListener('pointermove', e => { if (e.pointerType !== 'touch' &&
 document.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') reorderEnd(); });
 document.addEventListener('pointercancel', e => { if (e.pointerType !== 'touch') reorderEnd(); });
 
-document.addEventListener('change', e => { if (e.target.dataset.act === 'import' && e.target.files[0]) importBackup(e.target.files[0]); });
+document.addEventListener('change', e => {
+  if (e.target.dataset.act === 'import' && e.target.files[0]) importBackup(e.target.files[0]);
+  if ((e.target.dataset.act === 'dnd-from' || e.target.dataset.act === 'dnd-to') && /^\d\d:\d\d$/.test(e.target.value)) saveQuiet({ [e.target.dataset.act === 'dnd-from' ? 'from' : 'to']: e.target.value });
+});
 // v1.27.3: an unanswered "Still at …?" resets the place to Anywhere the next time the app is opened
 function resetUnansweredPlace(minAgeMs = 0) {
   if (ui.where !== 'all' && meta.promptShownAt && Date.now() - meta.promptShownAt >= minAgeMs) {
@@ -2838,6 +2999,8 @@ if (authLinkError) {
   if (!hasSession && items.some(i => !i.demo)) stashPersonal();          // signed out → generic demo view
   else if (!hasSession && !items.length && !meta.demoCleared) { seedDemo(); meta.seeded = true; persist(); }
 }
+if (location.hash === '#notifications') { ui.tab = 'notifications'; history.replaceState(null, '', location.pathname + location.search); }
+navigator.serviceWorker?.addEventListener?.('message', e => { if (e.data?.open === 'notifications') { ui.nav = 'fwd'; ui.tab = 'notifications'; ui.drawer = false; render(); window.scrollTo(0, 0); } });
 resetUnansweredPlace();
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
