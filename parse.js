@@ -53,7 +53,9 @@ const HOME_ROOM = /\b(kitchen|bathroom|bath|bedroom|living room|dining room|fami
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const wdIndex = s => WEEKDAYS.findIndex(w => w.startsWith(s.slice(0, 3).toLowerCase()));
+const wdIndex = s => WEEKDAYS.findIndex(w => w.startsWith(s.trim().slice(0, 3).toLowerCase()));
+// nth (1–4, or -1 = last) weekday of a month (month may run past 11)
+const nthWd = (y, m, n, wd) => { if (n > 0) { const f = new Date(y, m, 1); return new Date(y, m, 1 + ((wd - f.getDay() + 7) % 7) + (n - 1) * 7); } const l = new Date(y, m + 1, 0); return new Date(y, m + 1, 0 - ((l.getDay() - wd + 7) % 7)); };
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -93,16 +95,44 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
 
   // 4. Repeats
   take(/\b(every ?day|daily|each day|every morning|every night|nightly|each morning|each night)\b/i, () => { out.daily = true; });
-  take(new RegExp(`\\bevery\\s+${WD}s?\\b`, 'i'), (m, w) => {
-    const i = wdIndex(w);
-    out.recur = { n: 1, unit: 'week', wd: i };   // v1.30.8: remember the day out.due = ymd(addDays(today, ((i - today.getDay() + 7) % 7)));
+  // v1.51: weekly repeats on given days — the first one is due on the next of those days (today counts)
+  const nextOf = wds => { for (let k = 0; k < 7; k++) { const d = addDays(today, k); if (wds.includes(d.getDay())) return d; } return today; };
+  const weekly = wds => { wds = [...new Set(wds)].sort(); out.recur = wds.length === 1 ? { n: 1, unit: 'week', wd: wds[0] } : { n: 1, unit: 'week', wds }; out.due = ymd(nextOf(wds)); };
+  // "on the 20th of every month", "every 1st", "every 15th of the month"
+  take(/\b(?:(?:on\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\s+of\s+(?:every|each|the)\s+month|(?:every|each)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)(?:\s+of\s+(?:the|every|each)\s+month)?)\b/i, (m, a, b) => {
+    const md = Number(a || b); if (md < 1 || md > 31) return false;
+    out.recur = { n: 1, unit: 'month', md }; let d = new Date(today.getFullYear(), today.getMonth(), Math.min(md, new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()));
+    if (d < today) d = new Date(today.getFullYear(), today.getMonth() + 1, Math.min(md, new Date(today.getFullYear(), today.getMonth() + 2, 0).getDate())); out.due = ymd(d);
   });
+  // "every other Monday" → every 2 weeks on Monday
+  take(new RegExp(`\\b(?:every|each)\\s+other\\s+${WD}\\b`, 'i'), (m, w) => { const wd = wdIndex(w); out.recur = { n: 2, unit: 'week', wd }; out.due = ymd(nextOf([wd])); });
+  // "weekdays" / "on weekends" (plural) mean every week
+  take(/\b(?:on\s+)?weekdays\b/i, () => { if (out.recur) return false; weekly([1, 2, 3, 4, 5]); });
+  take(/\b(?:on\s+)?weekends\b/i, () => { if (out.recur) return false; weekly([0, 6]); });
+  const monthlyWords = /\b(monthly|every month|each month|of (?:the|every|each) month)\b/i.test(s);
+  // "every first Monday (of the month)", "every last Friday", "on the 2nd Tuesday of every month"
+  take(new RegExp(`\\b(?:every|each|on the${monthlyWords ? '|on|the' : ''})${monthlyWords ? '?' : ''}\\s*(first|1st|second|2nd|third|3rd|fourth|4th|last)\\s+${WD}s?(?:\\s+of\\s+(?:the|every|each)\\s+month)?\\b`, 'i'), (m, nth, w) => {
+    const n = { first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, last: -1 }[nth.toLowerCase()], wd = wdIndex(w);
+    out.recur = { n: 1, unit: 'month', nth: n, wd };
+    for (let k = 0; k < 3; k++) { const y = today.getFullYear(), mo = today.getMonth() + k, d = nthWd(y, mo, n, wd); if (d >= today) { out.due = ymd(d); break; } }
+  });
+  // "every weekday", "every weekend"
+  take(/\bevery\s+(weekday|week ?day|work ?day)s?\b/i, () => weekly([1, 2, 3, 4, 5]));
+  take(/\bevery\s+weekends?\b/i, () => weekly([0, 6]));
+  // "every Monday", "every Tuesday and Thursday", "every Mon, Wed & Fri"
+  const WDS = `${WD}s?(?:\\s*(?:,|&|and|\\+)\\s*${WD}s?)*`;
+  take(new RegExp(`\\b(?:every|each)\\s+(${WDS})\\b`, 'i'), (m, list) => weekly(list.split(/\s*(?:,|&|and|\+)\s*/i).map(wdIndex).filter(i => i >= 0)));
+  // "Mon and Thu", "Tue, Thu" (two or more days) also mean every week
+  take(new RegExp(`\\b(?:on\\s+)?(${WD}s?(?:\\s*(?:,|&|and|\\+)\\s*${WD}s?)+)\\b`, 'i'), (m, list) => { if (out.recur) return false; weekly(list.split(/\s*(?:,|&|and|\+)\s*/i).map(wdIndex).filter(i => i >= 0)); });
+  // "Mondays", "on Mondays and Thursdays" (plural weekdays mean every week)
+  take(new RegExp(`\\b(?:on\\s+)?((?:mon|tues|wednes|thurs|fri|satur|sun)days(?:\\s*(?:,|&|and)\\s*(?:mon|tues|wednes|thurs|fri|satur|sun)days)*)\\b`, 'i'), (m, list) => { if (out.recur) return false; weekly(list.split(/\s*(?:,|&|and)\s*/i).map(wdIndex).filter(i => i >= 0)); });
   take(/\b(?:every\s+other\s+week|biweekly|bi-weekly|every 2 weeks|every two weeks|fortnightly)\b/i, () => { out.recur = { n: 2, unit: 'week' }; });
   take(/\bevery\s+(\d+|two|three|four|six)\s+(day|week|month)s?\b/i, (m, n, u) => {
     const num = { two: 2, three: 3, four: 4, six: 6 }[n.toLowerCase()] || Number(n); out.recur = { n: num, unit: u.toLowerCase() };
   });
   take(/\b(?:every\s+(week|month|year|quarter)|(weekly|monthly|yearly|annually|quarterly))\b/i, (m, a, b) => {
     const u = (a || b).toLowerCase();
+    if (out.recur?.unit === 'month' && /month/.test(u)) return;   // v1.51: "monthly … last Friday" / "the 20th of every month" already set
     out.recur = /quarter/.test(u) ? { n: 3, unit: 'month' } : /year|annual/.test(u) ? { n: 12, unit: 'month' } : { n: 1, unit: /month/.test(u) ? 'month' : 'week' };
   });
 
@@ -132,7 +162,7 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
   take(new RegExp(`(?:\\b(?:by|on|due|before|this|next|until|til|till|for)\\s+)?(?:(?:the\\s+)?(next|this|coming)\\s+)?\\b${WD}\\b`, 'i'), (m, _q, w) => {
     if (out.recur && out.due) return false; // "every monday" already handled
     const i = wdIndex(w); let diff = (i - today.getDay() + 7) % 7;
-    if (diff === 0 && !/\bthis\b/i.test(m)) diff = 7;
+    if (diff === 0 && /\bnext\b/i.test(m)) diff = 7;   // v1.51: "friday" said on a Friday is today; "next friday" is a week away
     setDue(addDays(today, diff));
   });
   take(new RegExp(`(?:\\b(?:by|on|due|before|until|for)\\s+)?\\b${MON}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, 'i'), (m, mon, d, y) => {
@@ -154,6 +184,13 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
     setDue(dt);
   });
 
+  // 5b. v1.51: a repeat plus a date — remember the day ("every 2 weeks on Saturday" → Saturdays, "monthly on the 15th" → the 15th)
+  if (out.recur && out.due) {
+    const d = new Date(out.due + 'T00:00:00');
+    if (out.recur.unit === 'week' && out.recur.wd === undefined && !out.recur.wds) out.recur.wd = d.getDay();
+    if (out.recur.unit === 'month' && !out.recur.md && !out.recur.nth) out.recur.md = d.getDate();
+  }
+
   // 6. Times: "at 3p", "3:30 pm", "15:00", "noon", "in the morning"
   take(/\b(?:at|@|by|around|before)?\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m?\.?|p\.?m?\.?)(?=\s|$|[,.!])/i, (m, h, mi, ap) => {
     let hr = Number(h) % 12; if (/^p/i.test(ap)) hr += 12; if (hr > 23 || Number(mi || 0) > 59) return false;
@@ -166,9 +203,14 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
     let hr = Number(h); if (hr < 1 || hr > 12) return false; if (hr <= 7) hr += 12; out.time = `${pad(hr)}:00`;
   });
   take(/\b(?:at\s+)?(noon|midday|midnight)\b/i, (m, w) => { out.time = /mid(night)/i.test(w) ? '23:59' : '12:00'; });
-  take(/\b(?:in the |this )?(morning|afternoon|evening)\b/i, (m, w) => {
-    if (out.daily) return false; out.time ||= { morning: '09:00', afternoon: '15:00', evening: '18:00' }[w.toLowerCase()];
+  take(/\b(?:in the |this |at )?(morning|afternoon|evening|night|after work)\b/i, (m, w) => {
+    if (out.daily) return false; out.time ||= { morning: '09:00', afternoon: '15:00', evening: '18:00', night: '20:00', 'after work': '18:00' }[w.toLowerCase()];   // v1.51: night, after work
   });
+  // v1.51: a weekly repeat whose time already passed today starts at its next day ("every weekday at 9am" typed at 2pm → Monday)
+  if (out.time && out.recur?.unit === 'week' && (out.recur.wds || out.recur.wd !== undefined) && out.due === ymd(today)) {
+    const [h, mi] = out.time.split(':').map(Number), at = new Date(today); at.setHours(h, mi);
+    if (at <= now) { const wds = out.recur.wds || [out.recur.wd]; for (let k = 1; k <= 7; k++) { const d = addDays(today, k); if (wds.includes(d.getDay())) { out.due = ymd(d); break; } } }
+  }
   if (out.time && !out.due) {
     const [h, mi] = out.time.split(':').map(Number);
     const at = new Date(today); at.setHours(h, mi);
@@ -180,6 +222,7 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
   if (HOME_PLACE.test(s)) out.atHome = true;
 
   // 7. Store
+  let storeText = '';
   const fuzzy = x => esc(x).replace(/'/g, "'?").replace(/([^'])s$/i, "$1'?s");
   const storePats = [...stores.filter(x => !STORES.some(([, n]) => n === x)).map(x => [fuzzy(x), x]), ...STORES];
   for (const [pat, name] of storePats) {
@@ -188,7 +231,7 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
     // a bare brand after a household verb ("assemble IKEA dresser") isn't a shopping trip
     const prep = /^\s*(?:at|from|on|via|to|in|through|@)/i.test(hit[0]);
     if (!prep && RULES.find(r => r.cat === 'household').start.test(s.trim())) break;
-    out.store = name; s = s.replace(re, ' '); break;
+    out.store = name; storeText = hit[0].replace(/^\s*(?:at|from|on|via|to|in|through|@)\s+(?:the\s+)?/i, '').trim(); s = s.replace(re, ' '); break;
   }
 
   // 8. Refund / return
@@ -240,6 +283,7 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
   }
   t = t.replace(/\s+/g, ' ').replace(/^[\s,;:.\-–—]+/, '').trim();
   for (let i = 0; i < 3; i++) t = t.replace(/\s*\b(by|on|at|from|for|due|before|until|til|till|in|the|to|and|this|next|every)\s*$/i, '').replace(/^\s*(to|and)\s+/i, '').replace(/[\s,;:.-]+$/, '').trim();
+  if (!t && storeText) t = storeText;   // v1.51: "grocery run saturday" keeps a name
   out.title = t ? cap(t) : '';
   out.changed = out.title !== String(input || '').trim();
   return out;

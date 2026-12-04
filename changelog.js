@@ -4,6 +4,29 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.51.0',
+    date: '2026-12-04',
+    released: '2026-12-04T14:18:12-08:00',
+    highlights: [
+      '"Every Monday" now starts on the coming Monday and repeats',
+      'Repeats on several days, like "every Tuesday and Thursday"',
+      'Categories: an (i) for each one, and a Reorder button',
+    ],
+    changes: [
+      'Typing "every Monday", "Mondays" or "every other Monday" sets the first date to the coming Monday (today if it is Monday)',
+      'New: "every Tuesday and Thursday", "Mon and Thu", "every weekday", "weekends". Checking one off moves it to the next of its days',
+      'Monthly: "the 20th of every month", "every 1st", "every first Monday", "every last Friday"',
+      '"night" means 8 pm and "after work" 6 pm. A repeating time that already passed today starts next time',
+      'A day name that is today ("Friday 5pm" on a Friday) means today',
+      'Settings → Categories: each category has an (i) that opens it. Tap Reorder to drag them into a new order',
+    ],
+    shots: [
+      { src: 'whatsnew/1.51.0-repeat.jpg', caption: 'Every Monday' },
+      { src: 'whatsnew/1.51.0-categories.jpg', caption: 'Categories' },
+      { src: 'whatsnew/1.51.0-reorder.jpg', caption: 'Reorder' },
+    ],
+  },
+  {
     version: '1.50.0',
     date: '2026-12-04',
     released: '2026-12-04T13:58:15-08:00',

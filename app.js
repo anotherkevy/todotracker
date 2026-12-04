@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.50.0';
+const APP_VERSION = '1.51.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -243,6 +243,7 @@ const onMonthDay = (y, m, md) => ymd(new Date(y, m, Math.min(md, dim(y, m))));
 // the first date on or after s that fits the repeat's day
 function alignRecur(s, r) {
   if (!r) return s;
+  if (r.unit === 'week' && r.wds?.length) { for (let k = 0; k < 7; k++) { const d = addDays(s, k); if (r.wds.includes(parseD(d).getDay())) return d; } }   // v1.51: several weekdays
   if (r.unit === 'week' && r.wd !== undefined) return addDays(s, (r.wd - parseD(s).getDay() + 7) % 7);
   if (r.unit === 'month' && (r.md || r.nth)) {
     const d = parseD(s); let y = d.getFullYear(), m = d.getMonth();
@@ -255,6 +256,7 @@ function addRecur(s, r) {
     if (r.md || r.nth) { const d = parseD(s), t = new Date(d.getFullYear(), d.getMonth() + r.n, 1); return r.md ? onMonthDay(t.getFullYear(), t.getMonth(), r.md) : nthWeekday(t.getFullYear(), t.getMonth(), r.nth, r.wd); }
     return addMonths(s, r.n);
   }
+  if (r.unit === 'week' && r.wds?.length) return alignRecur(addDays(s, 1), r);   // v1.51: the next of its weekdays
   const nx = addDays(s, r.unit === 'week' ? r.n * 7 : r.n);
   return r.unit === 'week' && r.wd !== undefined ? alignRecur(nx, r) : nx;
 }
@@ -265,17 +267,19 @@ function recurFromCode(c) {
   const r = { n, unit: u === 'm' ? 'month' : u === 'w' ? 'week' : 'day' };
   let m;
   if (day && (m = /^w(\d)$/.exec(day))) r.wd = +m[1];
+  else if (day && (m = /^k(\d+)$/.exec(day))) r.wds = [...m[1]].map(Number);   // v1.51: several weekdays, e.g. @k24
   else if (day && (m = /^d(\d+)$/.exec(day))) r.md = +m[1];
   else if (day && (m = /^n(-?\d)w(\d)$/.exec(day))) { r.nth = +m[1]; r.wd = +m[2]; }
   return r;
 }
-const recurToCode = r => !r ? '' : `${r.n}${r.unit[0]}` + (r.unit === 'week' && r.wd !== undefined ? `@w${r.wd}` : r.unit === 'month' && r.md ? `@d${r.md}` : r.unit === 'month' && r.nth ? `@n${r.nth}w${r.wd}` : '');
+const recurToCode = r => !r ? '' : `${r.n}${r.unit[0]}` + (r.unit === 'week' && r.wds?.length ? `@k${r.wds.join('')}` : r.unit === 'week' && r.wd !== undefined ? `@w${r.wd}` : r.unit === 'month' && r.md ? `@d${r.md}` : r.unit === 'month' && r.nth ? `@n${r.nth}w${r.wd}` : '');
 function recurLabel(r) {
   const { n, unit } = r;
   let base = unit === 'month' && n % 12 === 0 ? (n === 12 ? 'every year' : `every ${n / 12} years`)
     : n === 1 ? `every ${unit}` : `every ${n} ${unit}s`;
   if (unit === 'day' && n === 1) base = 'every day';
-  if (unit === 'week' && r.wd !== undefined) base += ` on ${WD_NAMES[r.wd]}`;
+  if (unit === 'week' && r.wds?.length) { const w = r.wds; base = w.join('') === '12345' ? 'every weekday' : w.join('') === '06' ? 'every weekend' : `every ${w.map(d => WD_NAMES[d]).join(w.length === 2 ? ' and ' : ', ').replace(/, ([^,]*)$/, ' and $1')}`; }   // v1.51
+  else if (unit === 'week' && r.wd !== undefined) base += ` on ${WD_NAMES[r.wd]}`;
   else if (unit === 'month' && r.md) base += ` on the ${ordinal(r.md)}`;
   else if (unit === 'month' && r.nth) base += ` on the ${NTH_NAMES[r.nth]} ${WD_NAMES[r.wd]}`;
   return base;
@@ -338,7 +342,7 @@ function complete(id) {
       const late = []; for (let d = addDays(n.due, 1); d < today() && late.length < 90; d = addDays(d, 1)) late.push(d);
       n.missed = [...(n.missed || []), ...late].slice(-180);
     }
-    const fixedDay = n.recur.wd !== undefined || n.recur.md || n.recur.nth;   // v1.30.8: set repeat day → keep the cadence from the due date
+    const fixedDay = n.recur.wd !== undefined || n.recur.md || n.recur.nth || n.recur.wds?.length;   // v1.30.8: set repeat day → keep the cadence from the due date (v1.51: several weekdays too)
     const anchor = (n.cat === 'finance' || fixedDay) && n.due ? n.due : today();
     let nx = addRecur(anchor, n.recur);
     while (nx <= today()) nx = addRecur(nx, n.recur);
@@ -636,6 +640,7 @@ function render() {
     mb.innerHTML = back ? BACK_IC : mb.dataset.orig; mb.classList.toggle('ph-round', !!back);
     mb.setAttribute('aria-label', back ? back.textContent.replace('‹', '').trim() ? `Back to ${back.textContent.replace('‹', '').trim()}` : 'Back' : 'Open categories'); }
   if (ui.tab !== 'pinned') ui.reorderMode = false;
+  if (ui.tab !== 'categories') ui.catReorder = false;
   v.classList.toggle('fav-edit', ui.tab === 'pinned' && !!ui.reorderMode);   // v1.47   // v1.46: list pages swap the title bar for the floating bar
   // Page-transition slide: forward (into a page) slides left, back slides right.
   if (ui.nav) { v.classList.remove('view-fwd', 'view-back'); void v.offsetWidth; v.classList.add(ui.nav === 'back' ? 'view-back' : 'view-fwd'); ui.nav = null; }
@@ -928,21 +933,25 @@ function saveCatPrefs(patch, opts) { upsertItem({ ...prefs(), catPrefs: { ...cat
 const sharedListsOfCat = k => sharedLists.filter(l => listKind(l) === k);
 function catSetRow(k, c, on, group) {
   const tasks = items.filter(i => i.cat === k && isOpen(i) && !i.deleted).length;
-  const sub = !on && tasks ? `${tasks} task${tasks === 1 ? '' : 's'} hidden` : c.custom ? 'Your category · tap to edit' : c.renamed ? `Was ${BUILTIN_CATS[k].label}` : '';
+  const sub = !on && tasks ? `${tasks} task${tasks === 1 ? '' : 's'} hidden` : c.custom ? 'Your category' : c.renamed ? `Was ${BUILTIN_CATS[k].label}` : '';
+  const ro = !!ui.catReorder;   // v1.51: handles only after tapping Reorder; otherwise the switch and an (i) that opens the category
   return `<div class="swipe reorder-item" data-id="${k}"><div class="cat-row ${on ? '' : 'off'}">
-    <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
-    <button class="cat-row-main" data-act="editcat" data-cat="${k}"><span class="cat-e" style="background:color-mix(in srgb, ${ringColor(k)} 18%, transparent)">${c.ic || icHTML(c.icon)}</span><span class="cat-n">${esc(c.label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>
-    <button class="rg-tog ${on ? 'on' : ''}" data-act="togglecat" data-cat="${k}" aria-label="${on ? 'Hide' : 'Show'} ${esc(c.label)}"></button></div></div>`;
+    <button class="cat-row-main" ${ro ? 'disabled' : `data-act="editcat" data-cat="${k}"`}><span class="cat-e" style="background:color-mix(in srgb, ${ringColor(k)} 18%, transparent)">${c.ic || icHTML(c.icon)}</span><span class="cat-n">${esc(c.label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>
+    ${ro ? `<span class="drag-handle" aria-label="Drag to reorder ${esc(c.label)}" role="button"><svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`
+      : `<button class="rg-tog ${on ? 'on' : ''}" data-act="togglecat" data-cat="${k}" aria-label="${on ? 'Hide' : 'Show'} ${esc(c.label)}"></button>
+    <button class="cat-info" data-act="editcat" data-cat="${k}" aria-label="About ${esc(c.label)}">${INFO_IC}</button>`}</div></div>`;
 }
+const INFO_IC = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".6" fill="currentColor"/></svg>';
 function viewCategories() {
   const hid = hiddenCats(), all = allMyCats().filter(([k]) => k !== 'shared');   // v1.49: Shared isn't a setting — it shows up on its own
   const shown = all.filter(([k]) => !hid.has(k)), hidden = all.filter(([k]) => hid.has(k));
   let h = `<button class="link back" data-tab="settings">‹ Settings</button>
-    <div class="sec-h"><span>Shown</span></div><div class="list reorder-list reorder-on" data-reorder="cats" data-group="shown">${shown.map(([k, c]) => catSetRow(k, c, true)).join('')}</div>`;
+    <div class="sec-h"><span>Shown</span><button class="link ${ui.catReorder ? 'strong' : ''}" data-act="catreorder">${ui.catReorder ? 'Done' : 'Reorder'}</button></div><div class="list reorder-list ${ui.catReorder ? 'reorder-on cat-ro' : ''}" data-reorder="cats" data-group="shown">${shown.map(([k, c]) => catSetRow(k, c, true)).join('')}</div>`;
   h += `<div class="sec-h"><span>Hidden</span></div>`;
-  h += hidden.length ? `<div class="list reorder-list reorder-on" data-reorder="cats" data-group="hidden">${hidden.map(([k, c]) => catSetRow(k, c, false)).join('')}</div>` : `<p class="empty small-empty">Nothing hidden.</p>`;
+  h += hidden.length ? `<div class="list reorder-list ${ui.catReorder ? 'reorder-on cat-ro' : ''}" data-reorder="cats" data-group="hidden">${hidden.map(([k, c]) => catSetRow(k, c, false)).join('')}</div>` : `<p class="empty small-empty">Nothing hidden.</p>`;
+  if (ui.catReorder) return h;
   h += `<button class="card setrow add-cat" data-act="addcat"><span>＋ Add a category</span></button>
-    <p class="muted small">Hiding a category hides its tasks, lists and ring everywhere; turn it back on and they return. Hiding also leaves any lists in it that others share with you. Built-in categories can't be renamed.</p>`;
+    <p class="muted small">Hiding a category hides its tasks, lists and ring everywhere; turn it back on and they return. Hiding also leaves any lists in it that others share with you.</p>`;
   return h;
 }
 function toggleCategory(k) {
@@ -3430,6 +3439,7 @@ document.addEventListener('click', async e => {
   else if (act === 'listmenu') openListMenu(a, a.dataset.id);
   else if (act === 'list-addcat') { const l = listById(a.dataset.id); closeSheet(); addSharedCat(l); ui.tab = listKind(l); ui.openList = l.id; meta.tab = ui.tab; persist(); render(); toast(`Added ${srcCat(l).label}`); }   // v1.49
   else if (act === 'list-move') openMoveList(a.dataset.id);   // v1.50
+  else if (act === 'catreorder') { ui.catReorder = !ui.catReorder; render(); }   // v1.51
   else if (act === 'list-reset') { closeSheet(); resetList(a.dataset.id); }
   else if (act === 'list-clear') { closeSheet(); clearList(a.dataset.id); }
   else if (act === 'done-back') { ui.nav = 'back'; ui.donePage = null; render(); window.scrollTo(0, 0); }

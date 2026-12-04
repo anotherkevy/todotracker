@@ -1253,3 +1253,11 @@ div.nf-row { cursor: pointer; }
 /* Move list */
 .mv-note { margin: -4px 4px 0; }
 #moveForm .opt-row .chev { margin-left: auto; color: var(--muted); font-size: 20px; }
+
+/* ── v1.51 ───────────────────────────────────────────────────────────────── */
+/* Settings → Categories: switch + (i) normally; Reorder shows handles on the right instead */
+.cat-row { padding: 8px 10px 8px 14px; }
+.cat-info { flex: none; border: 0; background: none; color: var(--accent); padding: 4px; margin-left: 2px; display: grid; place-items: center; border-radius: 50%; }
+.cat-info:active { background: var(--accent-soft); }
+.cat-ro .drag-handle { width: 44px; margin-right: -6px; }
+.cat-ro .cat-row-main:disabled { cursor: default; }
