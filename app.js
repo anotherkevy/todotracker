@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.45.0';
+const APP_VERSION = '1.46.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -617,6 +617,7 @@ function render() {
   else if (ui.tab === 'notifications') { $('#title').textContent = 'Notifications'; v.innerHTML = viewNotifications(); }
   else if (ui.tab === 'search') { $('#title').textContent = 'Search'; v.innerHTML = viewSearch(); wireSearch(); }
   else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = inviteBanner() + banner + viewCat(ui.tab); }
+  document.body.classList.toggle('in-list', !!v.querySelector('.lv-bar'));   // v1.46: list pages swap the title bar for the floating bar
   // Page-transition slide: forward (into a page) slides left, back slides right.
   if (ui.nav) { v.classList.remove('view-fwd', 'view-back'); void v.offsetWidth; v.classList.add(ui.nav === 'back' ? 'view-back' : 'view-fwd'); ui.nav = null; }
 }
@@ -1320,9 +1321,8 @@ function viewLeftCopy(c) {
   const sn = c.snapshot || [], d = sn.filter(x => x.done).length, home = CATS[c.kind] ? c.kind : 'general';
   const it = x => `<div class="swipe ro"><div class="item ${x.done ? 'checked' : ''}"><span class="ro-dot"></span><div class="body"><div class="t">${esc(x.title)}</div>${x.byName ? `<div class="m"><span class="by">by ${esc(x.byName)}</span></div>` : ''}</div></div></div>`;
   const open = sn.filter(x => !x.done), closed = sn.filter(x => x.done);
-  return `<button class="link back" data-act="backlist">‹ ${ui.archPage === home ? 'Archived' : esc(CATS[home]?.label || '')}</button>
-    <div class="ld-top"><span class="ld-ring grey">${listRing(d, sn.length, 40)}</span><div class="ld-t"><h2>${esc(c.name)}</h2><div class="ld-sub">${copyFaces(c)}<span>Shared by ${esc(c.ownerName || 'someone')}${sn.length ? ` · ${d} of ${sn.length}` : ''}</span></div></div>
-      <div class="ld-acts"><button class="icon-btn" data-act="leftmenu" data-id="${c.id}" aria-label="More">⋯</button></div></div>
+  return listBar(home, `<button class="lv-b" data-act="leftmenu" data-id="${c.id}" aria-label="More">${MORE_IC}</button>`) + `
+    <div class="ld-top"><span class="ld-ring grey">${listRing(d, sn.length, 40)}</span><div class="ld-t"><h2>${esc(c.name)}</h2><div class="ld-sub">${copyFaces(c)}<span>Shared by ${esc(c.ownerName || 'someone')}${sn.length ? ` · ${d} of ${sn.length}` : ''}</span></div></div></div>
     <div class="left-banner">You left this list ${esc(whenLabel(c.leftAt))}.<small>It's a copy now: ${esc(c.ownerName || 'their')}${c.ownerName ? '’s' : ''} changes won't show here and you can't check items off. Ask to rejoin from ⋯.</small></div>
     ${open.length ? `<div class="list">${open.map(it).join('')}</div>` : ''}${closed.length ? `<div class="store-h">Checked off · ${closed.length}</div><div class="list">${closed.map(it).join('')}</div>` : ''}${sn.length ? '' : '<p class="empty small-empty">This list was empty.</p>'}`;
 }
@@ -1352,16 +1352,24 @@ function listCard(l, { pinned = false } = {}) {
     ${pinned && CATS[home] ? `<div class="lc-stores">${esc(CATS[home].label)}</div>` : ''}${stores ? `<div class="lc-stores">${esc(stores)}</div>` : ''}${who}
     <div class="bar ${pct >= 100 && total ? 'done' : ''}"><i style="width:${pct}%"></i></div></div>`;
 }
+// v1.46: list pages get a floating bar instead of the app's title bar — a round ‹ back on the left and a pill
+// with the list's actions on the right (like Gmail's message view); it stays at the top while scrolling.
+const BACK_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
+const MORE_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.5" cy="12" r="1.9"/></svg>';
+function listBar(home, acts) {
+  const back = ui.archPage === home ? 'Archived' : ui.listsPage === home ? 'Lists' : CATS[home]?.label || '';
+  return `<div class="lv-bar"><button class="lv-back" data-act="backlist" aria-label="Back to ${esc(back)}">${BACK_IC}</button><div class="lv-pill">${acts}</div></div>`;
+}
 function listDetailView(l) {
   // v1.40: ring + sharing next to the title; ⋯ opens List settings (name, stores, people); no bar or share link at the bottom
   const { its, done, total } = listProgress(l), kind = listKind(l), home = listHome(l) || 'general', by = listCreator(l);
   const fav = (prefs().pinnedListIds || []).includes(l.id), tack = listTacks().includes(l.id), stores = '';   // v1.41: no store chips (default lists replace them)
-  let h = `<button class="link back" data-act="backlist">‹ ${ui.archPage === home ? 'Archived' : ui.listsPage === home ? 'Lists' : esc(CATS[home].label)}</button>
-    <div class="ld-top"><span class="ld-ring">${listRing(done, total, 40)}</span><div class="ld-t"><h2>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</h2>${l.dflt ? '<div class="ld-sub"><span>Default list</span></div>' : ''}
-      ${l.shared ? `<div class="ld-sub">${listFaces(l)}${by ? `<span>Created by ${esc(by)}</span>` : ''}</div>` : ''}${stores ? `<div class="ld-sub">${esc(stores)}</div>` : ''}</div>
-      <div class="ld-acts"><button class="icon-btn tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin from the top' : 'Pin to the top'}">${TACK_IC(tack)}</button><button class="icon-btn star-btn ld-star ${fav ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${fav ? 'Remove from Favorites' : 'Add to Favorites'}">${fav ? '★' : '☆'}</button>${l.dflt ? `<button class="icon-btn" data-act="listmenu" data-id="${l.id}" aria-label="More">⋯</button>` : `<button class="icon-btn" data-act="editlist" data-id="${l.id}" aria-label="List settings">⋯</button>`}</div></div>
-    <div class="sec-h"><span>Items${total ? ` · ${done} of ${total} done` : ''}</span><button class="link" data-act="addtolist" data-id="${l.id}">+ Add items</button></div>`;
-  if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap “Add items”.</p>`;
+  const acts = `<button class="lv-b tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin from the top' : 'Pin to the top'}">${TACK_IC(tack)}</button><button class="lv-b star-btn ${fav ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${fav ? 'Remove from Favorites' : 'Add to Favorites'}">${fav ? '★' : '☆'}</button>`
+    + (l.dflt ? `<button class="lv-b" data-act="listmenu" data-id="${l.id}" aria-label="More">${MORE_IC}</button>` : `<button class="lv-b" data-act="editlist" data-id="${l.id}" aria-label="List settings">${MORE_IC}</button>`);
+  let h = listBar(home, acts) + `<div class="ld-top"><span class="ld-ring">${listRing(done, total, 40)}</span><div class="ld-t"><h2>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</h2>
+      ${l.shared ? `<div class="ld-sub">${listFaces(l)}${by ? `<span>Created by ${esc(by)}</span>` : ''}</div>` : ''}</div></div>
+    <div class="sec-h"><span>Items${total ? ` · ${done} of ${total} done` : ''}</span></div>`;   // v1.46: no "+ Add items" — the + adds to this list
+  if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap + to add one.</p>`;
   const open = its.filter(isOpen), closed = its.filter(i => !isOpen(i));
   if (open.length) h += `<div class="list">${open.sort(cmp).map(i => row(i, { inList: l.id })).join('')}</div>`;   // v1.41: no store groups
   if (closed.length) h += `<div class="store-h">Checked off · ${closed.length}</div><div class="list">${closed.map(i => row(i, { inList: l.id })).join('')}</div>`;
@@ -1791,7 +1799,7 @@ function assignBlock(it) {
     <div class="as-av">${order.map(m => { const a = lookOf(m.user_id), on = it.assignee === m.user_id, nm = m.user_id === user?.id ? 'Me' : memberFirstName(m);
       return `<button type="button" class="avatar-pick ${on ? 'on' : ''}" data-assign="${m.user_id}" aria-pressed="${on}" aria-label="Assign to ${esc(nm)}"><span class="av-big" style="background:${a.bg}">${avInner(a)}</span><span class="av-name">${esc(nm)}</span></button>`; }).join('')}</div></div>`;
 }
-function openSheet(it, isNew) {
+function openSheet(it, isNew, opts = {}) {
   const s = $('#sheet');
   // v1.40: the list this task is in (a shared list, or the first private list holding it); new tasks start in none
   const dlOf = st => { const k = SHOP_LISTS.find(x => x[1] === st); return k ? 'dl-' + k[0] : ''; };   // v1.41: a default shopping list's id
@@ -1860,7 +1868,7 @@ function openSheet(it, isNew) {
    <div class="sub-view" data-view="list">
     <div class="panel-h"><button type="button" class="link" data-back>‹ Back</button><b>List</b><span class="ph-sp"></span></div>
     <p class="muted small tl-hint">Add your item to a list to organize or share your tasks.</p>
-    <input type="hidden" name="listId" value="${esc(listChoice0)}">
+    <input type="hidden" name="listId" value="${esc(opts.list || listChoice0)}">
     <div class="opt-list tl-list"></div>
     <div class="tl-new hidden"><input name="newlist" placeholder="List name" autocomplete="off" enterkeyhint="done"><button type="button" class="primary" data-newlist-go>Create</button></div>
    </div>
@@ -2000,7 +2008,7 @@ function openSheet(it, isNew) {
 
   // ── Smart entry: read list, store, refund, dates, times, priority… from the name (new items only).
   // Anything you change by hand is left alone; everything else follows what you type.
-  const touched = new Set();
+  const touched = new Set(opts.list ? ['list', 'cat'] : []);   // v1.46: opened from a list page → that list (and its category) stay picked
   const FIELDS = ['cat', 'refund', 'priority', 'due', 'time', 'recur', 'amount', 'assignee'];
   FIELDS.forEach(k => f.querySelectorAll(`[name=${k}]`).forEach(el => el.addEventListener('change', () => touched.add(k))));
   f.querySelectorAll('input[name=ctx]').forEach(el => el.addEventListener('change', () => touched.add('ctx')));
@@ -3294,7 +3302,7 @@ document.addEventListener('click', async e => {
   else if (act === 'remind-test') testReminder();
   else if (act === 'remind-hour') toggleReminderHour(Number(a.dataset.v));
   else if (act === 'new') {
-    if (!a.dataset.cat && listKinds().includes(ui.tab) && ui.openList && listById(ui.openList)) { openAddToListSheet(listById(ui.openList)); return; }
+    if (!a.dataset.cat && listKinds().includes(ui.tab) && ui.openList && listById(ui.openList)) { const l = listById(ui.openList), k = listKind(l); ui.drawer = false; openSheet(newItem(CATS[k] ? k : ui.tab, '', l.dflt ? { store: l.name } : {}), true, { list: l.id }); return; }   // v1.46
     const cat = a.dataset.cat || (CATS[ui.tab] ? ui.tab : 'general'); // from Now/Pinned/Activity, unmatched tasks land in General
     ui.drawer = false; render();
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);

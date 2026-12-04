@@ -4,6 +4,25 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.46.0',
+    date: '2026-12-03',
+    released: '2026-12-03T20:05:06-08:00',
+    highlights: [
+      'Lists have a floating bar with ‹ back that stays at the top as you scroll',
+      'On a list, + adds the new task straight to that list',
+    ],
+    changes: [
+      'Inside a list, a round ‹ on the left takes you back, and a pill on the right holds 📌, ★ and ⋯. Both stay at the top while you scroll',
+      'The + button on a list page opens the add sheet with that list already picked. "+ Add items" is gone',
+      'The completion pop-up shows at most 2 lines of a long task name',
+    ],
+    shots: [
+      { src: 'whatsnew/1.46.0-list.jpg', caption: 'Floating bar' },
+      { src: 'whatsnew/1.46.0-add.jpg', caption: '+ adds to the list' },
+      { src: 'whatsnew/1.46.0-done.jpg', caption: 'Shorter pop-up' },
+    ],
+  },
+  {
     version: '1.45.0',
     date: '2026-12-03',
     released: '2026-12-03T19:35:04-08:00',

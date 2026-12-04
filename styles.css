@@ -1168,3 +1168,28 @@ div.nf-row { cursor: pointer; }
 @media (max-width: 430px) { .top:has(#catMore:not(.hidden)) .search-btn { width: 34px; margin-right: 0; } .top:has(#catMore:not(.hidden)) .bell-btn:not(.search-btn) { width: 34px; } }
 @media (max-width: 430px) { .top:has(#catMore:not(.hidden)) { gap: 5px; } .top:has(#catMore:not(.hidden)) #listPin { width: 34px; height: 34px; } .top:has(#catMore:not(.hidden)) .top-right { gap: 0; } }
 @media (max-width: 430px) { .on-home .search-btn { display: none; } }   /* keeps "Good afternoon, Kevin" on one line; Search is in the side panel */
+
+/* ── v1.46 ───────────────────────────────────────────────────────────────── */
+/* list pages: the title bar goes away; a floating bar (round ‹ back, pill of actions) stays at the top */
+.in-list .top { display: none; }
+.in-list main { padding-top: 0; }
+.lv-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: calc(env(safe-area-inset-top) + 10px) 0 10px; margin: 0 -4px 2px; pointer-events: none; }
+.lv-bar > * { pointer-events: auto; }
+.lv-back, .lv-pill { background: color-mix(in srgb, var(--card) 82%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+  border: .5px solid color-mix(in srgb, var(--text) 14%, transparent); box-shadow: 0 2px 10px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.06); }
+.lv-back { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: var(--text); padding: 0; }
+.lv-back svg { margin-left: -2px; }
+.lv-pill { display: flex; align-items: center; gap: 2px; height: 48px; border-radius: 999px; padding: 0 6px; }
+.lv-b { width: 42px; height: 40px; border: 0; background: none; border-radius: 999px; display: grid; place-items: center; color: var(--text); font-size: 21px; line-height: 1; padding: 0; }
+.lv-b:active, .lv-back:active { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.lv-b.star-btn { color: var(--muted); } .lv-b.star-btn.on { color: #ffcc00; }
+.lv-b.tack-btn { color: var(--muted); opacity: 1; } .lv-b.tack-btn.on { color: var(--accent); }
+.lv-eyebrow { display: flex; align-items: center; gap: 6px; margin: 6px 2px 4px; font-size: 12.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.lv-eyebrow .lic { width: 15px; height: 15px; vertical-align: 0; }
+.lv-eyebrow i { font-style: normal; opacity: .6; }
+.in-list .ld-top { margin-top: 2px; }
+@media (min-width: 900px) { .in-list main { padding-top: 12px; } .lv-bar { padding-top: 12px; } }
+.in-list .ld-top { margin-top: 6px; }
+/* completion pop-up: long task names stop at 2 lines */
+.cel-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
