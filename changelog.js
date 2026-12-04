@@ -4,6 +4,30 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.45.0',
+    date: '2026-12-03',
+    released: '2026-12-03T19:35:04-08:00',
+    highlights: [
+      'Search for any task or list',
+      'Shopping suggests things you\'ve bought before',
+      'Lists can be reset for reuse or cleared, and completed tasks moved into the ⋯ menu',
+    ],
+    changes: [
+      'Search: tap 🔍 next to the bell, or Search at the top of the side menu. It looks through task names, notes, stores and list names in every category',
+      'Adding a shopping item: type a few letters and pick from things you\'ve bought before, like "Milk · Groceries". It goes on the usual list',
+      'Lists: Reset (uncheck all) makes a checklist ready to use again. Points you already earned stay',
+      'Lists: Clear list moves every item to Completed tasks. Only items you checked off count for points',
+      'A category\'s completed tasks are now under ⋯ → Completed tasks, grouped Today, This week and Earlier',
+      'Quantities are no longer tracked. "2 milk" is saved as you type it',
+    ],
+    shots: [
+      { src: 'whatsnew/1.45.0-search.jpg', caption: 'Search' },
+      { src: 'whatsnew/1.45.0-suggestions.jpg', caption: 'Suggestions' },
+      { src: 'whatsnew/1.45.0-completed.jpg', caption: 'Completed tasks' },
+      { src: 'whatsnew/1.45.0-reset.jpg', caption: 'Reset a list' },
+    ],
+  },
+  {
     version: '1.44.0',
     date: '2026-12-03',
     released: '2026-12-03T18:49:52-08:00',

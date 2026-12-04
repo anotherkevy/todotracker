@@ -233,9 +233,7 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
   if (out.cat === 'shopping') {
     t = t.replace(/\b(online|on amazon)\b/i, ' ');
     t = t.replace(/^\s*(buy|purchase|order|restock|re-?order|grab|get|pick up|we need|need to buy|need more|need|we'?re out of|out of|running low on|low on|stock up on)\s+(some\s+|more\s+|a\s+|an\s+)?/i, ' ');
-    const q = t.match(/^\s*(\d+)\s*(?:x\s+)?(?!\s*(?:am|pm|st|nd|rd|th))/i) || t.match(/\s(?:x\s?(\d+)|(\d+)\s?x)\s*$/i);
-    if (q) { out.qty = q[1] || q[2]; t = t.replace(q[0], ' '); }
-    else { const dz = t.match(/^\s*(a dozen|dozen|a couple(?: of)?|a few|a pack of|a box of|a bag of)\s+/i); if (dz) { out.qty = dz[1].replace(/^a /i, ''); t = t.replace(dz[0], ' '); } }
+    // v1.45: quantities aren't tracked any more — "2 milk" stays as typed
   }
   t = t.replace(/\s+/g, ' ').replace(/^[\s,;:.\-–—]+/, '').trim();
   for (let i = 0; i < 3; i++) t = t.replace(/\s*\b(by|on|at|from|for|due|before|until|til|till|in|the|to|and|this|next|every)\s*$/i, '').replace(/^\s*(to|and)\s+/i, '').replace(/[\s,;:.-]+$/, '').trim();

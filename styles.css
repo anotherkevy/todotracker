@@ -1149,3 +1149,22 @@ div.nf-row { cursor: pointer; }
 .item.p-high .check { border-color: var(--pf-high); } .item.p-medium .check { border-color: var(--pf-medium); } .item.p-low .check { border-color: var(--pf-low); }
 .item.checked[class*=p-] { box-shadow: none; }
 .vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ── v1.45 ───────────────────────────────────────────────────────────────── */
+/* shopping suggestions under the item field */
+.sugg { display: flex; gap: 8px; overflow-x: auto; margin: -4px 0 0; padding: 2px 0; scrollbar-width: none; }
+.sugg::-webkit-scrollbar { display: none; }
+.sugg-b { flex: none; display: inline-flex; align-items: baseline; gap: 5px; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: var(--card); color: var(--text); border-radius: 999px; padding: 7px 12px; font-size: 14.5px; }
+.sugg-b b { font-weight: 600; } .sugg-b span { color: var(--muted); } .sugg-b .q { color: var(--accent); font-weight: 600; }
+.sugg-b i { font-style: normal; font-size: 12px; color: var(--muted); }
+.sugg-b.on-list { border-style: dashed; }
+/* Search */
+.search-btn { margin-right: 2px; }
+.search-btn.on { color: var(--accent); }
+.search-box { display: flex; align-items: center; gap: 8px; background: color-mix(in srgb, var(--text) 7%, var(--bg)); border-radius: 12px; padding: 0 12px; margin: 4px 0 8px; color: var(--muted); }
+.search-box input { flex: 1; min-width: 0; border: 0; background: none; padding: 11px 0; font-size: 16px; outline: none; color: var(--text); -webkit-appearance: none; }
+#drawerNav .nav-search { background: color-mix(in srgb, var(--text) 6%, var(--bg)); color: var(--muted); margin-bottom: 8px; }
+#drawerNav .nav-search.on { background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 430px) { .top:has(#catMore:not(.hidden)) .search-btn { width: 34px; margin-right: 0; } .top:has(#catMore:not(.hidden)) .bell-btn:not(.search-btn) { width: 34px; } }
+@media (max-width: 430px) { .top:has(#catMore:not(.hidden)) { gap: 5px; } .top:has(#catMore:not(.hidden)) #listPin { width: 34px; height: 34px; } .top:has(#catMore:not(.hidden)) .top-right { gap: 0; } }
+@media (max-width: 430px) { .on-home .search-btn { display: none; } }   /* keeps "Good afternoon, Kevin" on one line; Search is in the side panel */
