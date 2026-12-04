@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.48.0';
+const APP_VERSION = '1.49.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -31,6 +31,8 @@ const BUILTIN_CATS = {
   gym:       { label: 'Gym',       icon: 'i:gym', ctx: ['gym'], add: 'Add a workout or class…' },
   finance:   { label: 'Finance',   icon: 'i:finance', ctx: ['laptop'], add: 'Add a bill or money task…' },
   desk:      { label: 'Desk',      icon: 'i:desk', ctx: ['laptop'], add: 'Add a desk / laptop task…' },
+  travel:    { label: 'Travel',    icon: 'i:plane', ctx: ['laptop', 'out'], add: 'Add a trip task…' },   // v1.49
+  shared:    { label: 'Shared',    icon: 'i:shared', ctx: [], add: '', sharedOnly: true },   // v1.49: shared lists from categories you don't have; no loose tasks
 };
 // v1.27.4: the live category set. Built-ins can be hidden and reordered (not renamed); people can add
 // their own (id 'c_…', emoji, name, ring color, weekly goal, places). Hidden / deleted categories are
@@ -59,6 +61,7 @@ const ICONS = {
   baby: '<path d="M10 3h4v3h-4z"/><path d="M9 6h6l1 3v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V9z"/><path d="M8 12h8M8 16h8"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/>',
   cook: '<path d="M4 10h16v3a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6z"/><path d="M2 10h20M9 6c0-1 1-1 1-2M14 6c0-1 1-1 1-2"/>',
+  shared: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.3c1.7.7 2.8 2.4 3.2 4.7"/>',   // v1.49: two people
   plane: '<path d="M10.5 13 3 10.5l1.5-1.5 7.5 1L16 6c1-1 3-1.5 3.5-1s0 2.5-1 3.5L14.5 12l1 7.5L14 21l-2.5-7.5L8 17v3l-1.5 1-1-3.5L2 16.5l1-1.5h3z"/>',
   mind: '<circle cx="12" cy="5" r="2"/><path d="M12 8v5M5 12c2.5 0 4.5-1 7-1s4.5 1 7 1M7 20l2-5h6l2 5M5 20h14"/>',
   bath: '<path d="M4 12h16v2a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M6 12V6a2 2 0 0 1 4 0M7 19l-1 2M17 19l1 2"/>',
@@ -121,6 +124,10 @@ function applyCatPrefs() {
   Object.keys(CATS).forEach(k => delete CATS[k]);
   for (const [k, c] of allMyCats()) if (!hid.has(k)) CATS[k] = { ...c, raw: c.icon, icon: icHTML(c.icon), ic: icHTML(c.icon) };   // v1.42: .icon is HTML (line icon or emoji)
   if (!Object.keys(CATS).length) CATS.general = { ...BUILTIN_CATS.general, raw: BUILTIN_CATS.general.icon, icon: icHTML(BUILTIN_CATS.general.icon), ic: icHTML(BUILTIN_CATS.general.icon) };   // never end up with none
+  // v1.49: Travel starts hidden if you already made your own "Travel"; Shared exists only while it holds a list, always last
+  if (CATS.travel && !catPrefsRaw().travelSeen && (catPrefsRaw().custom || []).some(c => /^travel$/i.test((c.label || '').trim()))) delete CATS.travel;
+  const sh = CATS.shared; delete CATS.shared;
+  if (sh && (meta.sharedLists || []).some(l => !CATS[l.kind || 'shopping'])) CATS.shared = sh;
 }
 // v1.42: the start page is "Today" — a sunrise (Household now has the house)
 const HOME_ICON = `<svg class="svg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -619,6 +626,7 @@ function render() {
   else if (ui.tab === 'search') { $('#title').textContent = 'Search'; v.innerHTML = viewSearch(); wireSearch(); }
   else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = inviteBanner() + banner + viewCat(ui.tab); }
   document.body.classList.toggle('in-list', !!v.querySelector('.lv-bar'));
+  document.body.classList.toggle('no-fab', ui.tab === 'shared' && !v.querySelector('.lv-bar'));   // v1.49: no loose tasks in Shared
   if (ui.tab !== 'pinned') ui.reorderMode = false;
   v.classList.toggle('fav-edit', ui.tab === 'pinned' && !!ui.reorderMode);   // v1.47   // v1.46: list pages swap the title bar for the floating bar
   // Page-transition slide: forward (into a page) slides left, back slides right.
@@ -758,12 +766,14 @@ const RING_EMOJI_IC = { '🏠': 'i:home', '🌱': 'i:heart', '💵': 'i:finance'
 const ricon = r => icHTML(r.icon);
 const DEFAULT_RINGS = [
   { id: 'home', name: 'Home', icon: 'i:home', color: '#0a84ff', cats: ['household', 'general'], goal: 90 },
-  { id: 'life', name: 'Lifestyle', icon: 'i:heart', color: '#ff2d55', cats: ['gym', 'daily'], goal: 100 },
+  { id: 'life', name: 'Lifestyle', icon: 'i:heart', color: '#ff2d55', cats: ['gym', 'daily', 'travel'], goal: 100 },
   { id: 'money', name: 'Money & admin', icon: 'i:finance', color: '#34c759', cats: ['finance', 'desk'], goal: 60 },
   { id: 'errands', name: 'Errands', icon: 'i:errands', color: '#ff9f0a', cats: ['errands', 'shopping'], goal: 55 },
 ];
 function ringDefs() {
-  const saved = Array.isArray(prefs().rings) && prefs().rings.length ? prefs().rings : DEFAULT_RINGS, seen = new Set();
+  let saved = Array.isArray(prefs().rings) && prefs().rings.length ? prefs().rings : DEFAULT_RINGS, seen = new Set();
+  // v1.49: Travel joins Lifestyle in rings saved before it existed (until the rings are edited again)
+  if (saved !== DEFAULT_RINGS && !prefs().ringsHaveTravel && !saved.some(r => (r.cats || []).includes('travel'))) saved = saved.map(r => r.id === 'life' ? { ...r, cats: [...(r.cats || []), 'travel'] } : r);
   return saved.slice(0, 4).map(r => ({ ...r, icon: RING_EMOJI_IC[r.icon] || r.icon, goal: Math.max(5, Number(r.goal) || 5),
     cats: (r.cats || []).filter(c => CATS[c] && !seen.has(c) && seen.add(c)) }));
 }
@@ -893,7 +903,7 @@ function openRingGoals() {
       else if (k === 'save') {
         if (new Set(rs.map(x => x.color)).size < rs.length) { toast('Each ring needs its own color'); return; }
         rs.forEach((x, n) => { x.name = (x.name || '').trim() || DEFAULT_RINGS[n]?.name || 'Ring'; });
-        closeSheet(); upsertItem({ ...prefs(), rings: rs.map(({ id, name, icon, color, cats, goal }) => ({ id, name, icon, color, cats, goal })) }); toast('Rings saved'); return;
+        closeSheet(); upsertItem({ ...prefs(), ringsHaveTravel: true, rings: rs.map(({ id, name, icon, color, cats, goal }) => ({ id, name, icon, color, cats, goal })) }); toast('Rings saved'); return;
       }
       draw();
     });
@@ -917,7 +927,7 @@ function catSetRow(k, c, on, group) {
     <button class="rg-tog ${on ? 'on' : ''}" data-act="togglecat" data-cat="${k}" aria-label="${on ? 'Hide' : 'Show'} ${esc(c.label)}"></button></div></div>`;
 }
 function viewCategories() {
-  const hid = hiddenCats(), all = allMyCats();
+  const hid = hiddenCats(), all = allMyCats().filter(([k]) => k !== 'shared');   // v1.49: Shared isn't a setting — it shows up on its own
   const shown = all.filter(([k]) => !hid.has(k)), hidden = all.filter(([k]) => hid.has(k));
   let h = `<button class="link back" data-tab="settings">‹ Settings</button>
     <div class="sec-h"><span>Shown</span></div><div class="list reorder-list reorder-on" data-reorder="cats" data-group="shown">${shown.map(([k, c]) => catSetRow(k, c, true)).join('')}</div>`;
@@ -1150,6 +1160,7 @@ function viewCat(cat) {
     if (ui.donePage === cat) return viewCompleted(cat, closed);   // v1.45
     if (ui.listsPage === cat) return viewAllLists(cat);
     if (cat === 'household') h += householdMovedNote();
+    if (cat === 'shared') return sharedPage();   // v1.49
     h += shoppingListsSection(cat);
     // v1.40: "All items" (was To-dos): the first 5, then Show all; add with the floating +
     h += `<div class="sec-h"><span>All items${open.length ? ` · ${open.length}` : ''}</span></div>`;
@@ -1177,7 +1188,7 @@ const listKinds = () => Object.keys(CATS).filter(k => k !== 'daily');
 const listKind = l => l?.kind || 'shopping';
 // where a list shows up: its own category, or General for a shared list from a category you don't have
 // (someone else's custom category). Lists from your hidden / deleted categories don't show at all.
-const listHome = l => CATS[listKind(l)] ? listKind(l) : (l.shared && !catKnownToMe(listKind(l)) ? 'general' : null);
+const listHome = l => CATS[listKind(l)] && listKind(l) !== 'shared' ? listKind(l) : (l.shared ? (CATS.shared ? 'shared' : 'general') : null);   // v1.49: shared lists from categories you don't have (or hid) live in Shared
 const privateListDefs = () => items.filter(i => i.cat === '_list' && !i.deleted && !i.archived);
 // v1.41: copies of shared lists you left (read-only, under Archived → Shared)
 const leftCopies = kind => items.filter(i => i.cat === '_list' && !i.deleted && i.archived === 'left' && (!kind || (CATS[i.kind] ? i.kind : 'general') === kind))
@@ -1185,7 +1196,7 @@ const leftCopies = kind => items.filter(i => i.cat === '_list' && !i.deleted && 
 const leftCopyById = id => items.find(i => i.id === id && i.cat === '_list' && i.archived === 'left' && !i.deleted);
 function shoppingLists(kind) {
   const priv = privateListDefs().map(l => ({ ...l, kind: listKind(l), shared: false }));
-  const shared = sharedLists.map(l => ({ id: l.id, name: l.name, kind: listKind(l), stores: l.stores || [], shared: true, ownerId: l.ownerId, members: l.members || [], invites: l.invites || [], createdAt: l.createdAt,
+  const shared = sharedLists.map(l => ({ id: l.id, name: l.name, kind: listKind(l), catLabel: l.catLabel || null, catIcon: l.catIcon || null, stores: l.stores || [], shared: true, ownerId: l.ownerId, members: l.members || [], invites: l.invites || [], createdAt: l.createdAt,
     itemIds: items.filter(i => i.sl === l.id && !i.deleted).map(i => i.id) }));
   // v1.41: the 6 default shopping lists — shopping items whose `store` names them and that aren't in another list
   const inOther = new Set(priv.flatMap(l => l.itemIds || []));
@@ -1278,11 +1289,43 @@ const listBonusMine = c => c && c.mine ? Math.round(LIST_BONUS * c.mine / c.tota
 const activeLists = kind => sortedLists(kind).filter(l => !isListDone(l) && !(l.dflt && !listItemsOf(l).some(isOpen)));
 const completedLists = kind => sortedLists(kind).filter(isListDone).sort((a, b) => (listCompletion(b).at || '').localeCompare(listCompletion(a).at || ''));
 const ARCHIVE_IC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>';
+// v1.49: Shared — shared lists from categories you don't have. Only lists (no loose tasks, no + New list).
+// Each card says which category the sharer keeps it in; opening one offers to add that category.
+const srcCat = l => { const k = listKind(l), b = BUILTIN_CATS[k] && k !== 'shared' ? allMyCats().find(([x]) => x === k)?.[1] || BUILTIN_CATS[k] : null;
+  return { label: l.catLabel || b?.label || 'Their category', icon: l.catIcon || b?.icon || 'i:star', builtin: !!b }; };
+// v1.49: opening a list in Shared asks once per category: add the sharer's category (the list moves there), or just open it
+function askAddSharedCat(l, el) {
+  const c = srcCat(l), owner = listCreator(l) || 'they', s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-sc="close"></div>
+  <div class="action-sheet" role="dialog" aria-label="Add ${esc(c.label)}">
+    <div class="as-group"><div class="as-h"><span class="sc-ic">${icHTML(c.icon)}</span><b>Add “${esc(c.label)}” to your categories?</b>${esc(owner === 'you' ? '' : owner)} keeps “${esc(l.name)}” in ${esc(c.label)}. Add the category and the list moves there.</div>
+      <button class="as-btn as-blue" data-sc="add">Add ${esc(c.label)}</button><button class="as-btn as-blue" data-sc="open">Just open the list</button></div>
+    <button class="as-cancel" data-sc="close">Cancel</button></div>`;
+  s.classList.remove('hidden');
+  const go = () => { el.dataset.go = '1'; el.click(); delete el.dataset.go; };
+  s.querySelectorAll('[data-sc]').forEach(b => b.onclick = e => { e.stopPropagation(); const v = b.dataset.sc; closeSheet();
+    upsertItem({ ...prefs(), sharedCatNo: [...new Set([...(prefs().sharedCatNo || []), listKind(l)])] }, { silent: true });   // v1.49: asked once per category, whatever the answer
+    if (v === 'close') { render(); return; }
+    if (v === 'open') { go(); return; }
+    addSharedCat(l); ui.nav = 'fwd'; ui.tab = listKind(l); ui.openList = l.id; meta.tab = ui.tab; persist(); render(); window.scrollTo(0, 0); toast(`Added ${c.label}`); });
+}
+function addSharedCat(l) {
+  const k = listKind(l), c = srcCat(l), raw = catPrefsRaw();
+  if (BUILTIN_CATS[k]) { saveCatPrefs({ hidden: (raw.hidden || []).filter(x => x !== k) }); return; }
+  const custom = raw.custom || [];
+  if (!custom.some(x => x.id === k)) saveCatPrefs({ custom: [...custom, { id: k, label: c.label, icon: c.icon, color: CAT_COLORS[custom.length % CAT_COLORS.length], goal: 40, places: ['home'] }], order: [...allMyCats().map(([x]) => x).filter(x => x !== 'shared'), k] });
+}
+function sharedPage() {
+  const all = activeLists('shared'), arch = completedLists('shared').length + leftCopies('shared').length;
+  let h = `<p class="shared-note">Lists people shared with you from categories you don't have.</p><div class="sec-h"><span>Lists · ${all.length}</span></div>`;
+  h += all.length ? `<div class="lgrid">${all.map(listGridCard).join('')}</div>` : `<p class="empty small-empty">${arch ? 'No open lists.' : 'Nothing shared with you here.'}</p>`;
+  return h;
+}
 function listGridCard(l) {
   const { done, total } = listProgress(l), by = listCreator(l), left = total - done;
   return `<div class="lcard" role="button" tabindex="0" data-act="openlist" data-id="${l.id}">${listTacks().includes(l.id) ? `<span class="lc-tack" aria-label="Pinned">${TACK_IC(true)}</span>` : ''}
     <div class="lc-h"><span class="lc-ring">${listRing(done, total)}</span><span class="lc-nm"><b>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</b><small>${l.dflt ? `${left} to get` : total ? `${done} of ${total} done` : 'Empty'}</small></span></div>
-    ${l.dflt ? '<div class="lc-by">Default list</div>' : by ? `<div class="lc-by">Created by ${esc(by)}</div>` : ''}${l.shared ? `<div class="lc-sh">${listFaces(l)}</div>` : ''}</div>`;
+    ${l.dflt ? '<div class="lc-by">Default list</div>' : listHome(l) === 'shared' ? `<div class="lc-src">${icHTML(srcCat(l).icon)}<span>${esc(srcCat(l).label)}</span></div>` : by ? `<div class="lc-by">Created by ${esc(by)}</div>` : ''}${l.shared ? `<div class="lc-sh">${listFaces(l)}</div>` : ''}</div>`;
 }
 function shoppingListsSection(kind = 'shopping') {
   const all = activeLists(kind), arch = completedLists(kind).length + leftCopies(kind).length;
@@ -1409,6 +1452,7 @@ function openListSettings(list) {
       ${invites.length ? `<div class="label">Pending</div><div class="list">${invites.map(i => `<div class="log-row"><span>✉️ ${esc(i.email)}</span><button type="button" class="link" data-act="list-invite-cancel" data-list="${list.id}" data-id="${i.id}">Cancel</button></div>`).join('')}</div>` : ''}
       <p class="muted small">Everyone here sees and checks off this list together. Open an item to assign it.</p>`
       : `<p class="muted small">Sign in (Settings → Account) to share this list.</p>`}
+      ${listHome(list) === 'shared' ? `<button type="button" class="btn-wide" data-act="list-addcat" data-id="${list.id}"><span>+ Add</span><span class="addcat-ic">${icHTML(srcCat(list).icon)}</span><span>${esc(srcCat(list).label)}</span></button>` : ''}
       <button type="button" class="btn-wide" data-act="list-clone" data-id="${list.id}">${CLONE_IC}<span>Clone</span></button>
       <button type="button" class="btn-wide" data-act="list-reset" data-id="${list.id}">${RESET_IC}<span>Reset (uncheck all)</span></button>
       ${list.shared ? '' : `<button type="button" class="btn-wide" data-act="list-clear" data-id="${list.id}">${CLEAR_IC}<span>Clear list</span></button>`}
@@ -1800,7 +1844,7 @@ function openSheet(it, isNew, opts = {}) {
   // v1.40: the list this task is in (a shared list, or the first private list holding it); new tasks start in none
   const dlOf = st => { const k = SHOP_LISTS.find(x => x[1] === st); return k ? 'dl-' + k[0] : ''; };   // v1.41: a default shopping list's id
   const listChoice0 = isNew ? '' : (it.sl || privateListDefs().find(l => (l.itemIds || []).includes(it.id))?.id || (it.cat === 'shopping' ? dlOf(it.store) : '') || '');
-  const listRowOn = cat => listKinds().includes(cat) && (!isNew || !!CATS[ui.tab]);   // new tasks: only when + is pressed on a category page
+  const listRowOn = cat => (listKinds().includes(cat) && (!isNew || !!CATS[ui.tab])) || !!opts.list;   // v1.49: always when opened from a list   // new tasks: only when + is pressed on a category page
   const t = today(), dow = new Date().getDay();
   const DATE_CHIPS = [['Today', t], ['Tomorrow', addDays(t, 1)], ['This weekend', addDays(t, (6 - dow + 7) % 7)], ['Next week', addDays(t, ((1 - dow + 7) % 7) || 7)]];
   s.innerHTML = `<div class="backdrop" data-act="close"></div>
@@ -1881,7 +1925,8 @@ function openSheet(it, isNew, opts = {}) {
   const updateTiles = () => {
     const cat = f.cat.value, pri = f.priority.value, due = f.due.value, time = f.time.value, rc = recurFromCode(f.recur.value);
     const tile = k => f.querySelector(`.opt-tile[data-open=${k}]`);
-    const c = CATS[cat] || BUILTIN_CATS[cat] || { label: 'Shared', icon: '📋' }, catSet = !isNew || cat !== it.cat || touched.has('cat') || !!parsed.cat;
+    const sl = !CATS[cat] && f.listId.value ? listById(f.listId.value) : null, sc = sl ? srcCat(sl) : null;   // v1.49: a Shared list's own category
+    const c = CATS[cat] || (sc && { label: esc(sc.label), ic: icHTML(sc.icon) }) || BUILTIN_CATS[cat] || { label: 'Shared', icon: '📋' }, catSet = !isNew || cat !== it.cat || touched.has('cat') || !!parsed.cat;
     tile('category').className = 'opt-tile' + (catSet ? ' set' : '');
     tile('category').innerHTML = `<span class="ti">${c.ic || c.icon}</span><span class="tv">${c.label}</span>`;
     tile('priority').className = 'opt-tile' + (pri ? ` pri-${pri}` : '');
@@ -1908,7 +1953,7 @@ function openSheet(it, isNew, opts = {}) {
     f.querySelector('.notify-row').style.display = due && cat !== 'daily' ? '' : 'none';
     // v1.40: List row — follows the category (a list from another category resets to none)
     const lr = f.querySelector('.tl-row'), lid = f.listId.value, cur = lid ? listById(lid) : null;
-    if (lid && (!cur || listHome(cur) !== cat)) f.listId.value = '';
+    if (lid && (!cur || (listHome(cur) !== cat && listKind(cur) !== cat))) f.listId.value = '';   // v1.49: a Shared list keeps its own category
     lr.classList.toggle('hidden', !listRowOn(cat));
     const sel = f.listId.value ? listById(f.listId.value) : null;
     lr.innerHTML = `<span class="ti">${LIST_IC}</span>List<span class="v">${sel ? `${listFaces(sel)}${sel.icon ? `${sel.icon} ` : ''}${esc(sel.name)}` : 'None'}</span><span class="chev">›</span>`;
@@ -2046,7 +2091,7 @@ function openSheet(it, isNew, opts = {}) {
   };
   const renderDetected = () => {
     const p = parsed, chips = [];
-    if (p.cat) chips.push(`${CATS[p.cat].icon} ${CATS[p.cat].label}`);
+    if (p.cat && CATS[p.cat] && !opts.list) chips.push(`${CATS[p.cat].icon} ${CATS[p.cat].label}`);   // v1.49: no category chip when the list decides it
     if (p.store) { const k = (SHOP_LISTS.find(x => x[1] === p.store) || [])[2]; chips.push(`${k ? svgIc(k) : '🏬'} ${esc(p.store)}`); }
     if (p.refund) chips.push('↩︎ Refund');
     if (p.due) chips.push(`📅 ${fmtDue(p.due, p.time)}`);
@@ -2349,9 +2394,10 @@ async function loadSharedLists() {
       sb.from('lists').select('*').eq('id', id).maybeSingle(),
       sb.from('list_members').select('user_id,name,email,avatar').eq('list_id', id).order('joined_at'),
       sb.from('list_invites').select('id,email').eq('list_id', id).is('accepted_at', null)]);
-    if (l) out.push({ id, name: l.name, kind: l.kind || 'shopping', stores: l.stores || [], ownerId: l.owner_id, createdAt: l.created_at, members: members || [], invites: invites || [] });
+    if (l) out.push({ id, name: l.name, kind: l.kind || 'shopping', catLabel: l.cat_label || null, catIcon: l.cat_icon || null, stores: l.stores || [], ownerId: l.owner_id, createdAt: l.created_at, members: members || [], invites: invites || [] });
   }
-  sharedLists = out; meta.sharedLists = out;
+  sharedLists = out; meta.sharedLists = out; applyCatPrefs();   // v1.49: Shared appears / goes with its lists
+  for (const l of out) { const c = CATS[l.kind]; if (l.ownerId === user.id && c && (l.catLabel !== c.label || l.catIcon !== c.raw)) sb.from('lists').update({ cat_label: c.label, cat_icon: c.raw }).eq('id', l.id).then(() => {}); }   // v1.49: keep the category's name / icon current
   items.filter(i => i.archived === 'left' && !i.deleted && ids.includes(i.origin)).forEach(c => upsertItem({ ...c, deleted: true }, { silent: true }));   // v1.41: added back → the copy goes
   persist();
   for (const l of sharedLists) { const me = l.members.find(m => m.user_id === user.id), nm = profileName(); if (me && nm && me.name !== nm) sb.from('list_members').update({ name: nm }).eq('list_id', l.id).eq('user_id', user.id).then(() => {}); }
@@ -2373,7 +2419,8 @@ async function shareList(local, addIds = [], inviteEmails = []) {
   if (!listId) {
     if (!addIds.length && !inviteEmails.length) { toast('Pick someone to share with'); return; }
     listId = crypto.randomUUID();
-    let { error } = await sb.from('lists').insert({ id: listId, name: local.name, stores: local.stores || [], kind: listKind(local) });
+    const kc = CATS[listKind(local)];   // v1.49: so people without this category see its name and icon
+    let { error } = await sb.from('lists').insert({ id: listId, name: local.name, stores: local.stores || [], kind: listKind(local), cat_label: kc?.label || null, cat_icon: kc?.raw || null });
     if (!error) ({ error } = await sb.from('list_members').insert({ list_id: listId, name: profileName() || null, email: (user.email || '').toLowerCase() }));
     if (error) { toast('Couldn\'t share: ' + error.message); return; }
     listItemsOf(local).forEach(it => upsertItem({ ...it, sl: listId, createdBy: it.createdBy || user.id, movedFromPersonal: !it.sl }, { silent: true }));
@@ -2501,7 +2548,8 @@ function listMenuActs(id) {
   if (c) return [rejoinPending(c) ? ['', 'Request sent', REJOIN_IC, 'off'] : ['rejoin', 'Ask to rejoin', REJOIN_IC], ['clone', 'Clone', CLONE_IC], ['delcopy', 'Delete copy', TRASH_IC, 'red']];
   const l = listById(id); if (!l) return [];
   const tk = listTacks().includes(id), fv = pinnedListIds().includes(id);   // v1.47
-  return [['tack', tk ? 'Unpin' : 'Pin', TACK_IC(tk)], ['fav', fv ? 'Remove from Favorites' : 'Add to Favorites', STAR_SM_IC(fv)],...(l.dflt ? [] : [['edit', 'Edit', PEN_IC]]), ['clone', 'Clone', CLONE_IC], ['reset', 'Reset', RESET_IC], ...(l.shared ? [] : [['clear', 'Clear list', CLEAR_IC]]), ...(l.shared && l.ownerId && l.ownerId !== user?.id ? [['leave', 'Leave', EXIT_IC, 'red']] : [])];
+  return [...(listHome(l) === 'shared' ? [['addcat', `+ Add ${srcCat(l).label}`, icHTML(srcCat(l).icon)]] : []),   // v1.49
+    ['tack', tk ? 'Unpin' : 'Pin', TACK_IC(tk)], ['fav', fv ? 'Remove from Favorites' : 'Add to Favorites', STAR_SM_IC(fv)],...(l.dflt ? [] : [['edit', 'Edit', PEN_IC]]), ['clone', 'Clone', CLONE_IC], ['reset', 'Reset', RESET_IC], ...(l.shared ? [] : [['clear', 'Clear list', CLEAR_IC]]), ...(l.shared && l.ownerId && l.ownerId !== user?.id ? [['leave', 'Leave', EXIT_IC, 'red']] : [])];
 }
 // v1.45: Clear list — every item leaves the list and goes to the category's Completed tasks.
 // Items you had checked off keep their points; unchecked ones are marked done as "cleared" (no points).
@@ -2556,7 +2604,9 @@ function runTaskAct(act, id) {
   else if (act === 'tack') toggleTaskTack(id);
   else if (act === 'delete') removeItem(id);
 }
+const PLUS_SM_IC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 function runListAct(act, id) {
+  if (act === 'addcat') { const l = listById(id); addSharedCat(l); toast(`Added ${srcCat(l).label}`); render(); return; }
   if (act === 'tack') return toggleTack(id);
   if (act === 'fav') return togglePinListId(id);
   if (act === 'clear') return clearList(id);
@@ -2575,8 +2625,9 @@ function openCatMenu(btn) {
   const nDone = hasLists ? items.filter(i => i.cat === cat && !i.deleted && !i.hh && !isOpen(i)).length : 0;   // v1.45
   const acts = [...(hasLists ? [['archive', 'Archived lists', arch ? `<span class="cm-n">${arch}</span>${ARCHIVE_IC}` : ARCHIVE_IC, arch ? '' : 'off'],
       ['donetasks', 'Completed tasks', nDone ? `<span class="cm-n">${nDone}</span>${DONE_SM_IC}` : DONE_SM_IC, nDone ? '' : 'off']] : []),
+    ...(cat === 'shared' ? [] : [
     ['editcat', 'Edit category', PEN_SM_IC, ''], ['hidecat', 'Hide category', HIDE_SM_IC, ''],
-    ...(CATS[cat].custom ? [['delcat', 'Delete category', TRASH_SM_IC, 'red']] : [])];
+    ...(CATS[cat].custom ? [['delcat', 'Delete category', TRASH_SM_IC, 'red']] : [])])];   // v1.49: Shared can't be edited or hidden
   const r = btn.getBoundingClientRect(), w = Math.min(250, innerWidth - 32), left = Math.max(16, Math.min(r.right - w, innerWidth - w - 16));
   const wrap = document.createElement('div'); wrap.id = 'lpMenu';
   wrap.innerHTML = `<div class="cm-scrim light" data-lp="close"></div><div class="cm-menu" role="menu" style="top:${r.bottom + 6}px;left:${left}px;width:${w}px">${acts.map(([a, l, ic, cls]) => `<button type="button" role="menuitem" class="${cls}" data-lp="${a}" ${cls === 'off' ? 'disabled' : ''}><span>${esc(l)}${cls === 'off' ? `<small>${a === 'donetasks' ? 'Nothing completed yet' : 'No archived lists yet'}</small>` : ''}</span><span class="cm-ic">${ic}</span></button>`).join('')}</div>`;
@@ -3319,12 +3370,13 @@ document.addEventListener('click', async e => {
   else if (act === 'remind-test') testReminder();
   else if (act === 'remind-hour') toggleReminderHour(Number(a.dataset.v));
   else if (act === 'new') {
-    if (!a.dataset.cat && listKinds().includes(ui.tab) && ui.openList && listById(ui.openList)) { const l = listById(ui.openList), k = listKind(l); ui.drawer = false; openSheet(newItem(CATS[k] ? k : ui.tab, '', l.dflt ? { store: l.name } : {}), true, { list: l.id }); return; }   // v1.46
+    if (!a.dataset.cat && listKinds().includes(ui.tab) && ui.openList && listById(ui.openList)) { const l = listById(ui.openList), k = listKind(l); ui.drawer = false; openSheet(newItem(k, '', l.dflt ? { store: l.name } : {}), true, { list: l.id }); return; }   // v1.46 (v1.49: always the list's own category, even one you don't have)
     const cat = a.dataset.cat || (CATS[ui.tab] ? ui.tab : 'general'); // from Now/Pinned/Activity, unmatched tasks land in General
     ui.drawer = false; render();
     openSheet(newItem(cat, '', a.dataset.store ? { store: a.dataset.store } : {}), true);
   }
   else if (act === 'newlist') openListSheet(null, a.dataset.kind || 'shopping');
+  else if (act === 'openlist' && listHome(listById(a.dataset.id)) === 'shared' && !(prefs().sharedCatNo || []).includes(listKind(listById(a.dataset.id))) && !a.dataset.go) askAddSharedCat(listById(a.dataset.id), a);   // v1.49
   else if (act === 'openlist') { const k = listHome(listById(a.dataset.id)) || 'general'; if (ui.listsPage !== k) ui.listsPage = null; if (ui.archPage !== k) ui.archPage = null; ui.nav = 'fwd'; ui.tab = k; ui.openList = a.dataset.id; meta.tab = k; meta.lastCat = k; persist(); touchList(a.dataset.id); render(); window.scrollTo(0, 0); }
   else if (act === 'alllists') { ui.nav = 'fwd'; ui.listsPage = a.dataset.kind; ui.openList = null; render(); window.scrollTo(0, 0); }
   else if (act === 'alllists-back') { ui.nav = 'back'; ui.listsPage = null; render(); window.scrollTo(0, 0); }
@@ -3332,6 +3384,7 @@ document.addEventListener('click', async e => {
   else if (act === 'catmenu') openCatMenu(a);
   else if (act === 'archive') { ui.nav = 'fwd'; ui.archPage = a.dataset.kind; ui.openList = null; ui.listsPage = null; render(); window.scrollTo(0, 0); }
   else if (act === 'listmenu') openListMenu(a, a.dataset.id);
+  else if (act === 'list-addcat') { const l = listById(a.dataset.id); closeSheet(); addSharedCat(l); ui.tab = listKind(l); ui.openList = l.id; meta.tab = ui.tab; persist(); render(); toast(`Added ${srcCat(l).label}`); }   // v1.49
   else if (act === 'list-reset') { closeSheet(); resetList(a.dataset.id); }
   else if (act === 'list-clear') { closeSheet(); clearList(a.dataset.id); }
   else if (act === 'done-back') { ui.nav = 'back'; ui.donePage = null; render(); window.scrollTo(0, 0); }

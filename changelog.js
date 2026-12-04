@@ -4,6 +4,26 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.49.0',
+    date: '2026-12-04',
+    released: '2026-12-04T01:09:11-08:00',
+    highlights: [
+      'New Travel category, and smart entry spots travel tasks',
+      'Lists shared from a category you don\'t have go in a new Shared category',
+    ],
+    changes: [
+      'Travel is a new category for flights, stays, passports, packing and trips. It counts toward the Lifestyle ring',
+      'Typing something like "book flights to Tokyo", "renew passport" or "pack for Japan trip" puts it in Travel',
+      'Shared shows up when someone shares a list from a category you don\'t have (or hid). It holds only those lists, and each card shows the category it comes from, like 🐶 Pets',
+      'The first time you open one, you can add that category; the list then moves into it. Later, use the list\'s ⋯ or press and hold it for + Add',
+    ],
+    shots: [
+      { src: 'whatsnew/1.49.0-shared.jpg', caption: 'Shared' },
+      { src: 'whatsnew/1.49.0-ask.jpg', caption: 'Add their category' },
+      { src: 'whatsnew/1.49.0-travel.jpg', caption: 'Travel' },
+    ],
+  },
+  {
     version: '1.48.0',
     date: '2026-12-03',
     released: '2026-12-03T23:33:42-08:00',

@@ -1231,3 +1231,14 @@ div.nf-row { cursor: pointer; }
 .ph-round.ph-ok { color: var(--accent) !important; }
 .ph-round:active { transform: scale(.94); }
 .ph-round:disabled, .ph-round.off { color: var(--muted) !important; opacity: .6; }
+
+/* ── v1.49 ───────────────────────────────────────────────────────────────── */
+/* Shared: lists from categories you don't have; cards show the sharer's category */
+.no-fab #fab { display: none; }
+.shared-note { margin: 2px 4px 4px; font-size: 14px; color: var(--muted); }
+.lc-src { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.lc-src span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-src .lic { width: 14px; height: 14px; flex: none; }
+.sc-ic { display: block; font-size: 28px; line-height: 1; margin: 2px 0 8px; color: var(--accent); }
+.sc-ic .lic { width: 28px; height: 28px; }
+.btn-wide .addcat-ic { display: inline-flex; font-size: 18px; margin: 0 -2px; } .btn-wide .addcat-ic .lic { width: 18px; height: 18px; }

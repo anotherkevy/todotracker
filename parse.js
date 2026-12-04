@@ -9,7 +9,7 @@ const WD = '(sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rs
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MON = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const LISTS = { errands: 'errands', errand: 'errands', shopping: 'shopping', shop: 'shopping', home: 'household', household: 'household',
-  chores: 'household', daily: 'daily', habits: 'daily', finance: 'finance', finances: 'finance', money: 'finance', desk: 'desk', laptop: 'desk', work: 'desk', gym: 'gym', fitness: 'gym', workouts: 'gym', training: 'gym', general: 'general', misc: 'general', other: 'general' };
+  chores: 'household', daily: 'daily', habits: 'daily', finance: 'finance', finances: 'finance', money: 'finance', desk: 'desk', laptop: 'desk', work: 'desk', gym: 'gym', fitness: 'gym', workouts: 'gym', training: 'gym', general: 'general', misc: 'general', other: 'general', travel: 'travel', trip: 'travel', trips: 'travel', vacation: 'travel' };
 
 // Store name patterns → shopping list. Order matters (first match wins).
 // v1.41: stores map to the 6 default shopping lists: Online, Groceries, Costco, Hardware store, Gear, Furniture.
@@ -31,6 +31,9 @@ const ONLINE_WORDS = /\b(online|order online|on amazon|on etsy|on ebay)\b/i;
 // Personal places: Muok = Kevin's Muay Thai gym.
 // Category keyword rules. "start" rules only match the first word(s); "any" match anywhere.
 const RULES = [
+  // v1.49 (first, so it wins ties): Travel — flights, stays, documents, packing, trips
+  { cat: 'travel', start: /^(book (a |the |our |my )?(flights?|hotel|airbnb|vrbo|hostel|stay|rental car|car rental|train|cruise|trip)|pack (for|my|the|a|bags?|suitcase|luggage)|check in (for|to) (the |my |our )?(flight|hotel)|renew (my |our )?(passport|visa)|apply for (a |my )?(passport|visa|esta|global entry|tsa pre ?check)|plan (the |our |my |a )?(trip|vacation|itinerary|honeymoon|road trip))\b/i,
+    any: /\b(flights?|airport|airline|boarding pass|layover|carry-?on|luggage|suitcase|packing list|hotel|airbnb|vrbo|hostel|resort|itinerary|passport|visas?|esta|global entry|tsa pre ?check|travel insurance|rental car|car rental|road trip|trip|vacation|honeymoon|getaway|cruise|frequent flyer|jet ?lag|currency exchange|travel adapter)\b/i },
   { cat: 'gym', start: /^(muok|gym|work ?out|lift(ing)?|run(?! errands?)\b|jog|swim|climb(ing)?|boulder(ing)?|yoga|pilates|spin|box(ing)?|kickbox(ing)?|muay ?thai|bjj|jiu.?jitsu|judo|karate|taekwondo|mma|wrestling|crossfit|barre|hiit|cardio|leg day|stretch(ing)?|train(ing)?|sparring|hike|cycling|bike ride|row(ing)?|tennis|pickleball|basketball|soccer|volleyball|badminton|squash|golf)\b/i,
     any: /\b(muok|gym|work ?out|muay ?thai|climbing|bouldering|rock climbing|yoga|pilates|spin class|boxing|kickboxing|bjj|jiu.?jitsu|judo|karate|mma|sparring|crossfit|lifting|weights|leg day|cardio|hiit|barre|swim(ming)?|running|jog(ging)?|5k|10k|marathon|tennis|pickleball|basketball|soccer|volleyball|climbing gym|dojo|personal trainer|pt session|fitness class)\b/i },
   { cat: 'finance', start: /^(pay|transfer|deposit|invest|rebalance|budget|file|reimburse|venmo|zelle|refinance|contribute|cancel subscription)\b/i,
@@ -40,7 +43,7 @@ const RULES = [
   { cat: 'desk', start: /^(email|e-mail|reply|respond|write|draft|update|research|apply|submit|fill out|review|schedule|book|plan|print|scan|back ?up|sign up|register|renew|unsubscribe|read|study|learn|code|design|edit|send|message|slack|zoom|follow up|look up|google|compare|order online|download|upload)\b/i,
     any: /\b(email|e-mail|inbox|resume|cv|cover letter|spreadsheet|slides|deck|report|proposal|document|doc|online|website|laptop|computer|zoom|form|application|password|backup|photos|calendar|newsletter|portal|account)\b/i },
   { cat: 'errands', start: /^(pick up|drop off|drop|mail|ship|post|return library|get (a )?haircut|go to|visit|take .* to)\b/i,
-    any: /\b(dmv|post office|usps|ups|fedex|pharmacy|prescription|dry ?clean(ing|ers)?|tailor|haircut|barber|salon|car ?wash|oil change|car service|tires?|smog|mechanic|dentist|doctor|dr\.?|vet|clinic|appointment|library|bank branch|notary|passport|license|registration)\b/i },
+    any: /\b(dmv|post office|usps|ups|fedex|pharmacy|prescription|dry ?clean(ing|ers)?|tailor|haircut|barber|salon|car ?wash|oil change|car service|tires?|smog|mechanic|dentist|doctor|dr\.?|vet|clinic|appointment|library|bank branch|notary|license|registration)\b/i },
 ];
 
 // Places/rooms that mean "this is a household task"
@@ -66,7 +69,7 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
 
   // 1. Explicit list: "#desk", "to my shopping list", "(finance)"
   take(/(?:^|\s)#(\w+)/i, (m, w) => LISTS[w.toLowerCase()] ? (out.cat = LISTS[w.toLowerCase()], true) : false);
-  take(/\b(?:to|on|in|for) (?:the |my )?(errands?|shopping|home|household|chores|daily|habits|finances?|money|desk|laptop|work|gym|fitness|workouts|training|general|misc|other) list\b/i, (m, w) => { out.cat = LISTS[w.toLowerCase()]; });
+  take(/\b(?:to|on|in|for) (?:the |my )?(errands?|shopping|home|household|chores|daily|habits|finances?|money|desk|laptop|work|gym|fitness|workouts|training|general|misc|other|travel|trips?|vacation) list\b/i, (m, w) => { out.cat = LISTS[w.toLowerCase()]; });
 
   // 1b. Collaborator (shared Household list): "Lara cleans up carpet stains", "Lara's turn to vacuum", "for Lara", "@Lara"
   for (const m of members) {
@@ -205,7 +208,7 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
       // score each list: a leading verb counts 2, a keyword anywhere 1 (finance keywords count 2 — money words are a strong signal)
       let best = null, bestScore = 0;
       for (const r of RULES) {
-        let sc = (r.start.test(body) ? 2 : 0) + (r.any.test(body) ? (r.cat === 'finance' ? 2 : 1) : 0);
+        let sc = (r.start.test(body) ? 2 : 0) + (r.any.test(body) ? (r.cat === 'finance' || r.cat === 'travel' ? 2 : 1) : 0);   // v1.49: travel words are a strong signal too
         if (r.cat === 'household') sc += (out.atHome ? 3 : 0) + (HOME_ROOM.test(body) ? 1 : 0);   // "at home" is a strong signal
         if (sc > bestScore) { best = r.cat; bestScore = sc; }
       }

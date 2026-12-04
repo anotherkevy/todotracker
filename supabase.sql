@@ -396,3 +396,9 @@ begin
   return new;
 end $$;
 revoke all on function private.lm_left(), private.lm_joined(), private.li_list_done(), private.notif_push() from public, anon, authenticated;
+
+-- ── v1.49 (migration v149_list_category_label) ─────────────────────────────
+-- The owner's category name and icon on a shared list, so people who don't have that category
+-- see it on the list's card in Shared (and can add it). The owner's app fills and refreshes them.
+alter table public.lists add column if not exists cat_label text;
+alter table public.lists add column if not exists cat_icon text;
