@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.43.0';
+const APP_VERSION = '1.44.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -33,7 +33,7 @@ const BUILTIN_CATS = {
   desk:      { label: 'Desk',      icon: 'i:desk', ctx: ['laptop'], add: 'Add a desk / laptop task…' },
 };
 // v1.27.4: the live category set. Built-ins can be hidden and reordered (not renamed); people can add
-// their own (id 'c_…', emoji, name, ring colour, weekly goal, places). Hidden / deleted categories are
+// their own (id 'c_…', emoji, name, ring color, weekly goal, places). Hidden / deleted categories are
 // simply absent from CATS, so every `CATS[i.cat]` check already leaves their tasks out everywhere.
 // Settings live in the synced prefs record as `catPrefs` = { order: [], hidden: [], custom: [] }.
 const CATS = {};
@@ -107,7 +107,9 @@ const customCats = () => (catPrefsRaw().custom || []).filter(c => c && c.id && !
 const hiddenCats = () => new Set(catPrefsRaw().hidden || []);
 // every category this person has (shown or hidden), in their order
 function allMyCats() {
-  const all = { ...BUILTIN_CATS };
+  const all = { ...BUILTIN_CATS }, names = catPrefsRaw().names || {};
+  for (const [k, o] of Object.entries(names)) if (all[k] && o) { const label = (o.label || '').trim() || all[k].label;   // v1.44: renamed built-ins
+    all[k] = { ...all[k], label, icon: o.icon || all[k].icon, add: label === BUILTIN_CATS[k].label ? all[k].add : `Add to ${label}…`, renamed: true }; }
   customCats().forEach(c => { all[c.id] = { label: c.label || 'Category', icon: c.icon || '📌', ic: icHTML(c.icon || '📌'), ctx: (c.places || []).map(p => PLACE_CTX[p] || p), add: `Add to ${c.label || 'this category'}…`, custom: true, color: c.color, places: c.places || [] }; });
   const order = (catPrefsRaw().order || []).filter(k => all[k]);
   Object.keys(all).forEach(k => { if (!order.includes(k)) order.push(k); });
@@ -517,7 +519,7 @@ const TRASH_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" st
 const PEN_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
 // v1.36.3: the pill grows out of the right edge as the row slides (sized in pillTo); notifications use a grey "Clear" pill
 const swipeBg = (label, kind = '') => `<div class="swipe-bg"><button class="swipe-pill ${kind}" data-swipe-go aria-label="${label}">${kind === 'clear' ? '<span class="pl">Clear</span>' : TRASH_IC}</button></div>`;
-// v1.39: priority shown as a small pennant in the priority colour (replaces the "High" / "Medium" / "Low" chips)
+// v1.39: priority shown as a small pennant in the priority color (replaces the "High" / "Medium" / "Low" chips)
 const FLAG_IC = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M5.5 3v18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M5.5 3.2 20 8.6 5.5 14z" fill="currentColor"/></svg>';
 const pflag = p => `<span class="pflag pf-${p}" role="img" aria-label="${PRIORITIES.find(x => x[0] === p)?.[1] || p} priority" title="${PRIORITIES.find(x => x[0] === p)?.[1] || p} priority">${FLAG_IC}</span>`;
 function row(it, { showCat = false, inList = null, lists = false, reorder = false, dueIn = false, rec = null, readonly = false, doneRep = false, unpin = false } = {}) {
@@ -535,11 +537,11 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   if (it.amount) m.push(`<span>${money(it.amount)}</span>`);
   if (it.qty) m.push(`<span>×${esc(it.qty)}</span>`);
   if (it.cat !== 'shopping' && !showCat && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
-  if (it.priority) m.unshift(pflag(it.priority));
+  if (it.priority) m.unshift(`<span class="vh">${it.priority[0].toUpperCase() + it.priority.slice(1)} priority</span>`);   // v1.44: the edge stripe shows priority; this is for screen readers
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
   if (doneRep) { m.length = 0; m.push(`<span class="rchip r-ok">Done today</span>`, `<span>Next: ${fmtDate(it.due)}</span>`); if (showCat && CATS[it.cat]) m.push(`<span>${CATS[it.cat].icon}</span>`); }
   // v1.27.2: Recommended rows show their reason chips and a "Not now" link instead
-  const meta = rec ? rec.map(([k, l]) => k === 'hp' ? pflag('high') : `<span class="rchip r-${k}">${esc(l)}</span>`).join('') + (CATS[it.cat] ? `<span class="rcat">${CATS[it.cat].ic}</span>` : '') : m.filter(Boolean).join('');
+  const meta = rec ? rec.map(([k, l]) => k === 'hp' ? '<span class="vh">High priority</span>' : `<span class="rchip r-${k}">${esc(l)}</span>`).join('') + (CATS[it.cat] ? `<span class="rcat">${CATS[it.cat].ic}</span>` : '') : m.filter(Boolean).join('');
   const tail = readonly ? '' : rec ? `<button class="notnow" data-act="notnow">Not now</button>` : reorder
     ? `<span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`
     : inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>`
@@ -594,6 +596,7 @@ function render() {
     <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">${ACTIVITY_ICON}</span><span>Activity</span></button>`;
   // List pin toggle in the app bar
   const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
+  $('#catMore').classList.toggle('hidden', !CATS[ui.tab]);   // v1.44: ⋯ category menu (Archived lists, Category settings)
   if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Remove category from Favorites' : 'Add category to Favorites'); }
   renderAvatar();
   if (ui.tab === 'notifications') markNotifsSeen();   // opening the page clears the bell dot
@@ -831,7 +834,7 @@ function viewRings() {
     <div class="card ring-legend">${big.map(r => `<button class="rl-row" data-act="catpage" data-cat="${r.id}"><span class="rl-dot" style="background:${r.color}"></span><b>${ricon(r)} ${esc(r.name)}</b>${statusPill(r, kind)}${r.streak ? `<span class="rl-streak">${streakLabel(r.streak, kind)}</span>` : ''}<span class="rl-pts" style="color:${r.color}">${r.pts}/${r.goalSpan}</span><span class="chev">›</span><small class="rl-cats">${catsLine(r)}</small></button>`).join('')}</div>`;
   return h;
 }
-// v1.31.4: Edit rings — name, icon, goal, categories and a colour no other ring uses (max 4 rings)
+// v1.31.4: Edit rings — name, icon, goal, categories and a color no other ring uses (max 4 rings)
 function openRingGoals() {
   const rs = ringDefs().map(r => ({ ...r, cats: [...r.cats] })), st = { adding: null };
   const s = $('#sheet');
@@ -840,7 +843,7 @@ function openRingGoals() {
     s.innerHTML = `<div class="backdrop" data-act="close"></div>
     <div class="panel" id="ringEdit">
       <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Edit rings</b><button class="link strong" data-re="save">Save</button></div>
-      <p class="muted small">Up to 4 rings. Each category counts toward one ring. Faded colours are taken by another ring.</p>
+      <p class="muted small">Up to 4 rings. Each category counts toward one ring. Faded colors are taken by another ring.</p>
       ${rs.map((r, i) => `<div class="re-card">
         <div class="re-top"><span class="rl-dot" style="background:${r.color}"></span><button type="button" class="re-ic" data-re="icon" data-i="${i}" aria-label="Change icon">${ricon(r)}</button>
           <input class="re-name" data-i="${i}" value="${esc(r.name)}" maxlength="20" aria-label="Ring name">
@@ -849,7 +852,7 @@ function openRingGoals() {
           ${free.length ? `<button type="button" class="pill re-add" data-re="add" data-i="${i}">＋ Category</button>` : ''}</div>
         ${st.adding === i ? `<div class="chips re-pick">${free.map(c => `<button type="button" class="pill" data-re="pick" data-i="${i}" data-c="${c}">${CATS[c].icon} ${esc(CATS[c].label)}</button>`).join('')}</div>` : ''}
         <div class="re-sw">${RING_PALETTE.map(c => { const taken = rs.some((o, k) => k !== i && o.color === c);
-          return `<button type="button" class="sw ${c === r.color ? 'on' : ''} ${taken ? 'used' : ''}" ${taken ? 'disabled' : ''} data-re="col" data-i="${i}" data-c="${c}" style="background:${c}" aria-label="Colour"></button>`; }).join('')}</div>
+          return `<button type="button" class="sw ${c === r.color ? 'on' : ''} ${taken ? 'used' : ''}" ${taken ? 'disabled' : ''} data-re="col" data-i="${i}" data-c="${c}" style="background:${c}" aria-label="Color"></button>`; }).join('')}</div>
       </div>`).join('')}
       <p class="muted small">Not in a ring: ${free.length ? esc(free.map(c => CATS[c].label).join(', ')) : 'none'}. Points per week; the day goal is a seventh of it and the month goal scales with the month. Closing a day ring earns +${DAY_RING_BONUS} bonus pts.</p>
     </div>`;
@@ -864,7 +867,7 @@ function openRingGoals() {
       else if (k === 'pick') { r.cats.push(b.dataset.c); st.adding = null; }
       else if (k === 'col') r.color = b.dataset.c;
       else if (k === 'save') {
-        if (new Set(rs.map(x => x.color)).size < rs.length) { toast('Each ring needs its own colour'); return; }
+        if (new Set(rs.map(x => x.color)).size < rs.length) { toast('Each ring needs its own color'); return; }
         rs.forEach((x, n) => { x.name = (x.name || '').trim() || DEFAULT_RINGS[n]?.name || 'Ring'; });
         closeSheet(); upsertItem({ ...prefs(), rings: rs.map(({ id, name, icon, color, cats, goal }) => ({ id, name, icon, color, cats, goal })) }); toast('Rings saved'); return;
       }
@@ -883,10 +886,10 @@ function saveCatPrefs(patch, opts) { upsertItem({ ...prefs(), catPrefs: { ...cat
 const sharedListsOfCat = k => sharedLists.filter(l => listKind(l) === k);
 function catSetRow(k, c, on, group) {
   const tasks = items.filter(i => i.cat === k && isOpen(i) && !i.deleted).length;
-  const sub = c.custom ? 'Your category · tap to edit' : !on && tasks ? `${tasks} task${tasks === 1 ? '' : 's'} hidden` : '';
+  const sub = !on && tasks ? `${tasks} task${tasks === 1 ? '' : 's'} hidden` : c.custom ? 'Your category · tap to edit' : c.renamed ? `Was ${BUILTIN_CATS[k].label}` : '';
   return `<div class="swipe reorder-item" data-id="${k}"><div class="cat-row ${on ? '' : 'off'}">
     <span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
-    <button class="cat-row-main" ${c.custom ? `data-act="editcat" data-cat="${k}"` : 'disabled'}><span class="cat-e" style="background:color-mix(in srgb, ${ringColor(k)} 18%, transparent)">${c.ic || icHTML(c.icon)}</span><span class="cat-n">${esc(c.label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>
+    <button class="cat-row-main" data-act="editcat" data-cat="${k}"><span class="cat-e" style="background:color-mix(in srgb, ${ringColor(k)} 18%, transparent)">${c.ic || icHTML(c.icon)}</span><span class="cat-n">${esc(c.label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>
     <button class="rg-tog ${on ? 'on' : ''}" data-act="togglecat" data-cat="${k}" aria-label="${on ? 'Hide' : 'Show'} ${esc(c.label)}"></button></div></div>`;
 }
 function viewCategories() {
@@ -925,36 +928,14 @@ function confirmSheet(title, body, okLabel, onOk, danger = true) {
   s.querySelectorAll('[data-cs]').forEach(b => b.onclick = e => { e.stopPropagation(); closeSheet(); if (b.dataset.cs === 'ok') onOk(); else render(); });
 }
 function openCatEditor(id) {
+  const bi = id && BUILTIN_CATS[id] ? allMyCats().find(([k]) => k === id)?.[1] : null;   // v1.44: built-ins can change name and icon
+  if (bi) return openBuiltinEditor(id, bi);
   const ex = id ? customCats().find(c => c.id === id) : null;
   const st = ex ? { ...ex, places: [...(ex.places || [])], ring: ringOfCat(ex.id)?.id || '' } : { label: '', icon: 'i:' + ICON_LIB[0], color: CAT_COLORS[6], goal: 40, places: ['home'], ring: '' };
   const s = $('#sheet');
   // v1.28.1: "Select custom…" — type 1–2 emoji. Typing only updates the preview and counter (no redraw),
   // so the iPhone keyboard stays up.
-  const openCustomEmoji = () => {
-    const start = isLineIc(st.icon) ? '' : st.icon;
-    s.innerHTML = `<div class="backdrop" data-act="close"></div>
-    <form class="panel" id="emoForm">
-      <div class="panel-h"><button type="button" class="link" data-emo-back>‹ Back</button><b>Custom emoji</b><button class="link strong" data-emo-done>Done</button></div>
-      <div class="cat-big" style="background:color-mix(in srgb, ${st.color} 22%, transparent)"></div>
-      <input name="emo" class="emo-input" value="${esc(start)}" placeholder="🙂" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="Custom emoji">
-      <div class="emo-count muted small"></div>
-      <p class="muted small center">Use the emoji key 🌐 on your keyboard. Up to 2 emoji.</p>
-    </form>`;
-    s.classList.remove('hidden');
-    const f = $('#emoForm'), inp = f.emo, big = f.querySelector('.cat-big'), cnt = f.querySelector('.emo-count'), done = f.querySelector('[data-emo-done]');
-    const sync = () => {
-      const g = onlyEmoji(inp.value), v = g.join('');
-      if (inp.value !== v) { inp.value = v; try { inp.setSelectionRange(v.length, v.length); } catch {} }
-      big.innerHTML = g.length ? icHTML(v) : '<span class="muted">?</span>';
-      cnt.textContent = `${g.length} of 2 emoji`;
-      done.disabled = !g.length; done.classList.toggle('off', !g.length);
-      return v;
-    };
-    inp.addEventListener('input', sync); sync();
-    f.querySelector('[data-emo-back]').onclick = () => draw();
-    f.onsubmit = e => { e.preventDefault(); const v = sync(); if (!v) return; st.icon = v; draw(); };
-    setTimeout(() => inp.focus(), 60);
-  };
+  const openCustomEmoji = () => pickEmoji(st.icon, st.color, v => { if (v) st.icon = v; draw(); });
   const draw = () => {
     s.innerHTML = `<div class="backdrop" data-act="close"></div>
     <form class="panel" id="catForm">
@@ -964,13 +945,13 @@ function openCatEditor(id) {
       <div class="label">Icon</div>
       <div class="emo-wrap"><div class="emo-grid ic-grid">${ICON_LIB.map(k => `<button type="button" class="${st.icon === 'i:' + k ? 'on' : ''}" data-emo="i:${k}" aria-label="${k}">${svgIc(k)}</button>`).join('')}</div>
         <button type="button" class="emo-custom ${isLineIc(st.icon) ? '' : 'on'}" data-custom>${isLineIc(st.icon) ? 'Use an emoji instead…' : `Emoji: ${esc(st.icon)} · Change`}</button></div>
-      <div class="label">Colour</div>
-      <div class="swatches">${CAT_COLORS.map(c => `<button type="button" class="${c === st.color ? 'on' : ''}" data-col="${c}" style="background:${c}" aria-label="Colour"></button>`).join('')}</div>
+      <div class="label">Color</div>
+      <div class="swatches">${CAT_COLORS.map(c => `<button type="button" class="${c === st.color ? 'on' : ''}" data-col="${c}" style="background:${c}" aria-label="Color"></button>`).join('')}</div>
       <div class="label">Counts toward</div>
       <div class="chips">${[...ringDefs().map(r => [r.id, `${ricon(r)} ${esc(r.name)}`]), ['', 'No ring']].map(([v, l]) => `<button type="button" class="pill ${st.ring === v ? 'on' : ''}" data-ring="${v}">${l}</button>`).join('')}</div>
       <div class="label">Where can you do it?</div>
       <div class="chips">${PLACE_CHIPS.map(([v, l]) => `<button type="button" class="pill ${st.places.includes(v) ? 'on' : ''}" data-place="${v}">${l}</button>`).join('')}</div>
-      ${ex ? '<button type="button" class="danger" data-delcat>Delete category</button>' : ''}
+      ${ex ? `<div class="cat-acts"><button type="button" class="btn-wide" data-hidecat>${hiddenCats().has(ex.id) ? 'Show category' : 'Hide category'}</button><button type="button" class="danger" data-delcat>Delete category</button></div>` : ''}
     </form>`;
     s.classList.remove('hidden');
     const f = $('#catForm');
@@ -981,6 +962,7 @@ function openCatEditor(id) {
     f.querySelectorAll('[data-ring]').forEach(b => b.onclick = () => { keep(); st.ring = b.dataset.ring; draw(); });
     f.querySelectorAll('[data-place]').forEach(b => b.onclick = () => { keep(); const v = b.dataset.place; st.places = st.places.includes(v) ? st.places.filter(x => x !== v) : [...st.places, v]; draw(); });
     f.querySelector('[data-delcat]')?.addEventListener('click', () => deleteCategory(ex.id));
+    f.querySelector('[data-hidecat]')?.addEventListener('click', () => { closeSheet(); toggleCategory(ex.id); });
     f.onsubmit = e => {
       e.preventDefault(); const label = f.label.value.trim(); if (!label) return;
       const def = { id: ex ? ex.id : 'c_' + uid().slice(0, 8), label, icon: st.icon, color: st.color, goal: st.goal, places: st.places };
@@ -988,6 +970,61 @@ function openCatEditor(id) {
       const p = { ...prefs(), catPrefs: { ...raw, custom, order: ex ? (raw.order || []) : [...allMyCats().map(([k]) => k), def.id] } };
       p.rings = ringDefs().map(r => ({ id: r.id, name: r.name, icon: r.icon, color: r.color, goal: r.goal, cats: [...r.cats.filter(c => c !== def.id), ...(r.id === st.ring ? [def.id] : [])] }));   // v1.31.4
       closeSheet(); upsertItem(p); toast(ex ? 'Category saved' : `Added ${def.label}`);
+    };
+  };
+  draw();
+}
+// v1.44: a built-in category's editor — name and icon only (color comes from its ring); Reset puts both back
+function pickEmoji(cur, color, done) {   // v1.44: the Custom emoji screen, shared by both editors
+  const s = $('#sheet'), start = isLineIc(cur) ? '' : cur;
+  s.innerHTML = `<div class="backdrop" data-act="close"></div>
+  <form class="panel" id="emoForm">
+    <div class="panel-h"><button type="button" class="link" data-emo-back>‹ Back</button><b>Custom emoji</b><button class="link strong" data-emo-done>Done</button></div>
+    <div class="cat-big" style="background:color-mix(in srgb, ${color} 22%, transparent)"></div>
+    <input name="emo" class="emo-input" value="${esc(start)}" placeholder="🙂" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="Custom emoji">
+    <div class="emo-count muted small"></div>
+    <p class="muted small center">Use the emoji key 🌐 on your keyboard. Up to 2 emoji.</p>
+  </form>`;
+  s.classList.remove('hidden');
+  const f = $('#emoForm'), inp = f.emo, big = f.querySelector('.cat-big'), cnt = f.querySelector('.emo-count'), btn = f.querySelector('[data-emo-done]');
+  const sync = () => {
+    const g = onlyEmoji(inp.value), v = g.join('');
+    if (inp.value !== v) { inp.value = v; try { inp.setSelectionRange(v.length, v.length); } catch {} }
+    big.innerHTML = g.length ? icHTML(v) : '<span class="muted">?</span>';
+    cnt.textContent = `${g.length} of 2 emoji`; btn.disabled = !g.length; btn.classList.toggle('off', !g.length);
+    return v;
+  };
+  inp.addEventListener('input', sync); sync();
+  f.querySelector('[data-emo-back]').onclick = () => done(null);
+  f.onsubmit = e => { e.preventDefault(); const v = sync(); if (v) done(v); };
+  setTimeout(() => inp.focus(), 60);
+}
+function openBuiltinEditor(id, c) {
+  const base = BUILTIN_CATS[id], st = { label: c.label, icon: c.icon }, s = $('#sheet');
+  const draw = () => {
+    const changed = st.label !== base.label || st.icon !== base.icon;
+    s.innerHTML = `<div class="backdrop" data-act="close"></div>
+    <form class="panel" id="catForm">
+      <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Edit category</b><button class="link strong">Save</button></div>
+      <div class="cat-big" style="background:color-mix(in srgb, ${ringColor(id)} 22%, transparent)">${icHTML(st.icon)}</div>
+      <input name="label" required value="${esc(st.label)}" placeholder="${esc(base.label)}" autocomplete="off" maxlength="24">
+      <div class="label">Icon</div>
+      <div class="emo-wrap"><div class="emo-grid ic-grid">${[base.icon.slice(2), ...ICON_LIB.filter(k => 'i:' + k !== base.icon)].map(k => `<button type="button" class="${st.icon === 'i:' + k ? 'on' : ''}" data-emo="i:${k}" aria-label="${k}">${svgIc(k)}</button>`).join('')}</div>
+        <button type="button" class="emo-custom ${isLineIc(st.icon) ? '' : 'on'}" data-custom>${isLineIc(st.icon) ? 'Use an emoji instead…' : `Emoji: ${esc(st.icon)} · Change`}</button></div>
+      ${changed ? `<button type="button" class="link reset-cat" data-reset>Reset to ${esc(base.label)}</button>` : ''}
+      <p class="muted small cat-note">Built-in category · its color comes from its ring (Activity → Edit rings)</p>
+      <div class="cat-acts"><button type="button" class="btn-wide" data-hidecat>${hiddenCats().has(id) ? 'Show category' : 'Hide category'}</button></div>
+    </form>`;
+    s.classList.remove('hidden');
+    const f = $('#catForm'), keep = () => { st.label = f.label.value; };
+    f.querySelectorAll('[data-emo]').forEach(b => b.onclick = () => { keep(); st.icon = b.dataset.emo; draw(); });
+    f.querySelector('[data-custom]').onclick = () => { keep(); pickEmoji(st.icon, ringColor(id), v => { if (v) st.icon = v; draw(); }); };
+    f.querySelector('[data-reset]')?.addEventListener('click', () => { st.label = base.label; st.icon = base.icon; draw(); });
+    f.querySelector('[data-hidecat]').onclick = () => { closeSheet(); toggleCategory(id); };
+    f.onsubmit = e => {
+      e.preventDefault(); const label = f.label.value.trim() || base.label, names = { ...(catPrefsRaw().names || {}) };
+      if (label === base.label && st.icon === base.icon) delete names[id]; else names[id] = { label, icon: st.icon };
+      closeSheet(); saveCatPrefs({ names }); render(); toast('Category saved');
     };
   };
   draw();
@@ -1230,8 +1267,7 @@ function shoppingListsSection(kind = 'shopping') {
   if (!all.length) h += `<p class="empty small-empty">${arch ? 'No open lists.' : 'No lists yet. Group tasks into lists and share with others.'}</p>`;
   else { const stack = all.length > 4, shown = stack ? all.slice(0, 3) : all;
     h += `<div class="lgrid">${shown.map(listGridCard).join('')}${stack ? `<div class="lstack" role="button" tabindex="0" data-act="alllists" data-kind="${kind}"><div class="lcard"><div class="ls-ic"><span></span><span></span><span></span></div><b class="ls-t">Other lists</b><span class="lc-by">${all.length - 3} more · see all ${all.length}</span></div></div>` : ''}</div>`; }
-  if (arch) h += `<button class="cmp-row" data-act="archive" data-kind="${kind}"><span class="ci">${ARCHIVE_IC}</span>Archived<span class="n">${arch}</span><span class="chev">›</span></button>`;
-  return h;
+  return h;   // v1.44: Archived moved to the category's ⋯ menu
 }
 function viewArchived(cat) {
   const done = completedLists(cat), gone = leftCopies(cat), name = CATS[cat]?.label || '';
@@ -1418,7 +1454,7 @@ function openAddToListSheet(l) {
 // ── Home (v1.27.2 / v1.27.3 / v1.27.6) ──────────────────────────────────────
 const othersShared = i => (i.hh || i.sl) && i.assignee && i.assignee !== user?.id;   // someone else's shared task
 const mineShared = i => !!i.sl && i.assignee === user?.id;
-// due-date reason chip, coloured by how close the deadline is
+// due-date reason chip, colored by how close the deadline is
 function dueReason(i) {
   const du = daysUntil(i); if (du === null || i.cat === 'daily') return null;
   if (du < 0) return ['from', fromLabel(du)];
@@ -1434,7 +1470,7 @@ function recommend(i, behind, place) {
   else if (du === null && i.cat !== 'daily') s += 12;   // v1.30.4: no deadline ≈ due in a few days
   if (mineShared(i)) { s += 35; why.push(['me', 'Assigned to you']); }
   const dr = dueReason(i); if (dr) why.push(dr);
-  if (behind?.has(i.cat)) { s += 12; why.push(['cu', `Catch up · ${behind.get(i.cat)}`]); }
+  if (behind?.has(i.cat)) { s += 12; why.push(['cu', 'Catch up']); }   // v1.44: no ring name
   s += ({ high: 30, medium: 15, low: 5 })[i.priority] || 0;
   if (i.priority === 'high') why.push(['hp', 'High priority']);
   if (i.cat === 'daily') s += 18;
@@ -1992,7 +2028,7 @@ function gotoItem(id) {
 const profileName = () => (user?.user_metadata?.name || meta.name || '').trim();
 // Profile circle: initials on a color picked from the name (stable per name)
 const AVATAR_COLORS = ['#e2602f', '#3a86c8', '#2e9d63', '#8e5bd0', '#d0457a', '#c98a12', '#13867f', '#5b6bd8'];
-// v1.26.2: chosen avatar = { initials, color, pattern, photo }; anyone without one keeps automatic initials + colour
+// v1.26.2: chosen avatar = { initials, color, pattern, photo }; anyone without one keeps automatic initials + color
 const AV_PRESET_COLORS = ['#3a86c8', '#2e9d63', '#e2602f', '#8e5bd0', '#d0457a', '#c98a12', '#13867f', '#5b6bd8', '#1c1c1e', '#ff6b6b'];
 const AV_PATTERNS = {
   solid: c => c,
@@ -2075,7 +2111,7 @@ function openAvatarEditor() {
       <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Avatar</b><button class="link strong" data-av="done">${st.busy ? 'Saving…' : 'Done'}</button></div>
       <div class="av-preview" style="background:${a.bg}">${avInner(a)}</div>
       <label>Initials<input name="initials" maxlength="2" value="${esc(st.initials)}" autocapitalize="characters" autocomplete="off"></label>
-      <div><div class="label">Colour</div><div class="av-swatches">${AV_PRESET_COLORS.map(c => `<button class="av-sw ${c === st.color ? 'on' : ''}" data-av="color" data-v="${c}" style="background:${c}" aria-label="Colour"></button>`).join('')}</div></div>
+      <div><div class="label">Color</div><div class="av-swatches">${AV_PRESET_COLORS.map(c => `<button class="av-sw ${c === st.color ? 'on' : ''}" data-av="color" data-v="${c}" style="background:${c}" aria-label="Color"></button>`).join('')}</div></div>
       <div><div class="label">Pattern</div><div class="av-swatches">${Object.keys(AV_PATTERNS).map(k => `<button class="av-sw av-pat ${k === st.pattern ? 'on' : ''}" data-av="pattern" data-v="${k}" style="background:${AV_PATTERNS[k](st.color)}" aria-label="${k}"></button>`).join('')}</div></div>
       <div><div class="label">Photo</div>${user ? `<div class="av-photo-btns">
         <label class="btn">Choose photo<input type="file" accept="image/*" data-av="file" hidden></label>
@@ -2396,6 +2432,27 @@ function runListAct(act, id) {
   else if (act === 'delcopy') { const c = leftCopyById(id); if (c) confirmSheet(`Delete your copy of “${c.name}”?`, 'This removes it from Archived. It doesn’t affect the shared list.', 'Delete copy', () => { upsertItem({ ...c, deleted: true }); if (ui.openList === id) { ui.openList = null; render(); } toast('Copy deleted'); }); }
 }
 const closeListMenu = () => document.getElementById('lpMenu')?.remove();
+// v1.44: ⋯ next to a category's title — Archived lists (count; greyed when empty) and Category settings
+function openCatMenu(btn) {
+  closeListMenu(); const cat = ui.tab; if (!CATS[cat]) return;
+  const hasLists = cat !== 'daily', arch = hasLists ? completedLists(cat).length + leftCopies(cat).length : 0;
+  const acts = [...(hasLists ? [['archive', 'Archived lists', arch ? `<span class="cm-n">${arch}</span>${ARCHIVE_IC}` : ARCHIVE_IC, arch ? '' : 'off']] : []),
+    ['editcat', 'Edit category', PEN_SM_IC, ''], ['hidecat', 'Hide category', HIDE_SM_IC, ''],
+    ...(CATS[cat].custom ? [['delcat', 'Delete category', TRASH_SM_IC, 'red']] : [])];
+  const r = btn.getBoundingClientRect(), w = Math.min(250, innerWidth - 32), left = Math.max(16, Math.min(r.right - w, innerWidth - w - 16));
+  const wrap = document.createElement('div'); wrap.id = 'lpMenu';
+  wrap.innerHTML = `<div class="cm-scrim light" data-lp="close"></div><div class="cm-menu" role="menu" style="top:${r.bottom + 6}px;left:${left}px;width:${w}px">${acts.map(([a, l, ic, cls]) => `<button type="button" role="menuitem" class="${cls}" data-lp="${a}" ${cls === 'off' ? 'disabled' : ''}><span>${esc(l)}${cls === 'off' ? '<small>No archived lists yet</small>' : ''}</span><span class="cm-ic">${ic}</span></button>`).join('')}</div>`;
+  document.body.appendChild(wrap);
+  wrap.addEventListener('click', e => { e.stopPropagation(); const b = e.target.closest('[data-lp]'); if (!b) return; closeListMenu();
+    if (b.dataset.lp === 'archive') { ui.nav = 'fwd'; ui.archPage = cat; ui.openList = null; ui.listsPage = null; render(); window.scrollTo(0, 0); }
+    else if (b.dataset.lp === 'editcat') openCatEditor(cat);
+    else if (b.dataset.lp === 'hidecat') toggleCategory(cat);
+    else if (b.dataset.lp === 'delcat') deleteCategory(cat); });
+}
+const SM_SVG = p => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const PEN_SM_IC = SM_SVG('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>');
+const HIDE_SM_IC = SM_SVG('<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6 0 9.5 7 9.5 7a17 17 0 0 1-3 3.8M6.4 6.4A17 17 0 0 0 2.5 12S6 19 12 19a9.6 9.6 0 0 0 4.2-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>');
+const TRASH_SM_IC = SM_SVG('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>');
 function openListMenu(el, id, fresh = false) {
   closeListMenu(); const acts = listMenuActs(id); if (!acts.length) return;
   try { navigator.vibrate?.(10); } catch {}
@@ -3129,6 +3186,7 @@ document.addEventListener('click', async e => {
   else if (act === 'alllists') { ui.nav = 'fwd'; ui.listsPage = a.dataset.kind; ui.openList = null; render(); window.scrollTo(0, 0); }
   else if (act === 'alllists-back') { ui.nav = 'back'; ui.listsPage = null; render(); window.scrollTo(0, 0); }
   else if (act === 'tack') toggleTack(a.dataset.id);
+  else if (act === 'catmenu') openCatMenu(a);
   else if (act === 'archive') { ui.nav = 'fwd'; ui.archPage = a.dataset.kind; ui.openList = null; ui.listsPage = null; render(); window.scrollTo(0, 0); }
   else if (act === 'archive-back') { ui.nav = 'back'; ui.archPage = null; render(); window.scrollTo(0, 0); }
   else if (act === 'openleft') { const c = leftCopyById(a.dataset.id); if (c) { const k = CATS[c.kind] ? c.kind : 'general'; if (ui.archPage !== k) ui.archPage = null; ui.nav = 'fwd'; ui.tab = k; ui.openList = c.id; meta.tab = k; persist(); render(); window.scrollTo(0, 0); } }

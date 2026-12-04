@@ -1120,3 +1120,32 @@ div.nf-row { cursor: pointer; }
 .nf-t small .lic, .lc-nm .lic { width: 1em; height: 1em; }
 /* v1.43: sheet sections keep their full height (the icon grid was being squeezed and cropped) */
 .panel > *, .panel .sub-view > * { flex-shrink: 0; }
+
+/* ── v1.44 ───────────────────────────────────────────────────────────────── */
+/* ⋯ next to a category's title opens a small menu */
+.top #catMore { flex: none; margin-left: -6px; display: grid; place-items: center; background: none; color: var(--text); }
+.top #catMore.hidden { display: none; }
+.cm-scrim.light { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.cm-menu .cm-ic { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+.cm-menu .cm-ic svg { width: 20px; height: 20px; }
+.cm-menu .cm-n { font-size: 15px; }
+.cm-menu button span small { display: block; font-size: 12.5px; color: var(--muted); margin-top: 1px; }
+.cm-menu button.off { opacity: 1; } .cm-menu button.off > span:first-child { color: var(--muted); }
+.top #catMore { width: 30px; margin-left: -8px; }
+@media (max-width: 430px) { .top:has(#catMore:not(.hidden)) { gap: 8px; } .top:has(#catMore:not(.hidden)) .bell-btn { margin-right: 6px; } }
+/* category editor: Hide / Delete at the bottom, Reset for renamed built-ins */
+.cat-acts { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.cat-acts .btn-wide, .cat-acts .danger { margin-top: 0; }
+.reset-cat { align-self: flex-start; margin: -4px 4px 0; font-size: 15px; }
+.cat-note { margin: 0 4px; }
+.cm-menu .red .cm-ic { color: var(--bad); }
+.cat-row-main:not(:disabled) { cursor: pointer; }
+/* v1.44: priority = a colored stripe on the left edge; no row tint, no flag (the check circle keeps its color) */
+:root { --pf-high: #e5483d; --pf-medium: #f29a0a; --pf-low: #3b7ddd; }
+.item.p-high, .item.p-medium, .item.p-low { background: var(--card); }
+.item.p-high   { box-shadow: inset 4px 0 0 var(--pf-high); }
+.item.p-medium { box-shadow: inset 4px 0 0 var(--pf-medium); }
+.item.p-low    { box-shadow: inset 4px 0 0 var(--pf-low); }
+.item.p-high .check { border-color: var(--pf-high); } .item.p-medium .check { border-color: var(--pf-medium); } .item.p-low .check { border-color: var(--pf-low); }
+.item.checked[class*=p-] { box-shadow: none; }
+.vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

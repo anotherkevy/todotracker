@@ -4,6 +4,29 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.44.0',
+    date: '2026-12-03',
+    released: '2026-12-03T18:49:52-08:00',
+    highlights: [
+      'A ⋯ menu on every category: Archived lists, Edit, Hide and Delete',
+      'Rename any category and change its icon, built-in ones too',
+      'Priority is a colored stripe on the left of a task',
+    ],
+    changes: [
+      'Tap ⋯ next to a category\'s name for Archived lists (it replaces the Archived row under the lists), Edit category, Hide category and, for your own categories, Delete category',
+      'Built-in categories can be renamed and given a new icon (Reset puts them back). Their tasks, ring and smart entry stay the same. In Settings → Categories you can tap them too',
+      'Your own categories have Hide and Delete at the bottom of their editor',
+      'Priority shows as a stripe on the left edge of a task in red, orange or blue, instead of the flag and the tinted row. The circle keeps its color',
+      'The Recommended chip says just "Catch up"',
+      'Spelling: "Color" everywhere',
+    ],
+    shots: [
+      { src: 'whatsnew/1.44.0-menu.jpg', caption: 'Category menu' },
+      { src: 'whatsnew/1.44.0-rename.jpg', caption: 'Rename a category' },
+      { src: 'whatsnew/1.44.0-priority.jpg', caption: 'Priority stripe' },
+    ],
+  },
+  {
     version: '1.43.0',
     date: '2026-12-03',
     released: '2026-12-03T14:36:22-08:00',
@@ -99,11 +122,11 @@ window.LIFETODO_CHANGELOG = [
     date: '2026-12-02',
     released: '2026-12-02T23:57:35-08:00',
     highlights: [
-      'Priority shows as a small coloured flag',
+      'Priority shows as a small colored flag',
       'Tap the after-hours card on Home to open Do Not Disturb settings',
     ],
     changes: [
-      'Tasks show a small flag in the priority colour (red high, orange medium, blue low) instead of a "High" / "Medium" / "Low" label. On Home, the "High priority" reason is now a red flag',
+      'Tasks show a small flag in the priority color (red high, orange medium, blue low) instead of a "High" / "Medium" / "Low" label. On Home, the "High priority" reason is now a red flag',
       'The after-hours / Do Not Disturb card on Home has a › and opens Settings right at Do Not Disturb, which glows briefly so it is easy to spot. Swipe back to return Home',
     ],
     shots: [
@@ -195,7 +218,7 @@ window.LIFETODO_CHANGELOG = [
       'Reminders no longer list overdue tasks',
       'Missed deadlines no longer take points away',
       'Checking off a task shows its name and when it is next due, with Undo',
-      'Side menu counts are plain grey numbers, and colours are a little softer',
+      'Side menu counts are plain gray numbers, and colors are a little softer',
     ],
     shots: [
       { src: 'whatsnew/1.34.0-notifications.jpg', caption: 'Notifications' },
@@ -246,7 +269,7 @@ window.LIFETODO_CHANGELOG = [
     ],
     changes: [
       'Activity now tracks 4 rings, each adding up several categories: Home (Household, General), Lifestyle (Gym, Daily), Money & admin (Finance, Desk) and Errands (Errands, Shopping)',
-      'Edit rings: rename a ring, change its icon and weekly goal, move categories between rings and pick a colour no other ring uses',
+      'Edit rings: rename a ring, change its icon and weekly goal, move categories between rings and pick a color no other ring uses',
       'Your own categories choose which ring they count toward in Settings → Categories',
       'Tap a ring to see its week, month, streak and open tasks from all its categories',
       'Pin a list with the ☆ next to its name or on its card; pinned lists get their own section on Pinned',
@@ -321,7 +344,7 @@ window.LIFETODO_CHANGELOG = [
     ],
     changes: [
       'Scheduled now has two sections. Current cycle: repeating tasks that are out now; check them off here, and untick one the same day to undo it (points and due date go back)',
-      'Upcoming: repeating tasks waiting for their next cycle. They can\'t be checked off yet; tap Skip to skip the next cycle (the row greys out), and ↺ to bring it back',
+      'Upcoming: repeating tasks waiting for their next cycle. They can\'t be checked off yet; tap Skip to skip the next cycle (the row grays out), and ↺ to bring it back',
       'A skipped cycle doesn\'t show on Home, in its category, in reminders or as overdue',
       'Categories: "Select custom…" under the emoji grid lets you type 1 or 2 emoji for your own category (replaces the old "type any emoji" field, which didn\'t work on iPhone)',
       'On computers the tasks are centred between the side menu and the right bar; the bar, + and your avatar sit on the right edge',
@@ -346,14 +369,14 @@ window.LIFETODO_CHANGELOG = [
     ],
     changes: [
       'Home: "Recommended" shows your top tasks with reasons (assigned to you, due soon, a category to catch up on, high priority); tap "Not now" to hide one until tomorrow',
-      'Due chips are coloured by how close the deadline is: red today or overdue, orange tomorrow, yellow this week',
+      'Due chips are colored by how close the deadline is: red today or overdue, orange tomorrow, yellow this week',
       'Home: "Due now" lists overdue tasks and anything due today or tomorrow morning',
       'Home: "Catch up" gently shows up to 3 categories that are behind on this week\'s goal — tap one to see it in Activity',
       'Pick where you are (Home, At my desk, Out & about, Gym, Store) from the pill under the greeting; tasks you can do there move to the top and the greeting changes',
       'After an hour the app asks "Still at the gym?" — tap No to pick where you are now',
       'Lists in every category except Daily: make one, share it, and assign items inside a shared list',
       'Household is no longer shared as a whole. Your shared Household moved into the shared list "Our home" with the same people, tasks and history',
-      'Settings → Categories: turn categories off, drag to reorder, and add your own with an emoji, name, ring colour, weekly goal and places',
+      'Settings → Categories: turn categories off, drag to reorder, and add your own with an emoji, name, ring color, weekly goal and places',
       'Activity: tap a ring to see that category\'s week, month, streak and open tasks',
       'Day rings are never "behind" — closing one earns +5 bonus points',
       'Reminders now include tasks in your shared lists and skip hidden categories',
@@ -382,7 +405,7 @@ window.LIFETODO_CHANGELOG = [
       'Home shows this week\'s rings and points out the category you\'re behind on',
       'Your daily score, goal, calendar and streak are still on Activity',
       'Settings: Account and Cloud sync are now one section; tap ✎ next to your name to change it',
-      'Tap your avatar to pick initials, a colour and a pattern, or add a photo — people you share with see it too',
+      'Tap your avatar to pick initials, a color and a pattern, or add a photo — people you share with see it too',
     ],
     shots: [
       { src: 'whatsnew/1.26.0-rings.jpg', caption: 'Category rings' },
