@@ -4,6 +4,23 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.48.0',
+    date: '2026-12-03',
+    released: '2026-12-03T23:33:42-08:00',
+    highlights: [
+      'Round ‹ and ✓ buttons replace Cancel and Save',
+      'Smoother task dragging on Favorites',
+    ],
+    changes: [
+      'Every pop-up sheet has a round ‹ to go back or cancel and a round ✓ to save, add or confirm',
+      'On Favorites, tasks and lists now move straight up and down while you drag them, and swap places cleanly. Category cards still move freely',
+    ],
+    shots: [
+      { src: 'whatsnew/1.48.0-sheet.jpg', caption: 'Round buttons' },
+      { src: 'whatsnew/1.48.0-drag.jpg', caption: 'Dragging a task' },
+    ],
+  },
+  {
     version: '1.47.0',
     date: '2026-12-03',
     released: '2026-12-03T23:03:33-08:00',

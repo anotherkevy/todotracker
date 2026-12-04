@@ -1215,3 +1215,19 @@ div.nf-row { cursor: pointer; }
 .row-tack { display: inline-flex; color: var(--accent); line-height: 0; }
 .row-tack svg { width: 14px; height: 14px; }
 #view .swipe > .item { -webkit-touch-callout: none; }
+/* v1.47.1: rows being dragged lift without scaling (they only move up and down) */
+.fav-sort:not(.pin-grid) > .fav-dragging { transform-origin: center; }
+
+/* ── v1.48 ───────────────────────────────────────────────────────────────── */
+/* sheet headers: round ‹ (cancel / back) and ✓ (save), like the list page's floating buttons */
+.panel-h { padding: 12px 0 8px; align-items: center; }
+.panel-h b { font-size: 17px; }
+.panel-h .ph-sp { width: 44px; height: 44px; flex: none; }
+.ph-round { width: 44px; height: 44px; flex: none; border-radius: 50% !important; padding: 0 !important; display: grid; place-items: center; color: var(--text) !important;
+  background: color-mix(in srgb, var(--card) 88%, transparent) !important; border: .5px solid color-mix(in srgb, var(--text) 14%, transparent) !important;
+  box-shadow: 0 1px 6px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.05); }
+.ph-round svg { pointer-events: none; }
+.ph-round:not(.ph-ok) svg { margin-left: -2px; }
+.ph-round.ph-ok { color: var(--accent) !important; }
+.ph-round:active { transform: scale(.94); }
+.ph-round:disabled, .ph-round.off { color: var(--muted) !important; opacity: .6; }

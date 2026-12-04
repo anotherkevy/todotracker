@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.47.0';
+const APP_VERSION = '1.48.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -3581,6 +3581,20 @@ document.addEventListener('click', e => { const go = e.target.closest('[data-swi
 // v1.32.2: ignore tiny scrolls (iPhone address bar / rubber-band); close once the page really moves
 document.addEventListener('scroll', () => { if (swOpen && Math.abs(window.scrollY - (swOpen.y ?? window.scrollY)) > 10) closeSwipe(); }, { passive: true });
 
+// ── v1.48: sheet headers use round buttons (like the list page's ‹): the left Cancel / ‹ Back becomes a round ‹,
+// the right confirm (Save, Add, Create, Done…) a round ✓. The words stay as accessible labels. "Clear" stays text.
+const CHECK_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+function roundHeaders(root) {
+  root.querySelectorAll('.panel-h:not([data-rh])').forEach(h => {
+    h.dataset.rh = '1';
+    const k = [...h.children], l = k[0], r = k.length > 1 ? k[k.length - 1] : null;
+    if (l?.tagName === 'BUTTON' && /^(cancel|‹ back|done)$/i.test(l.textContent.trim())) { l.setAttribute('aria-label', l.textContent.trim().replace('‹ ', '')); l.classList.add('ph-round'); l.innerHTML = BACK_IC; }
+    else if (l?.tagName === 'SPAN' && !l.textContent.trim()) l.classList.add('ph-sp');
+    if (r?.tagName === 'BUTTON' && !/^clear$/i.test(r.textContent.trim())) { r.setAttribute('aria-label', r.textContent.trim()); r.classList.add('ph-round', 'ph-ok'); r.innerHTML = CHECK_IC; }
+  });
+}
+new MutationObserver(() => roundHeaders(document.getElementById('sheet'))).observe(document.getElementById('sheet'), { childList: true, subtree: true });
+
 // ── v1.47: Favorites — press and hold to edit, then drag cards and rows in place ──
 // A hold (480 ms; 220 ms once editing) on anything in a .fav-sort picks it up. The first hold turns on edit mode
 // (the page redraws with − badges and Done; the item is picked up again by its id). The item follows the finger
@@ -3606,14 +3620,21 @@ function favLift() {
 function favMove(x, y) {
   if (!fav) return; fav.x = x; fav.y = y;
   if (!fav.active) { if (Math.hypot(x - fav.x0, y - fav.y0) > 8) { clearTimeout(fav.timer); fav = null; } return; }
-  const { el, cont } = fav;
-  const follow = () => { el.style.transition = 'none'; el.style.transform = ''; const r = el.getBoundingClientRect(); el.style.transform = `translate(${Math.round(x - fav.gx - r.left)}px, ${Math.round(y - fav.gy - r.top)}px) scale(1.04)`; };
+  const { el, cont } = fav, rows = !cont.classList.contains('pin-grid');   // v1.47.1: lists and tasks move up and down only; category cards move freely
+  const follow = () => { el.style.transition = 'none'; el.style.transform = ''; const r = el.getBoundingClientRect();
+    el.style.transform = rows ? `translateY(${Math.round(y - fav.gy - r.top)}px)` : `translate(${Math.round(x - fav.gx - r.left)}px, ${Math.round(y - fav.gy - r.top)}px) scale(1.04)`; };
   follow();
-  const kids = [...cont.children], me = kids.indexOf(el);
-  const hit = kids.find(s => { if (s === el) return false; const r = s.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
-  if (!hit) return;
-  const firsts = kids.filter(c => c !== el).map(c => [c, c.getBoundingClientRect()]);
-  if (kids.indexOf(hit) > me) hit.after(el); else hit.before(el);
+  const kids = [...cont.children], me = kids.indexOf(el), firsts = kids.filter(c => c !== el).map(c => [c, c.getBoundingClientRect()]);
+  if (rows) {   // like the old handle drag: place the row before the first sibling whose middle is below the dragged row's middle
+    const mid = (y - fav.gy) + el.offsetHeight / 2;
+    const target = kids.find(c => c !== el && mid < c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2) || null;
+    if (target ? el.nextElementSibling === target : cont.lastElementChild === el) return;
+    if (target) cont.insertBefore(el, target); else cont.appendChild(el);
+  } else {
+    const hit = kids.find(c => { if (c === el) return false; const r = c.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+    if (!hit) return;
+    if (kids.indexOf(hit) > me) hit.after(el); else hit.before(el);
+  }
   follow();
   for (const [c, r0] of firsts) { const r1 = c.getBoundingClientRect(), dx = r0.left - r1.left, dy = r0.top - r1.top; if (!dx && !dy) continue;
     c.style.transition = 'none'; c.style.transform = `translate(${dx}px, ${dy}px)`;
