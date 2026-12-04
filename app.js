@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.46.0';
+const APP_VERSION = '1.47.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -540,6 +540,7 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   if (it.cat !== 'shopping' && !showCat && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
   if (it.priority) m.unshift(`<span class="vh">${it.priority[0].toUpperCase() + it.priority.slice(1)} priority</span>`);   // v1.44: the edge stripe shows priority; this is for screen readers
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
+  if (isOpen(it) && taskTacks().includes(it.id) && CATS[ui.tab]) m.unshift(`<span class="row-tack" aria-label="Pinned">${TACK_IC(true)}</span>`);   // v1.47
   if (it.done && it.cleared) m.push('<span class="chip">Cleared · no points</span>');   // v1.45
   if (doneRep) { m.length = 0; m.push(`<span class="rchip r-ok">Done today</span>`, `<span>Next: ${fmtDate(it.due)}</span>`); if (showCat && CATS[it.cat]) m.push(`<span>${CATS[it.cat].icon}</span>`); }
   // v1.27.2: Recommended rows show their reason chips and a "Not now" link instead
@@ -617,7 +618,9 @@ function render() {
   else if (ui.tab === 'notifications') { $('#title').textContent = 'Notifications'; v.innerHTML = viewNotifications(); }
   else if (ui.tab === 'search') { $('#title').textContent = 'Search'; v.innerHTML = viewSearch(); wireSearch(); }
   else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = inviteBanner() + banner + viewCat(ui.tab); }
-  document.body.classList.toggle('in-list', !!v.querySelector('.lv-bar'));   // v1.46: list pages swap the title bar for the floating bar
+  document.body.classList.toggle('in-list', !!v.querySelector('.lv-bar'));
+  if (ui.tab !== 'pinned') ui.reorderMode = false;
+  v.classList.toggle('fav-edit', ui.tab === 'pinned' && !!ui.reorderMode);   // v1.47   // v1.46: list pages swap the title bar for the floating bar
   // Page-transition slide: forward (into a page) slides left, back slides right.
   if (ui.nav) { v.classList.remove('view-fwd', 'view-back'); void v.offsetWidth; v.classList.add(ui.nav === 'back' ? 'view-back' : 'view-fwd'); ui.nav = null; }
 }
@@ -638,37 +641,28 @@ function togglePinListId(id) {
   p.pinnedListIds = on ? cur.filter(x => x !== id) : [...cur, id]; upsertItem(p);
   toast(on ? `Removed ${l.name} from Favorites` : `★ Added ${l.name} to Favorites`);
 }
+// v1.47: no pencil — press and hold any favorite to start editing; then drag categories, lists and tasks
+// in place (cards stay cards). While editing, each item has a − to remove it, and Done ends it.
 function viewPinned() {
   const lists = pinnedLists(), plists = pinnedListIds().map(listById);
   const tasks = items.filter(i => i.pinned && !i.deleted && CATS[i.cat] && !hiddenNow(i));
   const open = tasks.filter(isOpen).sort(cmp), closed = tasks.filter(i => !isOpen(i));
-  const canReorderLists = lists.length > 1, canReorderPl = plists.length > 1, canReorderTasks = open.length > 1;
-  const canReorder = canReorderLists || canReorderPl || canReorderTasks;
-  if (!canReorder) ui.reorderMode = false;
-  // v1.31.1: pencil to edit the order; "Done" while reordering
-  const toggleBtn = canReorder ? (ui.reorderMode ? `<button class="link strong" data-act="reordermode">Done</button>` : `<button class="icon-link" data-act="reordermode" aria-label="Edit order">${PEN_IC}</button>`) : '';
-  let h = '', placed = false;
-  const head = t => { const x = `<div class="sec-h"><span>${t}</span>${placed ? '' : toggleBtn}</div>`; placed = !!toggleBtn; return x; };
+  if (!lists.length && !plists.length && !tasks.length) ui.reorderMode = false;
+  const ed = !!ui.reorderMode, x = (kind, id) => ed ? `<button type="button" class="fav-x" data-act="favremove" data-kind="${kind}" data-id="${id}" aria-label="Remove from Favorites">−</button>` : '';
+  const done = ed ? `<button class="link strong" data-act="reordermode">Done</button>` : '';
+  let h = ed ? '<p class="fav-hint">Drag to reorder</p>' : '', placed = false;
+  const head = t => { const y = `<div class="sec-h"><span>${t}</span>${placed ? '' : done}</div>`; placed = true; return y; };
   if (lists.length) {
-    h += head('Categories');
-    if (ui.reorderMode && canReorderLists) {
-      h += `<div class="list reorder-list reorder-on" data-reorder="lists">${lists.map(listReorderRow).join('')}</div>`;
-    } else {
-      h += `<div class="pin-grid">${lists.map(k => {
-        const n = items.filter(i => i.cat === k && isOpen(i)).length;
-        return `<div class="swipe swipe-card" data-id="${k}" data-swipe="unpin" data-kind="cat">${swipeBg('Remove from Favorites')}<button class="pin-card sw-item" data-tab="${k}"><span class="ic">${CATS[k].ic}</span><b>${CATS[k].label}</b><span>${n} open</span></button></div>`;
-      }).join('')}</div>`;
-    }
+    h += head('Categories') + `<div class="pin-grid fav-sort" data-reorder="lists">${lists.map(k => {
+      const n = items.filter(i => i.cat === k && isOpen(i)).length;
+      return `<div class="swipe swipe-card" data-id="${k}" data-swipe="unpin" data-kind="cat">${x('cat', k)}${swipeBg('Remove from Favorites')}<button class="pin-card sw-item" data-tab="${k}"><span class="ic">${CATS[k].ic}</span><b>${CATS[k].label}</b><span>${n} open</span></button></div>`;
+    }).join('')}</div>`;
   }
-  if (plists.length) {
-    h += head('Lists');
-    if (ui.reorderMode && canReorderPl) h += `<div class="list reorder-list reorder-on" data-reorder="plists">${plists.map(pinnedListReorderRow).join('')}</div>`;
-    else h += `<div class="list-cards">${plists.map(l => `<div class="swipe swipe-card" data-id="${l.id}" data-swipe="unpin" data-kind="list">${swipeBg('Remove from Favorites')}${listCard(l, { pinned: true })}</div>`).join('')}</div>`;
-  }
+  if (plists.length) h += head('Lists') + `<div class="list-cards fav-sort" data-reorder="plists">${plists.map(l => `<div class="swipe swipe-card" data-id="${l.id}" data-swipe="unpin" data-kind="list">${x('list', l.id)}${swipeBg('Remove from Favorites')}${listCard(l, { pinned: true })}</div>`).join('')}</div>`;
   if (open.length || closed.length) {
     h += head('Tasks');
-    if (open.length) h += `<div class="list reorder-list ${ui.reorderMode && canReorderTasks ? 'reorder-on' : ''}" data-reorder="tasks">${pinnedOrdered(open).map(i => row(i, { showCat: true, reorder: ui.reorderMode && canReorderTasks, unpin: true })).join('')}</div>`;
-    if (closed.length && !ui.reorderMode) h += `<div class="list">${closed.map(i => row(i, { showCat: true, unpin: true })).join('')}</div>`;
+    if (open.length) h += `<div class="list fav-sort" data-reorder="tasks">${pinnedOrdered(open).map(i => row(i, { showCat: true, unpin: true }).replace(/^(<div[^>]*>)/, '$1' + x('task', i.id))).join('')}</div>`;
+    if (closed.length) h += `<div class="list">${closed.map(i => row(i, { showCat: true, unpin: true })).join('')}</div>`;
   }
   if (!h) h = `<p class="empty">No favorites yet.<br><span class="small">Tap ☆ on any task, list, or next to a category's name to add it here.</span></p>`;
   return h;
@@ -1140,7 +1134,7 @@ function viewScore() {
 // ── Category views ──────────────────────────────────────────────────────────
 function viewCat(cat) {
   const all = items.filter(i => i.cat === cat && !i.deleted && !i.hh);
-  const open = all.filter(i => isOpen(i) && !hiddenNow(i)).sort(cmp);
+  const tk = taskTacks(), open = all.filter(i => isOpen(i) && !hiddenNow(i)).sort((a, b) => ((tk.includes(b.id) - tk.includes(a.id)) || (tk.indexOf(a.id) - tk.indexOf(b.id))) || cmp(a, b));   // v1.47: pinned tasks first
   const closed = all.filter(i => !isOpen(i));
   let h = '';
 
@@ -1234,6 +1228,8 @@ const allItemsBtn = (cat, n) => n > ALL_ITEMS_MAX ? `<button class="ai-more" dat
 // ── v1.40: list cards, the Other lists stack, the Lists page, list pins (📌) and recent order ──────────
 // Pins and "last used" times are yours (synced in prefs: listTacks = [ids], listUsed = { id: iso }).
 const listTacks = () => prefs().listTacks || [];
+const taskTacks = () => prefs().taskTacks || [];   // v1.47: tasks pinned to the top of their category's All items
+const toggleTaskTack = id => { const t = taskTacks(), on = t.includes(id); upsertItem({ ...prefs(), taskTacks: on ? t.filter(x => x !== id) : [id, ...t].slice(0, 200) }); toast(on ? 'Unpinned' : 'Pinned'); };
 const listUsedAt = id => (prefs().listUsed || {})[id] || '';
 function touchList(ids) {
   ids = (Array.isArray(ids) ? ids : [ids]).filter(Boolean); if (!ids.length || items.some(i => i.demo)) return;
@@ -1330,7 +1326,7 @@ function listRow(l) {
   const { done, total } = listProgress(l), on = listTacks().includes(l.id), when = listUsedAt(l.id) || listModifiedAt(l);
   return `<div class="lrow" role="button" tabindex="0" data-act="openlist" data-id="${l.id}"><span class="lc-ring">${listRing(done, total)}</span>
     <span class="lc-nm"><b>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</b><small>${listFaces(l)}${l.dflt ? `${total - done} to get` : total ? `${done} of ${total}` : 'Empty'}${when ? ` · ${esc(whenLabel(when))}` : ''}</small></span>
-    <button class="tack ${on ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${on}" aria-label="${on ? 'Unpin from the top' : 'Pin to the top'}">${TACK_IC(on)}</button></div>`;
+    <button class="tack ${on ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${on}" aria-label="${on ? 'Unpin' : 'Pin'}">${TACK_IC(on)}</button></div>`;
 }
 function viewAllLists(cat) {
   const all = activeLists(cat), t = listTacks(), pinned = all.filter(l => t.includes(l.id)), rest = all.filter(l => !t.includes(l.id)), name = CATS[cat]?.label || '';
@@ -1364,7 +1360,7 @@ function listDetailView(l) {
   // v1.40: ring + sharing next to the title; ⋯ opens List settings (name, stores, people); no bar or share link at the bottom
   const { its, done, total } = listProgress(l), kind = listKind(l), home = listHome(l) || 'general', by = listCreator(l);
   const fav = (prefs().pinnedListIds || []).includes(l.id), tack = listTacks().includes(l.id), stores = '';   // v1.41: no store chips (default lists replace them)
-  const acts = `<button class="lv-b tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin from the top' : 'Pin to the top'}">${TACK_IC(tack)}</button><button class="lv-b star-btn ${fav ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${fav ? 'Remove from Favorites' : 'Add to Favorites'}">${fav ? '★' : '☆'}</button>`
+  const acts = `<button class="lv-b tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin' : 'Pin'}">${TACK_IC(tack)}</button><button class="lv-b star-btn ${fav ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${fav ? 'Remove from Favorites' : 'Add to Favorites'}">${fav ? '★' : '☆'}</button>`
     + (l.dflt ? `<button class="lv-b" data-act="listmenu" data-id="${l.id}" aria-label="More">${MORE_IC}</button>` : `<button class="lv-b" data-act="editlist" data-id="${l.id}" aria-label="List settings">${MORE_IC}</button>`);
   let h = listBar(home, acts) + `<div class="ld-top"><span class="ld-ring">${listRing(done, total, 40)}</span><div class="ld-t"><h2>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</h2>
       ${l.shared ? `<div class="ld-sub">${listFaces(l)}${by ? `<span>Created by ${esc(by)}</span>` : ''}</div>` : ''}</div></div>
@@ -2504,7 +2500,8 @@ function listMenuActs(id) {
   const c = leftCopyById(id);
   if (c) return [rejoinPending(c) ? ['', 'Request sent', REJOIN_IC, 'off'] : ['rejoin', 'Ask to rejoin', REJOIN_IC], ['clone', 'Clone', CLONE_IC], ['delcopy', 'Delete copy', TRASH_IC, 'red']];
   const l = listById(id); if (!l) return [];
-  return [...(l.dflt ? [] : [['edit', 'Edit', PEN_IC]]), ['clone', 'Clone', CLONE_IC], ['reset', 'Reset', RESET_IC], ...(l.shared ? [] : [['clear', 'Clear list', CLEAR_IC]]), ...(l.shared && l.ownerId && l.ownerId !== user?.id ? [['leave', 'Leave', EXIT_IC, 'red']] : [])];
+  const tk = listTacks().includes(id), fv = pinnedListIds().includes(id);   // v1.47
+  return [['tack', tk ? 'Unpin' : 'Pin', TACK_IC(tk)], ['fav', fv ? 'Remove from Favorites' : 'Add to Favorites', STAR_SM_IC(fv)],...(l.dflt ? [] : [['edit', 'Edit', PEN_IC]]), ['clone', 'Clone', CLONE_IC], ['reset', 'Reset', RESET_IC], ...(l.shared ? [] : [['clear', 'Clear list', CLEAR_IC]]), ...(l.shared && l.ownerId && l.ownerId !== user?.id ? [['leave', 'Leave', EXIT_IC, 'red']] : [])];
 }
 // v1.45: Clear list — every item leaves the list and goes to the category's Completed tasks.
 // Items you had checked off keep their points; unchecked ones are marked done as "cleared" (no points).
@@ -2544,7 +2541,24 @@ function resetList(id) {
   }, false);
 }
 const RESET_IC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg>';
+const STAR_SM_IC = on => `<svg viewBox="0 0 24 24" width="20" height="20" fill="${on ? '#ffcc00' : 'none'}" stroke="${on ? '#ffcc00' : 'currentColor'}" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>`;
+// v1.47: press and hold a task in a category — Edit · Favorites · Pin · Delete
+function taskMenuActs(id) {
+  const it = byId(id); if (!it) return [];
+  const tk = taskTacks().includes(id);
+  return [['edit', 'Edit', PEN_IC], ['fav', it.pinned ? 'Remove from Favorites' : 'Add to Favorites', STAR_SM_IC(!!it.pinned)],
+    ...(isOpen(it) ? [['tack', tk ? 'Unpin' : 'Pin', TACK_IC(tk)]] : []), ['delete', 'Delete', TRASH_IC, 'red']];
+}
+function runTaskAct(act, id) {
+  const it = byId(id); if (!it) return;
+  if (act === 'edit') openSheet(it, false);
+  else if (act === 'fav') { upsertItem({ ...it, pinned: !it.pinned }); toast(it.pinned ? 'Removed from Favorites' : 'Added to Favorites'); }
+  else if (act === 'tack') toggleTaskTack(id);
+  else if (act === 'delete') removeItem(id);
+}
 function runListAct(act, id) {
+  if (act === 'tack') return toggleTack(id);
+  if (act === 'fav') return togglePinListId(id);
   if (act === 'clear') return clearList(id);
   if (act === 'reset') return resetList(id);
   if (act === 'edit') openListSettings(listById(id));
@@ -2579,8 +2593,8 @@ const DONE_SM_IC = SM_SVG('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2
 const PEN_SM_IC = SM_SVG('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>');
 const HIDE_SM_IC = SM_SVG('<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6 0 9.5 7 9.5 7a17 17 0 0 1-3 3.8M6.4 6.4A17 17 0 0 0 2.5 12S6 19 12 19a9.6 9.6 0 0 0 4.2-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>');
 const TRASH_SM_IC = SM_SVG('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>');
-function openListMenu(el, id, fresh = false) {
-  closeListMenu(); const acts = listMenuActs(id); if (!acts.length) return;
+function openListMenu(el, id, fresh = false, kind = 'list') {
+  closeListMenu(); const acts = kind === 'task' ? taskMenuActs(id) : listMenuActs(id); if (!acts.length) return;
   try { navigator.vibrate?.(10); } catch {}
   const r = el.getBoundingClientRect(), w = Math.min(240, innerWidth - 32), mh = 52 * acts.length;
   const top = r.bottom + 10 + mh < innerHeight - 10 ? r.bottom + 10 : Math.max(10, r.top - 10 - mh), left = Math.max(16, Math.min(r.right - w, innerWidth - w - 16));
@@ -2591,13 +2605,15 @@ function openListMenu(el, id, fresh = false) {
   wrap.insertBefore(lift, wrap.lastChild);
   document.body.appendChild(wrap);
   if (fresh) wrap.dataset.fresh = 'hold';   // the finger lifting after a long press isn't a tap (see pointerup below)
-  wrap.addEventListener('click', e => { e.stopPropagation(); const fr = wrap.dataset.fresh; if (fr === 'hold' || (fr && Date.now() - Number(fr) < 120)) return; const b = e.target.closest('[data-lp]'); if (!b) return; closeListMenu(); if (b.dataset.lp !== 'close') runListAct(b.dataset.lp, id); });
+  wrap.addEventListener('click', e => { e.stopPropagation(); const fr = wrap.dataset.fresh; if (fr === 'hold' || (fr && Date.now() - Number(fr) < 120)) return; const b = e.target.closest('[data-lp]'); if (!b) return; closeListMenu(); if (b.dataset.lp !== 'close') (kind === 'task' ? runTaskAct : runListAct)(b.dataset.lp, id); });
 }
 let lp = null;
-const lpTarget = t => t.closest?.('[data-act=openlist][data-id], [data-act=openleft][data-id]');
+const lpTarget = t => !t.closest?.('.fav-sort') && (t.closest?.('[data-act=openlist][data-id], [data-act=openleft][data-id]')
+  || (CATS[ui.tab] && !t.closest?.('.check, .rm-list, .unskip, .lock, .notnow') && t.closest?.('#view .swipe:not(.ro) > .item[data-id]')));   // v1.47: Favorites uses hold-to-edit; tasks in a category have a menu
+const lpKind = el => el.classList.contains('item') ? 'task' : 'list';
 document.addEventListener('pointerdown', e => {
   const el = lpTarget(e.target); if (!el || e.button > 0 || document.getElementById('lpMenu')) return;
-  lp = { el, x: e.clientX, y: e.clientY, timer: setTimeout(() => { const s = lp; lp = null; if (!s || swipe?.active) return; suppressClick = true; openListMenu(s.el, s.el.dataset.id, true); }, 480) };
+  lp = { el, x: e.clientX, y: e.clientY, timer: setTimeout(() => { const s = lp; lp = null; if (!s || swipe?.active) return; suppressClick = true; openListMenu(s.el, s.el.dataset.id, true, lpKind(s.el)); }, 480) };
 });
 const lpCancel = () => { if (lp) { clearTimeout(lp.timer); lp = null; } };
 document.addEventListener('pointermove', e => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 8) lpCancel(); });
@@ -2605,7 +2621,7 @@ document.addEventListener('pointerup', () => { if (lp) { lpCancel(); return; } c
   if (m?.dataset.fresh === 'hold') { m.dataset.fresh = String(Date.now()); setTimeout(() => { suppressClick = false; delete m.dataset.fresh; }, 120); } });
 document.addEventListener('pointercancel', lpCancel);
 document.addEventListener('scroll', lpCancel, { passive: true });
-document.addEventListener('contextmenu', e => { const el = lpTarget(e.target); if (!el) return; e.preventDefault(); lpCancel(); openListMenu(el, el.dataset.id); });
+document.addEventListener('contextmenu', e => { const el = lpTarget(e.target); if (!el) return; e.preventDefault(); lpCancel(); openListMenu(el, el.dataset.id, false, lpKind(el)); });
 
 // ── Settings / sync UI ──────────────────────────────────────────────────────
 function viewSettings() {
@@ -3278,6 +3294,7 @@ document.addEventListener('click', async e => {
   else if (act === 'nfopen') openNotif(a.dataset.nid);
   else if (act === 'nfclearall') clearAllNotifs();
   else if (act === 'reordermode') { ui.reorderMode = !ui.reorderMode; render(); }
+  else if (act === 'favremove') unpinThing(a.dataset.kind, a.dataset.id);   // v1.47
   else if (act === 'dnd-toggle') toggleDnd();
   else if (act === 'open-dnd') openDndSettings();
   else if (act === 'dnd-auto') { const q = quietPrefs(), auto = !q.auto, o = dndOverride(q);
@@ -3532,7 +3549,7 @@ function unpinThing(kind, id) {
 }
 document.addEventListener('pointerdown', e => {
   if (swOpen && !e.target.closest('[data-swipe-go]')) { closeSwipe(); swOpen = null; suppressClick = true; setTimeout(() => suppressClick = false, 300); return; }
-  const el = swItemOf(e.target); if (!el || e.button > 0 || el.parentElement.classList.contains('ro') || e.target.closest('.drag-handle')) return;  // v1.32.1: swipe works in edit mode too, except from the ≡ handle
+  const el = swItemOf(e.target); if (!el || e.button > 0 || el.parentElement.classList.contains('ro') || e.target.closest('.drag-handle') || e.target.closest('.fav-edit .fav-sort')) return;   // v1.47: no swipes while editing Favorites  // v1.32.1: swipe works in edit mode too, except from the ≡ handle
   swipe = { el, x: e.clientX, y: e.clientY, dx: 0, base: swOpen?.el === el ? -SW_OPEN : 0, active: false };
 });
 document.addEventListener('pointermove', e => {
@@ -3563,6 +3580,64 @@ document.addEventListener('pointercancel', endSwipe);
 document.addEventListener('click', e => { const go = e.target.closest('[data-swipe-go]'); if (!go) return; e.preventDefault(); e.stopPropagation(); swipeAct(go.closest('.swipe')); }, true);
 // v1.32.2: ignore tiny scrolls (iPhone address bar / rubber-band); close once the page really moves
 document.addEventListener('scroll', () => { if (swOpen && Math.abs(window.scrollY - (swOpen.y ?? window.scrollY)) > 10) closeSwipe(); }, { passive: true });
+
+// ── v1.47: Favorites — press and hold to edit, then drag cards and rows in place ──
+// A hold (480 ms; 220 ms once editing) on anything in a .fav-sort picks it up. The first hold turns on edit mode
+// (the page redraws with − badges and Done; the item is picked up again by its id). The item follows the finger
+// in 2D; the others glide aside (FLIP). Moving 8px before the hold fires is a scroll or a swipe, not a drag.
+let fav = null;
+const favItemOf = t => { const c = t.closest?.('.fav-sort > [data-id]'); return c && !t.closest('.fav-x') ? c : null; };
+function favDown(t, x, y) {
+  const el = favItemOf(t); if (!el || fav) return;
+  fav = { id: el.dataset.id, sort: el.parentElement.dataset.reorder, x0: x, y0: y, x, y, el: null,
+    timer: setTimeout(() => favLift(), ui.reorderMode ? 220 : 480) };
+}
+function favLift() {
+  if (!fav || swipe?.active) { fav = null; return; }
+  if (!ui.reorderMode) { ui.reorderMode = true; closeSwipe?.(); render(); }
+  const el = document.querySelector(`#view .fav-sort[data-reorder="${fav.sort}"] > [data-id="${CSS.escape(fav.id)}"]`); if (!el) { fav = null; return; }
+  const r = el.getBoundingClientRect();
+  Object.assign(fav, { el, cont: el.parentElement, gx: fav.x - r.left, gy: fav.y - r.top, active: true });
+  swipe = null; ptr = null; suppressClick = true;
+  try { navigator.vibrate && navigator.vibrate(12); } catch {}
+  el.classList.add('fav-dragging'); document.body.classList.add('reordering');
+  favMove(fav.x, fav.y);
+}
+function favMove(x, y) {
+  if (!fav) return; fav.x = x; fav.y = y;
+  if (!fav.active) { if (Math.hypot(x - fav.x0, y - fav.y0) > 8) { clearTimeout(fav.timer); fav = null; } return; }
+  const { el, cont } = fav;
+  const follow = () => { el.style.transition = 'none'; el.style.transform = ''; const r = el.getBoundingClientRect(); el.style.transform = `translate(${Math.round(x - fav.gx - r.left)}px, ${Math.round(y - fav.gy - r.top)}px) scale(1.04)`; };
+  follow();
+  const kids = [...cont.children], me = kids.indexOf(el);
+  const hit = kids.find(s => { if (s === el) return false; const r = s.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+  if (!hit) return;
+  const firsts = kids.filter(c => c !== el).map(c => [c, c.getBoundingClientRect()]);
+  if (kids.indexOf(hit) > me) hit.after(el); else hit.before(el);
+  follow();
+  for (const [c, r0] of firsts) { const r1 = c.getBoundingClientRect(), dx = r0.left - r1.left, dy = r0.top - r1.top; if (!dx && !dy) continue;
+    c.style.transition = 'none'; c.style.transform = `translate(${dx}px, ${dy}px)`;
+    requestAnimationFrame(() => { c.style.transition = 'transform .2s cubic-bezier(.2,.8,.2,1)'; c.style.transform = ''; }); }
+}
+function favUp() {
+  if (!fav) return; const f = fav; fav = null; clearTimeout(f.timer);
+  if (!f.active) return;
+  setTimeout(() => suppressClick = false, 300);
+  f.el.style.transition = 'transform .2s cubic-bezier(.2,.8,.2,1)'; f.el.style.transform = '';
+  f.el.classList.remove('fav-dragging'); document.body.classList.remove('reordering');
+  const ids = [...f.cont.children].map(c => c.dataset.id).filter(Boolean), key = ({ lists: 'pinnedLists', plists: 'pinnedListIds' })[f.sort] || 'pinnedOrder';
+  upsertItem({ ...prefs(), [key]: ids }, { silent: true });
+}
+document.addEventListener('touchstart', e => { if (e.touches.length === 1) favDown(e.target, e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+document.addEventListener('touchmove', e => { if (!fav) return; if (fav.active) e.preventDefault(); favMove(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
+document.addEventListener('touchend', favUp); document.addEventListener('touchcancel', favUp);
+document.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch' && e.button === 0) favDown(e.target, e.clientX, e.clientY); });
+document.addEventListener('pointermove', e => { if (e.pointerType !== 'touch' && fav) favMove(e.clientX, e.clientY); });
+document.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') favUp(); });
+document.addEventListener('scroll', () => { if (fav && !fav.active) { clearTimeout(fav.timer); fav = null; } }, { passive: true });
+document.addEventListener('contextmenu', e => { if (e.target.closest?.('.fav-sort')) e.preventDefault(); });
+// while editing, taps on favorites don't open them (only − and Done act)
+document.addEventListener('click', e => { if (e.target.closest?.('.fav-edit .fav-sort') && !e.target.closest('.fav-x')) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 // ── Reorder pinned tasks via a drag handle (tap "Reorder" to show handles) ──
 // Long-press was unreliable on iOS (it triggers text selection / the callout

@@ -4,6 +4,25 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.47.0',
+    date: '2026-12-03',
+    released: '2026-12-03T23:03:33-08:00',
+    highlights: [
+      'Favorites: press and hold to rearrange, dragging cards right where they are',
+      'Press and hold a list or task in a category to Pin it or add it to Favorites',
+    ],
+    changes: [
+      'Favorites has no pencil any more. Press and hold any category, list or task to start editing, then drag it into place. Tap − to remove one, and Done when finished',
+      'Press and hold a list in a category for Pin and Add to Favorites, as well as Edit, Clone, Reset and Clear list',
+      'Tasks in a category have a press-and-hold menu too: Edit, Add to Favorites, Pin and Delete. Pinned tasks stay at the top of All items',
+    ],
+    shots: [
+      { src: 'whatsnew/1.47.0-favorites.jpg', caption: 'Drag to reorder' },
+      { src: 'whatsnew/1.47.0-taskmenu.jpg', caption: 'Task menu' },
+      { src: 'whatsnew/1.47.0-listmenu.jpg', caption: 'List menu' },
+    ],
+  },
+  {
     version: '1.46.0',
     date: '2026-12-03',
     released: '2026-12-03T20:05:06-08:00',

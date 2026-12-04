@@ -1193,3 +1193,25 @@ div.nf-row { cursor: pointer; }
 .in-list .ld-top { margin-top: 6px; }
 /* completion pop-up: long task names stop at 2 lines */
 .cel-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+
+/* ── v1.47 ───────────────────────────────────────────────────────────────── */
+/* Favorites: hold to edit, drag cards and rows in place */
+.fav-sort > [data-id] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.fav-sort .swipe-card { overflow: visible; }
+.fav-edit .fav-sort > [data-id] { position: relative; animation: favWiggle .34s ease-in-out infinite alternate; touch-action: none; }
+.fav-edit .fav-sort > [data-id]:nth-child(2n) { animation-delay: -.17s; }
+.fav-edit .fav-sort.list > [data-id] { animation: none; }
+@keyframes favWiggle { from { transform: rotate(-.7deg); } to { transform: rotate(.7deg); } }
+@media (prefers-reduced-motion: reduce) { .fav-edit .fav-sort > [data-id] { animation: none; } }
+.fav-sort > .fav-dragging { animation: none !important; z-index: 20; position: relative; }
+.fav-sort > .fav-dragging > * { box-shadow: 0 16px 34px rgba(0,0,0,.22), 0 4px 10px rgba(0,0,0,.12); border-radius: var(--radius); }
+.fav-x { position: absolute; top: -7px; left: -7px; z-index: 3; width: 24px; height: 24px; border-radius: 50%; border: 0; padding: 0 0 2px;
+  background: color-mix(in srgb, var(--text) 55%, var(--bg)); color: var(--bg); font-size: 19px; font-weight: 700; line-height: 1; display: grid; place-items: center; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.fav-sort.list > [data-id] .fav-x { top: 50%; left: 6px; transform: translateY(-50%); }
+.fav-edit .fav-sort.list > [data-id] .item { padding-left: 46px; }
+.fav-edit .fav-sort.list { overflow: visible; }
+.fav-hint { margin: 2px 4px -6px; font-size: 13px; color: var(--muted); }
+/* a task pinned to the top of its category */
+.row-tack { display: inline-flex; color: var(--accent); line-height: 0; }
+.row-tack svg { width: 14px; height: 14px; }
+#view .swipe > .item { -webkit-touch-callout: none; }
