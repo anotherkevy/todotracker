@@ -4,6 +4,20 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.52.0',
+    date: '2026-12-04',
+    released: '2026-12-04T14:27:54-08:00',
+    highlights: [
+      'Finance has a clearer money icon',
+    ],
+    changes: [
+      'The Finance category uses a $ in a circle instead of the banknote',
+    ],
+    shots: [
+      { src: 'whatsnew/1.52.0-finance.jpg', caption: 'New Finance icon' },
+    ],
+  },
+  {
     version: '1.51.0',
     date: '2026-12-04',
     released: '2026-12-04T14:18:12-08:00',
