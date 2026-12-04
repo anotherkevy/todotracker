@@ -4,6 +4,29 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.50.0',
+    date: '2026-12-04',
+    released: '2026-12-04T13:58:15-08:00',
+    highlights: [
+      'Move a list to another category',
+      'Choose the ring and places for any category, built-in ones too',
+      'A round ‹ on every page you open from another page',
+    ],
+    changes: [
+      'Lists: "Move to another category" in a list\'s ⋯, or Move to… when you press and hold it. Its tasks move too',
+      'Built-in categories can now pick which ring they count toward and where you can do them (Home, Desk, Out & about, Gym, Store)',
+      'Tasks follow their category\'s places unless you choose places for that task yourself. General isn\'t tied to any place',
+      'Settings → Categories, What\'s new, Archived, Completed, Lists and a ring\'s page show a round ‹ in place of ☰',
+      'Money & admin uses a computer icon',
+      'Fixed: the List row in the add / edit sheet was cut in half',
+    ],
+    shots: [
+      { src: 'whatsnew/1.50.0-move.jpg', caption: 'Move a list' },
+      { src: 'whatsnew/1.50.0-category.jpg', caption: 'Ring and places' },
+      { src: 'whatsnew/1.50.0-back.jpg', caption: 'Round back button' },
+    ],
+  },
+  {
     version: '1.49.0',
     date: '2026-12-04',
     released: '2026-12-04T01:09:11-08:00',

@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.49.0';
+const APP_VERSION = '1.50.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
@@ -23,7 +23,7 @@ const LS_SEEN = 'lifetodo.seenVersion'; // v1.25.11: last app version opened on 
 const LS_STASH = 'lifetodo.stash'; // your tasks, set aside on this device while signed out (restored on sign-in)
 
 const BUILTIN_CATS = {
-  general:   { label: 'General',   icon: 'i:general', ctx: ['home', 'laptop'], add: 'Add anything…' },   // v1.25.10: first category
+  general:   { label: 'General',   icon: 'i:general', ctx: [], add: 'Add anything…' },   // v1.50: not tied to any place   // v1.25.10: first category
   errands:   { label: 'Errands',   icon: 'i:errands', ctx: ['out'], add: 'Add an errand…' },
   shopping:  { label: 'Shopping',  icon: 'i:shopping', ctx: ['store'], add: 'Add item (e.g. milk @costco)…' },
   household: { label: 'Household', icon: 'i:household', ctx: ['home'], add: 'Add a household task…' },
@@ -112,7 +112,8 @@ const hiddenCats = () => new Set(catPrefsRaw().hidden || []);
 function allMyCats() {
   const all = { ...BUILTIN_CATS }, names = catPrefsRaw().names || {};
   for (const [k, o] of Object.entries(names)) if (all[k] && o) { const label = (o.label || '').trim() || all[k].label;   // v1.44: renamed built-ins
-    all[k] = { ...all[k], label, icon: o.icon || all[k].icon, add: label === BUILTIN_CATS[k].label ? all[k].add : `Add to ${label}…`, renamed: true }; }
+    all[k] = { ...all[k], label, icon: o.icon || all[k].icon, add: label === BUILTIN_CATS[k].label ? all[k].add : `Add to ${label}…`, renamed: label !== BUILTIN_CATS[k].label || (o.icon && o.icon !== BUILTIN_CATS[k].icon),
+      ...(Array.isArray(o.places) ? { ctx: o.places.map(p => PLACE_CTX[p] || p), places: o.places } : {}) }; }   // v1.50: where you can do a built-in category
   customCats().forEach(c => { all[c.id] = { label: c.label || 'Category', icon: c.icon || '📌', ic: icHTML(c.icon || '📌'), ctx: (c.places || []).map(p => PLACE_CTX[p] || p), add: `Add to ${c.label || 'this category'}…`, custom: true, color: c.color, places: c.places || [] }; });
   const order = (catPrefsRaw().order || []).filter(k => all[k]);
   Object.keys(all).forEach(k => { if (!order.includes(k)) order.push(k); });
@@ -148,7 +149,9 @@ const CTX = {
 // Home page: proactive suggestions, optionally narrowed to where you are
 // v1.27.3: "Where are you?" — picking a place boosts the tasks you can do there (it doesn't hide the rest).
 // A task fits a place when its category or its own "where" includes the place's key; phone calls fit home and desk.
-const fitsCtx = (i, key) => (CATS[i.cat]?.ctx || []).includes(key) || !!i.ctx?.includes(key);
+// v1.50: a task is doable where its category is, unless you set its own places (ctxSet) — then exactly those
+const taskCtx = i => i.ctxSet ? (i.ctx || []) : [...new Set([...(CATS[i.cat]?.ctx || []), ...(i.ctx || [])])];
+const fitsCtx = (i, key) => taskCtx(i).includes(key);
 const CONTEXTS = [
   { id: 'all',   icon: '✨', label: 'Anywhere', pill: 'Ready for anything', sub: 'Ready for anything', grad: 'linear-gradient(135deg,#a78bfa,#60a5fa)' },
   { id: 'home',  icon: '🏠', label: 'Home', pill: 'At home', q: 'Still at home?', for: 'home', at: 'at home', sub: 'Household, Daily', grad: 'linear-gradient(135deg,#ffd60a,#ff9f0a)', match: i => fitsCtx(i, 'home') || (i.ctx?.includes('phone') && i.cat !== 'shopping') },
@@ -627,6 +630,11 @@ function render() {
   else { $('#title').textContent = CATS[ui.tab].label; v.innerHTML = inviteBanner() + banner + viewCat(ui.tab); }
   document.body.classList.toggle('in-list', !!v.querySelector('.lv-bar'));
   document.body.classList.toggle('no-fab', ui.tab === 'shared' && !v.querySelector('.lv-bar'));   // v1.49: no loose tasks in Shared
+  { const back = v.firstElementChild?.matches?.('.link.back') ? v.firstElementChild : null, mb = $('#menuBtn');   // v1.50: sub-pages get a round ‹ in place of ☰
+    document.body.classList.toggle('sub-page', !!back);
+    mb.dataset.orig ||= mb.innerHTML;
+    mb.innerHTML = back ? BACK_IC : mb.dataset.orig; mb.classList.toggle('ph-round', !!back);
+    mb.setAttribute('aria-label', back ? back.textContent.replace('‹', '').trim() ? `Back to ${back.textContent.replace('‹', '').trim()}` : 'Back' : 'Open categories'); }
   if (ui.tab !== 'pinned') ui.reorderMode = false;
   v.classList.toggle('fav-edit', ui.tab === 'pinned' && !!ui.reorderMode);   // v1.47   // v1.46: list pages swap the title bar for the floating bar
   // Page-transition slide: forward (into a page) slides left, back slides right.
@@ -762,19 +770,19 @@ const ringColor = cat => RING_COLORS[cat] || CATS[cat]?.color || '#8e8e93';
 // v1.31.4: up to 4 rings by life area; each ring adds up the points of its categories (a category is in one ring at most)
 const RING_PALETTE = ['#0a84ff', '#ff2d55', '#34c759', '#ff9f0a', '#af52de', '#30b0c7', '#ffcc00', '#5e5ce6', '#ff6b6b', '#8e8e93'];
 const RING_ICONS = ['i:home', 'i:heart', 'i:finance', 'i:errands', 'i:plant', 'i:car', 'i:work', 'i:star', 'i:book', 'i:mind', 'i:palette'];   // v1.42: line icons
-const RING_EMOJI_IC = { '🏠': 'i:home', '🌱': 'i:heart', '💵': 'i:finance', '🚗': 'i:errands', '💼': 'i:work', '🎯': 'i:star', '📚': 'i:book', '🧘': 'i:mind', '🎨': 'i:palette', '⭐': 'i:star' };
+const RING_EMOJI_IC = { '🏠': 'i:home', '🌱': 'i:heart', '💵': 'i:desk', '🚗': 'i:errands', '💼': 'i:work', '🎯': 'i:star', '📚': 'i:book', '🧘': 'i:mind', '🎨': 'i:palette', '⭐': 'i:star' };
 const ricon = r => icHTML(r.icon);
 const DEFAULT_RINGS = [
   { id: 'home', name: 'Home', icon: 'i:home', color: '#0a84ff', cats: ['household', 'general'], goal: 90 },
   { id: 'life', name: 'Lifestyle', icon: 'i:heart', color: '#ff2d55', cats: ['gym', 'daily', 'travel'], goal: 100 },
-  { id: 'money', name: 'Money & admin', icon: 'i:finance', color: '#34c759', cats: ['finance', 'desk'], goal: 60 },
+  { id: 'money', name: 'Money & admin', icon: 'i:desk', color: '#34c759', cats: ['finance', 'desk'], goal: 60 },
   { id: 'errands', name: 'Errands', icon: 'i:errands', color: '#ff9f0a', cats: ['errands', 'shopping'], goal: 55 },
 ];
 function ringDefs() {
   let saved = Array.isArray(prefs().rings) && prefs().rings.length ? prefs().rings : DEFAULT_RINGS, seen = new Set();
   // v1.49: Travel joins Lifestyle in rings saved before it existed (until the rings are edited again)
   if (saved !== DEFAULT_RINGS && !prefs().ringsHaveTravel && !saved.some(r => (r.cats || []).includes('travel'))) saved = saved.map(r => r.id === 'life' ? { ...r, cats: [...(r.cats || []), 'travel'] } : r);
-  return saved.slice(0, 4).map(r => ({ ...r, icon: RING_EMOJI_IC[r.icon] || r.icon, goal: Math.max(5, Number(r.goal) || 5),
+  return saved.slice(0, 4).map(r => ({ ...r, icon: r.id === 'money' && r.icon === 'i:finance' ? 'i:desk' : RING_EMOJI_IC[r.icon] || r.icon,   // v1.50: Money & admin → computer goal: Math.max(5, Number(r.goal) || 5),
     cats: (r.cats || []).filter(c => CATS[c] && !seen.has(c) && seen.add(c)) }));
 }
 const ringById = id => ringDefs().find(r => r.id === id);
@@ -1034,9 +1042,10 @@ function pickEmoji(cur, color, done) {   // v1.44: the Custom emoji screen, shar
   setTimeout(() => inp.focus(), 60);
 }
 function openBuiltinEditor(id, c) {
-  const base = BUILTIN_CATS[id], st = { label: c.label, icon: c.icon }, s = $('#sheet');
+  const CTX_PLACE = Object.fromEntries(Object.entries(PLACE_CTX).map(([p, x]) => [x, p])), basePlaces = (base0 => (base0.ctx || []).map(x => CTX_PLACE[x] || x))(BUILTIN_CATS[id]);
+  const base = BUILTIN_CATS[id], st = { label: c.label, icon: c.icon, ring: ringOfCat(id)?.id || '', places: c.places ? [...c.places] : [...basePlaces] }, s = $('#sheet');   // v1.50: ring and places too
   const draw = () => {
-    const changed = st.label !== base.label || st.icon !== base.icon;
+    const changed = st.label !== base.label || st.icon !== base.icon || st.places.length !== basePlaces.length || st.places.some(p => !basePlaces.includes(p));
     s.innerHTML = `<div class="backdrop" data-act="close"></div>
     <form class="panel" id="catForm">
       <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Edit category</b><button class="link strong">Save</button></div>
@@ -1046,18 +1055,26 @@ function openBuiltinEditor(id, c) {
       <div class="emo-wrap"><div class="emo-grid ic-grid">${[base.icon.slice(2), ...ICON_LIB.filter(k => 'i:' + k !== base.icon)].map(k => `<button type="button" class="${st.icon === 'i:' + k ? 'on' : ''}" data-emo="i:${k}" aria-label="${k}">${svgIc(k)}</button>`).join('')}</div>
         <button type="button" class="emo-custom ${isLineIc(st.icon) ? '' : 'on'}" data-custom>${isLineIc(st.icon) ? 'Use an emoji instead…' : `Emoji: ${esc(st.icon)} · Change`}</button></div>
       ${changed ? `<button type="button" class="link reset-cat" data-reset>Reset to ${esc(base.label)}</button>` : ''}
-      <p class="muted small cat-note">Built-in category · its color comes from its ring (Activity → Edit rings)</p>
+      <div class="label">Counts toward</div>
+      <div class="chips">${[...ringDefs().map(r => [r.id, `${ricon(r)} ${esc(r.name)}`]), ['', 'No ring']].map(([v, l]) => `<button type="button" class="pill ${st.ring === v ? 'on' : ''}" data-ring="${v}">${l}</button>`).join('')}</div>
+      <div class="label">Where can you do it?</div>
+      <div class="chips">${PLACE_CHIPS.map(([v, l]) => `<button type="button" class="pill ${st.places.includes(v) ? 'on' : ''}" data-place="${v}">${l}</button>`).join('')}</div>
+      <p class="muted small cat-note">Built-in category · its color comes from its ring</p>
       <div class="cat-acts"><button type="button" class="btn-wide" data-hidecat>${hiddenCats().has(id) ? 'Show category' : 'Hide category'}</button></div>
     </form>`;
     s.classList.remove('hidden');
     const f = $('#catForm'), keep = () => { st.label = f.label.value; };
     f.querySelectorAll('[data-emo]').forEach(b => b.onclick = () => { keep(); st.icon = b.dataset.emo; draw(); });
     f.querySelector('[data-custom]').onclick = () => { keep(); pickEmoji(st.icon, ringColor(id), v => { if (v) st.icon = v; draw(); }); };
-    f.querySelector('[data-reset]')?.addEventListener('click', () => { st.label = base.label; st.icon = base.icon; draw(); });
+    f.querySelector('[data-reset]')?.addEventListener('click', () => { st.label = base.label; st.icon = base.icon; st.places = [...basePlaces]; draw(); });
     f.querySelector('[data-hidecat]').onclick = () => { closeSheet(); toggleCategory(id); };
+    f.querySelectorAll('[data-ring]').forEach(b => b.onclick = () => { keep(); st.ring = b.dataset.ring; draw(); });
+    f.querySelectorAll('[data-place]').forEach(b => b.onclick = () => { keep(); const v = b.dataset.place; st.places = st.places.includes(v) ? st.places.filter(x => x !== v) : [...st.places, v]; draw(); });
     f.onsubmit = e => {
       e.preventDefault(); const label = f.label.value.trim() || base.label, names = { ...(catPrefsRaw().names || {}) };
-      if (label === base.label && st.icon === base.icon) delete names[id]; else names[id] = { label, icon: st.icon };
+      const samePlaces = st.places.length === basePlaces.length && st.places.every(p => basePlaces.includes(p));
+      if (label === base.label && st.icon === base.icon && samePlaces) delete names[id]; else names[id] = { label, icon: st.icon, ...(samePlaces ? {} : { places: st.places }) };
+      if ((ringOfCat(id)?.id || '') !== st.ring) upsertItem({ ...prefs(), ringsHaveTravel: true, rings: ringDefs().map(r => ({ id: r.id, name: r.name, icon: r.icon, color: r.color, goal: r.goal, cats: [...r.cats.filter(c => c !== id), ...(r.id === st.ring ? [id] : [])] })) }, { silent: true });
       closeSheet(); saveCatPrefs({ names }); render(); toast('Category saved');
     };
   };
@@ -1454,6 +1471,7 @@ function openListSettings(list) {
       : `<p class="muted small">Sign in (Settings → Account) to share this list.</p>`}
       ${listHome(list) === 'shared' ? `<button type="button" class="btn-wide" data-act="list-addcat" data-id="${list.id}"><span>+ Add</span><span class="addcat-ic">${icHTML(srcCat(list).icon)}</span><span>${esc(srcCat(list).label)}</span></button>` : ''}
       <button type="button" class="btn-wide" data-act="list-clone" data-id="${list.id}">${CLONE_IC}<span>Clone</span></button>
+      ${listHome(list) === 'shared' ? '' : `<button type="button" class="btn-wide" data-act="list-move" data-id="${list.id}">${MOVE_IC}<span>Move to another category</span></button>`}
       <button type="button" class="btn-wide" data-act="list-reset" data-id="${list.id}">${RESET_IC}<span>Reset (uncheck all)</span></button>
       ${list.shared ? '' : `<button type="button" class="btn-wide" data-act="list-clear" data-id="${list.id}">${CLEAR_IC}<span>Clear list</span></button>`}
       ${list.shared ? (list.ownerId && list.ownerId !== user?.id ? `<button type="button" class="danger" data-act="list-leave" data-id="${list.id}">Leave shared list</button>` : '') : `<button type="button" class="danger" data-act="deletelist" data-id="${list.id}">Delete list</button>`}
@@ -1867,7 +1885,7 @@ function openSheet(it, isNew, opts = {}) {
     <div class="more-opts">
       <label data-show="finance errands shopping">Amount ($)<input type="number" step="0.01" inputmode="decimal" name="amount" value="${it.amount ?? ''}"></label>
       <div data-hide="shopping"><div class="label">Where</div>
-        <div class="chips">${Object.entries(CTX).map(([k, c]) => `<label class="pill check-pill"><input type="checkbox" name="ctx" value="${k}" ${(it.ctx || []).includes(k) ? 'checked' : ''}>${c.icon} ${c.label}</label>`).join('')}</div></div>
+        <div class="chips">${Object.entries(CTX).map(([k, c]) => `<label class="pill check-pill"><input type="checkbox" name="ctx" value="${k}" ${taskCtx(it).includes(k) ? 'checked' : ''}>${c.icon} ${c.label}</label>`).join('')}</div></div>
       <label>Notes<textarea name="notes" rows="3">${esc(it.notes || '')}</textarea></label>
     </div>
     ${isNew ? '' : '<button type="button" class="danger" data-act="delete">Delete</button>'}
@@ -1915,8 +1933,10 @@ function openSheet(it, isNew, opts = {}) {
   </form>`;
   s.classList.remove('hidden');
   const f = $('#editForm');
+  let ctxCat = it.cat;
   const vis = () => {
     const cat = f.cat.value;
+    if (cat !== ctxCat) { ctxCat = cat; if (!touched.has('ctx') && !it.ctxSet && CATS[cat]) f.querySelectorAll('input[name=ctx]').forEach(x => x.checked = CATS[cat].ctx.includes(x.value)); }   // v1.50: moving a task to another category takes that category's places
     f.querySelectorAll('[data-show]').forEach(e => e.style.display = e.dataset.show.split(' ').includes(cat) ? '' : 'none');
     f.querySelectorAll('[data-hide]').forEach(e => e.style.display = e.dataset.hide.split(' ').includes(cat) ? 'none' : '');
     updateTiles();
@@ -2069,7 +2089,7 @@ function openSheet(it, isNew, opts = {}) {
       const d = newItem(cat, '');
       const want = { cat, refund: parsed.refund, priority: parsed.priority || '',
         due: parsed.due || d.due || '', time: parsed.time || '', recur: recurToCode(parsed.recur || d.recur),
-        amount: parsed.amount ?? '', ctx: parsed.ctx || d.ctx, assignee: parsed.assignee || '' };
+        amount: parsed.amount ?? '', ctx: [...new Set([...(CATS[cat]?.ctx || d.ctx || []), ...(parsed.ctx || [])])], assignee: parsed.assignee || '' };   // v1.50: the category's places, plus any detected (📱 for calls)
       for (const k of [...FIELDS, 'ctx']) if (!touched.has(k)) setField(k, want[k]);
       if (!touched.has('list')) {   // v1.41: smart pick of a default shopping list
         const det = cat === 'shopping' ? (parsed.store || shopListFor(f.title.value)) : null;
@@ -2121,7 +2141,8 @@ function openSheet(it, isNew, opts = {}) {
       due: f.due.value || null, dueTime: f.time.value || null, recur: recurFromCode(f.recur.value),
       priority: f.priority.value || null,
       amount: f.amount.value ? Number(f.amount.value) : null,
-      ctx: [...f.querySelectorAll('input[name=ctx]:checked')].map(x => x.value) };
+      ...(() => { const on = [...f.querySelectorAll('input[name=ctx]:checked')].map(x => x.value), set = touched.has('ctx') || !!it.ctxSet, cc = CATS[f.cat.value]?.ctx || [];
+        return { ctx: set ? on : on.filter(x => !cc.includes(x)), ctxSet: set }; })() };   // v1.50: untouched = follows its category (only extras like 📱 are stored)
     n.assignee = n.sl ? ((f.elements.assignee2 && f.elements.assignee2.value) || null) : null;
     if (n.cat === 'daily') { n.recur = null; n.due = null; n.dueTime = null; }
     if (n.dueTime && !n.due) n.due = today();
@@ -2549,7 +2570,7 @@ function listMenuActs(id) {
   const l = listById(id); if (!l) return [];
   const tk = listTacks().includes(id), fv = pinnedListIds().includes(id);   // v1.47
   return [...(listHome(l) === 'shared' ? [['addcat', `+ Add ${srcCat(l).label}`, icHTML(srcCat(l).icon)]] : []),   // v1.49
-    ['tack', tk ? 'Unpin' : 'Pin', TACK_IC(tk)], ['fav', fv ? 'Remove from Favorites' : 'Add to Favorites', STAR_SM_IC(fv)],...(l.dflt ? [] : [['edit', 'Edit', PEN_IC]]), ['clone', 'Clone', CLONE_IC], ['reset', 'Reset', RESET_IC], ...(l.shared ? [] : [['clear', 'Clear list', CLEAR_IC]]), ...(l.shared && l.ownerId && l.ownerId !== user?.id ? [['leave', 'Leave', EXIT_IC, 'red']] : [])];
+    ['tack', tk ? 'Unpin' : 'Pin', TACK_IC(tk)], ['fav', fv ? 'Remove from Favorites' : 'Add to Favorites', STAR_SM_IC(fv)],...(l.dflt ? [] : [['edit', 'Edit', PEN_IC]]), ['clone', 'Clone', CLONE_IC], ...(l.dflt || listHome(l) === 'shared' ? [] : [['move', 'Move to…', MOVE_IC]]), ['reset', 'Reset', RESET_IC], ...(l.shared ? [] : [['clear', 'Clear list', CLEAR_IC]]), ...(l.shared && l.ownerId && l.ownerId !== user?.id ? [['leave', 'Leave', EXIT_IC, 'red']] : [])];
 }
 // v1.45: Clear list — every item leaves the list and goes to the category's Completed tasks.
 // Items you had checked off keep their points; unchecked ones are marked done as "cleared" (no points).
@@ -2605,7 +2626,29 @@ function runTaskAct(act, id) {
   else if (act === 'delete') removeItem(id);
 }
 const PLUS_SM_IC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+// v1.50: Move a list to another category — the list and its tasks change category (for everyone on a shared list)
+const MOVE_IC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6l2 2h10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 14h6M15.5 11.5 18 14l-2.5 2.5"/></svg>';
+function openMoveList(id) {
+  const l = listById(id); if (!l || l.dflt) return;
+  const cur = listKind(l), opts = Object.entries(CATS).filter(([k]) => !['daily', 'shared', cur].includes(k)), s = $('#sheet');
+  s.innerHTML = `<div class="backdrop" data-act="close"></div><form class="panel" id="moveForm">
+    <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>Move list</b><span></span></div>
+    <p class="muted small mv-note">Move “${esc(l.name)}” and its ${listItemsOf(l).length} item${listItemsOf(l).length === 1 ? '' : 's'} to another category${l.shared ? '. It moves for everyone on the list' : ''}.</p>
+    <div class="opt-list">${opts.map(([k, c]) => `<button type="button" class="opt-row" data-move="${k}"><span class="ic">${c.ic}</span>${esc(c.label)}<span class="chev">›</span></button>`).join('')}</div></form>`;
+  s.classList.remove('hidden');
+  s.querySelectorAll('[data-move]').forEach(b => b.onclick = () => { closeSheet(); moveListTo(id, b.dataset.move); });
+}
+async function moveListTo(id, cat) {
+  const l = listById(id); if (!l || !CATS[cat]) return;
+  for (const i of listItemsOf(l)) if (i.cat !== cat && !i.deleted) upsertItem({ ...i, cat }, { silent: true });
+  if (l.shared) { const c = CATS[cat]; l.kind = cat; const sl = sharedLists.find(x => x.id === id); if (sl) sl.kind = cat;
+    sb?.from('lists').update({ kind: cat, cat_label: c.label, cat_icon: c.raw }).eq('id', id).then(() => loadSharedLists().then(render)); }
+  else { const def = items.find(i => i.id === id && i.cat === '_list'); if (def) upsertItem({ ...def, kind: cat }, { silent: true }); }
+  if (ui.openList === id) { ui.tab = cat; meta.tab = cat; ui.listsPage = null; ui.archPage = null; persist(); }
+  touchList(id); render(); toast(`Moved to ${CATS[cat].label}`);
+}
 function runListAct(act, id) {
+  if (act === 'move') return openMoveList(id);
   if (act === 'addcat') { const l = listById(id); addSharedCat(l); toast(`Added ${srcCat(l).label}`); render(); return; }
   if (act === 'tack') return toggleTack(id);
   if (act === 'fav') return togglePinListId(id);
@@ -3318,6 +3361,7 @@ document.addEventListener('click', async e => {
   if (tab) { ui.tab = tab.dataset.tab; ui.drawer = false; ui.openList = null; ui.catPage = null; ui.listsPage = null; ui.archPage = null; ui.donePage = null; meta.tab = ui.tab; if (CATS[ui.tab]) meta.lastCat = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#bellBtn')) { if (ui.tab !== 'notifications') { ui.nav = 'fwd'; ui.tab = 'notifications'; ui.openList = null; ui.catPage = null; } ui.drawer = false; meta.tab = ui.tab; persist(); render(); window.scrollTo(0, 0); return; }
   if (e.target.closest('#settingsBtn')) { ui.tab = 'settings'; ui.drawer = false; render(); return; }
+  if (e.target.closest('#menuBtn') && document.body.classList.contains('sub-page')) { $('#view > .link.back')?.click(); return; }   // v1.50
   if (e.target.closest('#menuBtn') || e.target.closest('#scrim')) { ui.drawer = !ui.drawer && !e.target.closest('#scrim'); render(); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
   const id = a.closest('.item')?.dataset.id, act = a.dataset.act;
@@ -3385,6 +3429,7 @@ document.addEventListener('click', async e => {
   else if (act === 'archive') { ui.nav = 'fwd'; ui.archPage = a.dataset.kind; ui.openList = null; ui.listsPage = null; render(); window.scrollTo(0, 0); }
   else if (act === 'listmenu') openListMenu(a, a.dataset.id);
   else if (act === 'list-addcat') { const l = listById(a.dataset.id); closeSheet(); addSharedCat(l); ui.tab = listKind(l); ui.openList = l.id; meta.tab = ui.tab; persist(); render(); toast(`Added ${srcCat(l).label}`); }   // v1.49
+  else if (act === 'list-move') openMoveList(a.dataset.id);   // v1.50
   else if (act === 'list-reset') { closeSheet(); resetList(a.dataset.id); }
   else if (act === 'list-clear') { closeSheet(); clearList(a.dataset.id); }
   else if (act === 'done-back') { ui.nav = 'back'; ui.donePage = null; render(); window.scrollTo(0, 0); }

@@ -1242,3 +1242,14 @@ div.nf-row { cursor: pointer; }
 .sc-ic { display: block; font-size: 28px; line-height: 1; margin: 2px 0 8px; color: var(--accent); }
 .sc-ic .lic { width: 28px; height: 28px; }
 .btn-wide .addcat-ic { display: inline-flex; font-size: 18px; margin: 0 -2px; } .btn-wide .addcat-ic .lic { width: 18px; height: 18px; }
+
+/* ── v1.50 ───────────────────────────────────────────────────────────────── */
+/* sub-pages (Categories, What's new, Archived, Completed, Lists, a ring's page): round ‹ in place of ☰ */
+.sub-page #view > .link.back:first-child { display: none; }
+.top #menuBtn.ph-round { width: 44px; height: 44px; margin-left: -4px; }
+.top #menuBtn.ph-round svg { width: 22px; height: 22px; }
+/* v1.50: rows inside the add / edit form (List card, Assign to…) keep their full height too */
+.panel .main-view > *, .panel .more-opts > * { flex-shrink: 0; }
+/* Move list */
+.mv-note { margin: -4px 4px 0; }
+#moveForm .opt-row .chev { margin-left: auto; color: var(--muted); font-size: 20px; }
