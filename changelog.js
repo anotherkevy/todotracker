@@ -4,6 +4,26 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.55.0',
+    date: '2026-12-05',
+    released: '2026-12-05T13:13:31-08:00',
+    highlights: [
+      'Recommended shows whole lists instead of the tasks inside them',
+      'Give a list a deadline, and its undated tasks get it too',
+    ],
+    changes: [
+      'Today: a task in a list no longer shows on its own in Recommended. The list shows once, with its progress ring, how many are left, and its most pressing reason (Due tomorrow, Assigned to you…). Tap it to open the list, or Not now to hide it until tomorrow',
+      'Lists are ranked by their most urgent task: a closer deadline or a higher priority moves the whole list up',
+      'List settings (⋯ → List settings) has a Deadline. Every open task in the list without a date gets it, and so do tasks you add later. Change it and those tasks move with it; tasks with their own date keep theirs',
+      'The deadline shows on the list\'s card and at the top of the list',
+    ],
+    shots: [
+      { src: 'whatsnew/1.55.0-today.jpg', caption: 'Lists in Recommended' },
+      { src: 'whatsnew/1.55.0-deadline.jpg', caption: 'List deadline' },
+      { src: 'whatsnew/1.55.0-list.jpg', caption: 'Dated list' },
+    ],
+  },
+  {
     version: '1.54.0',
     date: '2026-12-04',
     released: '2026-12-04T17:21:17-08:00',

@@ -1274,3 +1274,12 @@ div.nf-row { cursor: pointer; }
 .act-card .tl-row { cursor: default; }
 .act-card .rg-tog { margin-left: auto; }
 .tl-lab { display: flex; flex-direction: column; } .tl-lab small { font-size: 12.5px; color: var(--muted); font-weight: 400; }
+
+/* ── v1.55 ───────────────────────────────────────────────────────────────── */
+/* a whole list in Recommended; list deadlines on cards and the list page */
+.item.rec-list { align-items: center; }
+.item.rec-list .lc-ring { flex: none; display: grid; margin-top: 0; }
+.item.rec-list .body { cursor: pointer; }
+.rlst { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.lc-due { margin-top: -2px; }
+.ld-due { margin-top: 4px; gap: 8px; }

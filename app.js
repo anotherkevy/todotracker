@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.54.0';
+const APP_VERSION = '1.55.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['optional', 'Optional'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];   // v1.53: Optional = nice to do, never late
 const isOptional = i => i.priority === 'optional';
@@ -1217,7 +1217,7 @@ const leftCopies = kind => items.filter(i => i.cat === '_list' && !i.deleted && 
 const leftCopyById = id => items.find(i => i.id === id && i.cat === '_list' && i.archived === 'left' && !i.deleted);
 function shoppingLists(kind) {
   const priv = privateListDefs().map(l => ({ ...l, kind: listKind(l), shared: false }));
-  const shared = sharedLists.map(l => ({ id: l.id, name: l.name, kind: listKind(l), catLabel: l.catLabel || null, catIcon: l.catIcon || null, stores: l.stores || [], shared: true, ownerId: l.ownerId, members: l.members || [], invites: l.invites || [], createdAt: l.createdAt,
+  const shared = sharedLists.map(l => ({ id: l.id, name: l.name, kind: listKind(l), catLabel: l.catLabel || null, catIcon: l.catIcon || null, due: l.due || null, stores: l.stores || [], shared: true, ownerId: l.ownerId, members: l.members || [], invites: l.invites || [], createdAt: l.createdAt,
     itemIds: items.filter(i => i.sl === l.id && !i.deleted).map(i => i.id) }));
   // v1.41: the 6 default shopping lists — shopping items whose `store` names them and that aren't in another list
   const inOther = new Set(priv.flatMap(l => l.itemIds || []));
@@ -1236,7 +1236,21 @@ function addListItem(listId, itemId) {
   if (l.dflt) { if (it.store !== l.name) upsertItem({ ...it, store: l.name }, { silent: true }); return; }   // v1.41
   if (l.shared) { if (it.sl === listId) return; upsertItem({ ...it, sl: listId, createdBy: it.createdBy || user?.id, movedFromPersonal: !it.sl }); }
   else { const def = items.find(i => i.id === listId && i.cat === '_list'); if (!def || (def.itemIds || []).includes(itemId)) return; upsertItem({ ...def, itemIds: [...(def.itemIds || []), itemId] }, { silent: true }); }
+  const n = byId(itemId); if (l.due && n && isOpen(n) && !n.due && !n.recur) upsertItem({ ...n, due: l.due, dueFromList: l.id }, { silent: true });   // v1.55: the list's deadline
 }
+// v1.55: a list deadline — dates every open task in the list that has none; tasks that took the old deadline follow a change
+async function setListDue(l, d) {
+  const old = l.due || null; d = d || null; if (old === d) return;
+  if (l.shared) await sb?.from('lists').update({ due: d }).eq('id', l.id);
+  else { const def = items.find(i => i.id === l.id && i.cat === '_list'); if (def) upsertItem({ ...def, due: d }, { silent: true }); }
+  for (const i of listItemsOf(l)) {
+    if (!isOpen(i) || i.recur) continue;
+    if (!i.due && d) upsertItem({ ...i, due: d, dueFromList: l.id }, { silent: true });
+    else if (i.dueFromList === l.id && i.due === old) { const n = { ...i, due: d || '' }; if (!d) { delete n.dueFromList; n.dueTime = n.dueTime || ''; } upsertItem(n, { silent: true }); }
+  }
+  if (l.shared) await loadSharedLists();
+}
+const listDueChip = l => l.due ? dueChip(diffDays(today(), l.due)) : '';
 function removeListItem(listId, itemId) {
   const l = listById(listId); if (!l) return;
   if (l.dflt) { const it = byId(itemId); if (it) upsertItem({ ...it, store: null }); return; }   // v1.41
@@ -1346,7 +1360,7 @@ function sharedPage() {
 function listGridCard(l) {
   const { done, total } = listProgress(l), by = listCreator(l), left = total - done;
   return `<div class="lcard" role="button" tabindex="0" data-act="openlist" data-id="${l.id}">${listTacks().includes(l.id) ? `<span class="lc-tack" aria-label="Pinned">${TACK_IC(true)}</span>` : ''}
-    <div class="lc-h"><span class="lc-ring">${listRing(done, total)}</span><span class="lc-nm"><b>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</b><small>${l.dflt ? `${left} to get` : total ? `${done} of ${total} done` : 'Empty'}</small></span></div>
+    <div class="lc-h"><span class="lc-ring">${listRing(done, total)}</span><span class="lc-nm"><b>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</b><small>${l.dflt ? `${left} to get` : total ? `${done} of ${total} done` : 'Empty'}</small></span></div>${l.due && left ? `<div class="lc-due">${listDueChip(l)}</div>` : ''}
     ${l.dflt ? '<div class="lc-by">Default list</div>' : listHome(l) === 'shared' ? `<div class="lc-src">${icHTML(srcCat(l).icon)}<span>${esc(srcCat(l).label)}</span></div>` : by ? `<div class="lc-by">Created by ${esc(by)}</div>` : ''}${l.shared ? `<div class="lc-sh">${listFaces(l)}</div>` : ''}</div>`;
 }
 function shoppingListsSection(kind = 'shopping') {
@@ -1428,7 +1442,7 @@ function listDetailView(l) {
   const acts = `<button class="lv-b tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin' : 'Pin'}">${TACK_IC(tack)}</button>`
     + `<button class="lv-b" data-act="listmenu" data-id="${l.id}" aria-label="More" aria-haspopup="menu">${MORE_IC}</button>`;   // v1.54: ★ moved into ⋯
   let h = listBar(home, acts) + `<div class="ld-top"><span class="ld-ring">${listRing(done, total, 40)}</span><div class="ld-t"><h2>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</h2>
-      ${l.shared ? `<div class="ld-sub">${listFaces(l)}${by ? `<span>Created by ${esc(by)}</span>` : ''}</div>` : ''}</div></div>
+      ${l.shared ? `<div class="ld-sub">${listFaces(l)}${by ? `<span>Created by ${esc(by)}</span>` : ''}</div>` : ''}${l.due && its.some(isOpen) ? `<div class="ld-sub ld-due">${listDueChip(l)}<span>List deadline</span></div>` : ''}</div></div>
     <div class="sec-h"><span>Items${total ? ` · ${done} of ${total} done` : ''}</span></div>`;   // v1.46: no "+ Add items" — the + adds to this list
   if (!its.length) return h + `<p class="empty small-empty">No items yet. Tap + to add one.</p>`;
   const open = its.filter(isOpen), closed = its.filter(i => !isOpen(i));
@@ -1448,8 +1462,8 @@ function openListShareSheet(list) { openListSettings(list); }
 function openListSettings(list) {
   if (!list) return;
   const kind = listKind(list), shop = false;   // v1.41: no store chips — the default shopping lists replace them
-  const st = { name: list.name, stores: new Set(list.stores || []), newstore: '', sel: new Set(), email: '', removing: null, adding: false };
-  const keep = f => { st.name = f.lname.value; st.email = f.email ? f.email.value : st.email; if (f.newstore) st.newstore = f.newstore.value; };
+  const st = { name: list.name, due: list.due || '', stores: new Set(list.stores || []), newstore: '', sel: new Set(), email: '', removing: null, adding: false };
+  const keep = f => { st.name = f.lname.value; st.due = f.ldue.value; st.email = f.email ? f.email.value : st.email; if (f.newstore) st.newstore = f.newstore.value; };
   const draw = () => {
     const known = user ? knownCollaborators() : [], members = list.shared ? (list.members || []) : [];
     const memberIds = new Set(members.map(m => m.user_id)), invites = list.shared ? (list.invites || []) : [];
@@ -1464,6 +1478,7 @@ function openListSettings(list) {
     <form class="panel" id="listSettings">
       <div class="panel-h"><button type="button" class="link" data-act="close">Cancel</button><b>List settings</b><button class="link strong">Save</button></div>
       <label>Name<input name="lname" required value="${esc(st.name)}" autocomplete="off"></label>
+      <label>Deadline<input name="ldue" type="date" value="${esc(st.due || '')}"><span class="auto-hint">Tasks in the list without a date get this one</span></label>
       ${shop ? `<div><div class="label">Stores (optional)</div><div class="chips">${stores.map(x => `<button type="button" class="pill ${st.stores.has(x) ? 'on' : ''}" data-store="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
         <label>Add a store<input name="newstore" placeholder="e.g. Target" autocomplete="off" value="${esc(st.newstore)}"></label>` : ''}
       <div class="label lm-label">People</div>
@@ -1493,6 +1508,7 @@ function openListSettings(list) {
       const name = st.name.trim() || list.name, stores = [...st.stores], ns = (st.newstore || '').trim(); if (ns && !stores.includes(ns)) stores.push(ns);
       const changed = name !== list.name || (shop && JSON.stringify(stores) !== JSON.stringify(list.stores || []));
       closeSheet();
+      if ((st.due || null) !== (list.due || null)) { await setListDue(list, st.due); if (!changed && !st.sel.size && !(st.email || '').trim()) { render(); toast(st.due ? `Deadline set · ${fmtDate(st.due)}` : 'Deadline removed'); return; } }
       if (changed) {
         if (list.shared) { await sb?.from('lists').update({ name, stores }).eq('id', list.id); await loadSharedLists(); }
         else { const def = items.find(i => i.id === list.id && i.cat === '_list'); if (def) upsertItem({ ...def, name, stores: shop ? stores : (def.stores || []) }, { silent: true }); }
@@ -1689,11 +1705,21 @@ function openPlacePicker(fromPrompt) {
     setPlace(v);
   });
 }
+// v1.55: a list in Recommended — its ring, name, why, and its category; tap opens it
+function listRecRow(x) {
+  const l = x.list, { done, total } = listProgress(l), kind = listKind(l), c = CATS[kind] || srcCat(l);
+  const chips = x.why.map(([k, t]) => `<span class="rchip r-${k}">${esc(t)}</span>`).join('');
+  return `<div class="swipe ro"><div class="item rec-list ${x.pri ? 'p-' + x.pri : ''}" data-id="${l.id}">
+    <span class="lc-ring">${listRing(done, total, 28)}</span>
+    <div class="body" data-act="openlist" data-id="${l.id}" role="button" tabindex="0"><div class="t">${esc(l.name)}</div>
+      <div class="m">${chips}<span class="rlst">${x.open.length} to do · ${done} of ${total}</span><span class="rcat">${c?.ic || icHTML(c?.icon || '')}</span></div></div>
+    <button class="notnow" data-act="notnow">Not now</button></div></div>`;
+}
 function recSection(title, list, key) {
   if (!list.length) return '';
   const more = ui.recMore?.[key], shown = list.slice(0, more ? 30 : 3);
   return `<div class="rec-card"><div class="rec-h"><span>${esc(title)}</span><span class="sec-count">${list.length}</span></div>
-    <div class="list">${shown.map(x => row(x.i, { rec: x.why })).join('')}</div>
+    <div class="list">${shown.map(x => x.list ? listRecRow(x) : row(x.i, { rec: x.why })).join('')}</div>
     ${list.length > 3 ? `<button class="link rec-more" data-act="recmore" data-k="${key}">${more ? 'Show less' : `Show ${Math.min(list.length, 30) - 3} more`}</button>` : ''}</div>`;
 }
 // ── Productive hours + Do Not Disturb (v1.34.4, reworked v1.38.2) ──────────
@@ -1792,13 +1818,25 @@ function viewNow() {
   if (where === 'store') return h + storeSuggestions() + catchUp(st);
   const skip = new Set([...alerted, ...coming.map(i => i.id)]);
   const place = where === 'all' ? null : c;
-  const scored = items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && !i.deleted && !othersShared(i) && !skip.has(i.id) && !notNowToday(i.id)
-      && !(i.recur && i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) > 2)
-      && i.cat !== 'shopping')
-    .map(i => ({ i, ...recommend(i, behind, place) }))
+  const ok = i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && !i.deleted && !othersShared(i) && !skip.has(i.id)
+      && !(i.recur && i.cat !== 'daily' && daysUntil(i) !== null && daysUntil(i) > 2) && i.cat !== 'shopping';
+  // v1.55: a task in a list is recommended as its whole list, ranked by its most pressing task
+  const inList = new Map(); for (const l of activeLists()) if (!l.dflt) for (const i of listItemsOf(l)) if (!inList.has(i.id)) inList.set(i.id, l);
+  const listRecs = [...new Set(inList.values())].filter(l => !notNowToday(l.id)).map(l => {
+    const open = listItemsOf(l).filter(ok); if (!open.length) return null;
+    const r = open.map(i => ({ i, ...recommend(i, behind, place) })).sort((a, b) => (a.far ? 1 : 0) - (b.far ? 1 : 0) || b.s - a.s);
+    const why = [], dated = open.filter(i => i.due && !isOptional(i)).sort((a, b) => a.due.localeCompare(b.due));
+    if (open.some(mineShared)) why.push(['me', 'Assigned to you']);
+    const dr = dated[0] && dueReason(dated[0]); if (dr) why.push(dr);
+    if (r.some(x => x.why.some(w => w[0] === 'cu'))) why.push(['cu', 'Catch up']);
+    const p = ['high', 'medium', 'low'].find(v => open.some(i => i.priority === v));
+    return { list: l, i: r[0].i, open, s: r[0].s + Math.min(open.length - 1, 5), why, far: r[0].far, pri: p };
+  }).filter(Boolean);
+  const scored = [...items.filter(i => ok(i) && !inList.has(i.id) && !notNowToday(i.id)).map(i => ({ i, ...recommend(i, behind, place) })), ...listRecs]
     .sort((a, b) => (a.far ? 1 : 0) - (b.far ? 1 : 0) || b.s - a.s || cmp(a.i, b.i));
   if (place) {
-    const here = scored.filter(x => place.match(x.i)), rest = scored.filter(x => !place.match(x.i));
+    const fits = x => x.list ? x.open.some(i => place.match(i)) : place.match(x.i);
+    const here = scored.filter(fits), rest = scored.filter(x => !fits(x));
     h += here.length ? recSection(`Recommended ${c.at}`, here, 'here') : `<p class="empty small-empty">Nothing to do ${esc(c.at)} right now 🎉</p>`;
     h += recSection('Everything else', rest, 'else');
   } else h += scored.length ? recSection('Recommended', scored, 'all') : `<p class="empty">You're all caught up 🎉</p>`;
@@ -2425,7 +2463,7 @@ async function loadSharedLists() {
       sb.from('lists').select('*').eq('id', id).maybeSingle(),
       sb.from('list_members').select('user_id,name,email,avatar').eq('list_id', id).order('joined_at'),
       sb.from('list_invites').select('id,email').eq('list_id', id).is('accepted_at', null)]);
-    if (l) out.push({ id, name: l.name, kind: l.kind || 'shopping', catLabel: l.cat_label || null, catIcon: l.cat_icon || null, stores: l.stores || [], ownerId: l.owner_id, createdAt: l.created_at, members: members || [], invites: invites || [] });
+    if (l) out.push({ id, name: l.name, kind: l.kind || 'shopping', catLabel: l.cat_label || null, catIcon: l.cat_icon || null, due: l.due || null, stores: l.stores || [], ownerId: l.owner_id, createdAt: l.created_at, members: members || [], invites: invites || [] });
   }
   sharedLists = out; meta.sharedLists = out; applyCatPrefs();   // v1.49: Shared appears / goes with its lists
   for (const l of out) { const c = CATS[l.kind]; if (l.ownerId === user.id && c && (l.catLabel !== c.label || l.catIcon !== c.raw)) sb.from('lists').update({ cat_label: c.label, cat_icon: c.raw }).eq('id', l.id).then(() => {}); }   // v1.49: keep the category's name / icon current
@@ -3469,6 +3507,7 @@ document.addEventListener('click', async e => {
   else if (act === 'placepick') openPlacePicker(false);
   else if (act === 'placeyes') { meta.whereAt = Date.now(); delete meta.promptShownAt; persist(); render(); }
   else if (act === 'placeno') openPlacePicker(true);
+  else if (act === 'notnow' && listById(id)) { const l = listById(id); meta.notNow = { ...(meta.notNow || {}), [id]: today() }; persist(); render(); toast(`“${l.name}” hidden until tomorrow`, () => { delete meta.notNow[id]; persist(); render(); }); }   // v1.55
   else if (act === 'notnow') { const it = byId(id); if (it) { meta.notNow = { ...(meta.notNow || {}), [id]: today() }; persist(); render(); toast(`“${it.title}” hidden until tomorrow`, () => { delete meta.notNow[id]; persist(); render(); }); } }
   else if (act === 'recmore') { ui.recMore = { ...(ui.recMore || {}), [a.dataset.k]: !ui.recMore?.[a.dataset.k] }; render(); }
   else if (act === 'catpage') { ui.nav = 'fwd'; ui.tab = 'score'; ui.catPage = a.dataset.cat; ui.drawer = false; render(); window.scrollTo(0, 0); }

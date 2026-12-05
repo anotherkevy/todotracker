@@ -402,3 +402,7 @@ revoke all on function private.lm_left(), private.lm_joined(), private.li_list_d
 -- see it on the list's card in Shared (and can add it). The owner's app fills and refreshes them.
 alter table public.lists add column if not exists cat_label text;
 alter table public.lists add column if not exists cat_icon text;
+
+-- ── v1.55 (migration v155_list_due) ─────────────────────────────────────────
+-- A shared list's deadline. The app gives it to every open task in the list without a date.
+alter table public.lists add column if not exists due date;
