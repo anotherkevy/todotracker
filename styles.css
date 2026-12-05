@@ -1261,3 +1261,10 @@ div.nf-row { cursor: pointer; }
 .cat-info:active { background: var(--accent-soft); }
 .cat-ro .drag-handle { width: 44px; margin-right: -6px; }
 .cat-ro .cat-row-main:disabled { cursor: default; }
+
+/* ── v1.53 ───────────────────────────────────────────────────────────────── */
+/* Optional: a dashed circle and a quiet chip, no stripe; never \"From …\" or in Due */
+.item.p-optional .check { border-style: dashed; border-color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.item.p-optional.checked .check { border-style: solid; }
+.chip.opt-chip { background: transparent; border: 1px dashed color-mix(in srgb, var(--muted) 60%, transparent); color: var(--muted); padding: 0 6px; }
+.pdot-optional { border: 2px dashed var(--muted); }

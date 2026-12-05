@@ -4,6 +4,26 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.53.0',
+    date: '2026-12-04',
+    released: '2026-12-04T16:42:46-08:00',
+    highlights: [
+      'New Optional priority: nice-to-haves that never count against you',
+      'Type "camera (optional)", "climbing gear?" or "maybe…" to mark one',
+    ],
+    changes: [
+      'Priority now has an Optional choice, shown with a dashed check circle and an Optional label',
+      'Optional tasks never show as late, stay out of Due and reminders, and sit at the bottom of Recommended',
+      'An unchecked optional item doesn\'t stop a list from counting as finished; checking one off still earns points',
+      'Smart entry marks a task optional from "(optional)", a trailing "?", "maybe", "if I have time", "nice to have", "not required" and similar',
+      'App updates no longer light up the bell; they\'re still listed under Updates',
+    ],
+    shots: [
+      { src: 'whatsnew/1.53.0-rows.jpg', caption: 'Optional tasks' },
+      { src: 'whatsnew/1.53.0-typing.jpg', caption: 'Typing "Camera (optional)"' },
+    ],
+  },
+  {
     version: '1.52.0',
     date: '2026-12-04',
     released: '2026-12-04T14:27:54-08:00',

@@ -8,9 +8,10 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.52.0';
+const APP_VERSION = '1.53.0';
 const ITEM_SCHEMA = 4;
-const PRIORITIES = [['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
+const PRIORITIES = [['', 'None'], ['optional', 'Optional'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];   // v1.53: Optional = nice to do, never late
+const isOptional = i => i.priority === 'optional';
 const PREFS_ID = 'prefs'; // synced settings record (e.g. pinned lists); not a task
 // v1.41: shopping is sorted into 6 default lists (an item's `store` names its default list)
 const SHOP_LISTS = [['online', 'Online', 'globe'], ['groceries', 'Groceries', 'bag'], ['costco', 'Costco', 'box'], ['hardware', 'Hardware store', 'tools'], ['gear', 'Gear', 'backpack'], ['furniture', 'Furniture', 'sofa']];   // v1.42: line icons
@@ -548,7 +549,8 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   if (showCat && CATS[it.cat]) m.push(`<span>${CATS[it.cat].icon} ${CATS[it.cat].label}</span>`);
   if (it.cat === 'daily') { const s = streak(it); if (s) m.push(`<span>🔥 ${s} day${s > 1 ? 's' : ''}</span>`); }
   else if (dueIn && du > 0) m.push(`<span class="chip warn">${du === 1 ? 'Due tomorrow' : du <= 7 ? `Due in ${du} days` : `Due ${fmtDate(it.due)}`}</span>`);
-  else if (open || it.recur) m.push(dueChip(du, it.dueTime));
+  else if ((open || it.recur) && !(isOptional(it) && du !== null && du < 0)) m.push(dueChip(du, it.dueTime));   // v1.53: an optional task is never "From …"
+  if (isOptional(it) && open) m.unshift('<span class="chip opt-chip">Optional</span>');
   if (it.recur && it.cat !== 'daily') m.push(`<span>↻ ${esc(recurLabel(it.recur))}</span>`);
   if (it.amount) m.push(`<span>${money(it.amount)}</span>`);
   if (it.cat !== 'shopping' && !showCat && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
@@ -1301,7 +1303,8 @@ const LIST_BONUS = 20;
 // a list is finished when it has items and none is open; who checked what decides the bonus split
 function listCompletion(l) {
   if (!l || l.dflt) return null;
-  const its = listItemsOf(l); if (!its.length || its.some(isOpen)) return null;
+  const all = listItemsOf(l), its = all.filter(i => !(isOptional(i) && isOpen(i)));   // v1.53: unchecked optional items don't hold a list open
+  if (!its.length || its.some(isOpen)) return null;
   const me = user?.id || 'me', counts = {}; let lastT = '', lastBy = null;
   for (const i of its) {
     const who = l.shared ? (i.doneBy || i.createdBy || '?') : me, t = i.doneAt || i.updatedAt || '';
@@ -1617,6 +1620,7 @@ function recommend(i, behind, place) {
   if (i.pinned) s += 8;
   if (place?.match(i)) s += 25;
   const far = du !== null && du > 7 && i.cat !== 'daily';   // v1.30.4: due more than a week out → always at the bottom
+  if (isOptional(i)) return { s: s - 100, why: why.filter(w => w[0] !== 'from'), far: true };   // v1.53: optional tasks sit at the bottom
   return { s, why, far };
 }
 const suggestScore = i => recommend(i, null, null).s;
@@ -1632,7 +1636,7 @@ function suggestionsFor(where) {
 // ⏰ Due now: overdue, due today, or due tomorrow morning. No points talk here (v1.27.6)
 function attention() {
   const t = today(), tm = addDays(t, 1);
-  const open = items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && i.cat !== 'daily' && !othersShared(i) && i.due);
+  const open = items.filter(i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && i.cat !== 'daily' && !othersShared(i) && i.due && !isOptional(i));   // v1.53: optional tasks aren't "due"
   const overdue = open.filter(i => i.due < t).sort(cmp), dueToday = open.filter(i => i.due === t).sort(cmp);
   const morning = open.filter(i => i.due === tm && i.dueTime && i.dueTime <= '12:00').sort(cmp);
   return { overdue, today: dueToday, morning, all: [...overdue, ...dueToday, ...morning] };
@@ -2127,7 +2131,7 @@ function openSheet(it, isNew, opts = {}) {
     else if (p.time) chips.push(`🕒 ${fmtTime(p.time)}`);
     if (p.recur) chips.push(`↻ ${recurLabel(p.recur)}`);
     if (p.daily) chips.push('↻ every day');
-    if (p.priority) chips.push(`<span class="pchip-${p.priority}">${PRIORITIES.find(x => x[0] === p.priority)[1]} priority</span>`);
+    if (p.priority) chips.push(p.priority === 'optional' ? 'Optional' : `<span class="pchip-${p.priority}">${PRIORITIES.find(x => x[0] === p.priority)[1]} priority</span>`);
     if (p.amount != null) chips.push(money(p.amount));
     if (p.ctx?.includes('phone')) chips.push('📱 Phone');
     if (p.assignee) chips.push(`👤 ${esc(memberName(p.assignee))}`);
@@ -3122,7 +3126,7 @@ const localISO = (d, hm) => new Date(`${d}T${hm}:00`).toISOString();
 function notifFeed() {
   const out = [], t = today(), q = { ...quietPrefs(), from: dayCfg(quietPrefs(), new Date().getDay()).from };
   for (const n of serverNotifs) out.push({ id: 's-' + n.id, sid: n.id, type: 'shared', t: n.created_at, read: !!n.read_at, n });
-  const mine = i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && i.cat !== 'daily' && !i.deleted && !othersShared(i);
+  const mine = i => isOpen(i) && !hiddenNow(i) && CATS[i.cat] && i.cat !== 'daily' && !i.deleted && !othersShared(i) && !isOptional(i);   // v1.53: optional tasks don't notify
   if (nowHM() >= q.from) {   // tasks due today, from the start of your productive hours (overdue isn't mentioned)
     const due = items.filter(i => mine(i) && i.due === t).sort(cmp);
     if (due.length) out.push({ id: 'due-' + t, type: 'due', t: localISO(t, q.from), due });
@@ -3153,7 +3157,7 @@ function clearNotif(id) {
   toast('Notification cleared', () => upsertItem({ ...prefs(), notifHidden: (prefs().notifHidden || []).filter(x => x !== id) }));
 }
 const notifSeenAt = () => prefs().notifSeenAt || notifRead().before || '';
-const hasUnread = () => { try { const seen = notifSeenAt(); return notifFeed().some(x => x.t > seen); } catch { return false; } };
+const hasUnread = () => { try { const seen = notifSeenAt(); return notifFeed().some(x => x.t > seen && x.type !== 'update'); } catch { return false; } };   // v1.53: app updates never light the bell
 function markNotifsSeen() { const f = notifFeed(); if (f.length && f[0].t > notifSeenAt()) upsertItem({ ...prefs(), notifSeenAt: new Date().toISOString() }, { silent: true }); }
 // Activity milestones are written once, when they happen (positive only — never points lost)
 function recordMilestones() {

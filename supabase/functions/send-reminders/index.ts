@@ -69,7 +69,7 @@ const fmtD = (s: string) => { const [y, m, d] = s.split("-").map(Number); return
 const hasNotify = (i: any) => i.notify !== null && i.notify !== undefined && i.notify !== "";
 // deno-lint-ignore no-explicit-any
 function summarize(items: any[], date: string, firstOfDay = true) {
-  const open = items.filter((i) => !i.deleted && isTask(i) &&
+  const open = items.filter((i) => !i.deleted && isTask(i) && i.priority !== "optional" &&   // v1.53: optional tasks are never reminded about
     (i.cat === "daily" ? !(i.history || []).includes(date) : i.recur ? true : !i.done) &&
     !(i.recur && i.cat !== "daily" && i.hideUntil && date < i.hideUntil));
   const coming = firstOfDay ? open.filter((i) => i.cat !== "daily" && hasNotify(i) && i.due && Number(i.notify) > 0 && addDays(i.due, -Number(i.notify)) === date) : [];

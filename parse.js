@@ -88,7 +88,12 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
   take(/\s(!{1,3})\s*$/, () => { out.priority = 'high'; });
   take(/\b(urgent(ly)?|asap|a\.s\.a\.p\.?|high priority|top priority|important|critical)\b/i, () => { out.priority = 'high'; });
   take(/\b(medium|med|normal) priority\b/i, () => { out.priority = 'medium'; });
-  take(/\b(low priority|someday|whenever|no rush|eventually|if time)\b/i, () => { out.priority = 'low'; });
+  // v1.53: Optional — "camera (optional)", "climbing gear?", "maybe …", "if I have time", "nice to have"
+  take(/\(\s*(?:optional|opt\.?|maybe|if time|if needed|nice to have|bonus|not required|tbd)\s*\)/i, () => { out.priority = 'optional'; });
+  take(/\s*\?+(?=\s|$)/, () => { out.priority = 'optional'; });   // a question mark after the thing ("climbing gear?")
+  take(/^\s*(?:maybe|perhaps|possibly|might|optional(?:ly)?|opt)\s*[:,\-–—]?\s+(?:(?:we|i)\s+(?:should|could|can)\s+)?/i, () => { out.priority = 'optional'; });
+  take(/\b(optional|optionally|nice to have|nice-to-have|if (?:i|we) (?:have|get) (?:the )?time|if (?:there'?s )?time|if possible|if needed|if (?:i|we) need (?:it|them|to)|not required|not essential|no pressure|bonus points?|maybe|possibly|perhaps)\b/i, () => { out.priority = 'optional'; });
+  take(/\b(low priority|someday|whenever|no rush|eventually)\b/i, () => { out.priority = 'low'; });
 
   // 3. Amount
   take(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)\b/, (m, a) => { out.amount = Number(a.replace(/,/g, '')); });
