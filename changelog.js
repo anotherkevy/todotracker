@@ -4,6 +4,29 @@
 // `released` (from v1.37) is the exact time the version went out; update notifications show it.
 window.LIFETODO_CHANGELOG = [
   {
+    version: '1.54.0',
+    date: '2026-12-04',
+    released: '2026-12-04T17:21:17-08:00',
+    highlights: [
+      'Add to Favorites lives in the ⋯ and press-and-hold menus',
+      'Smart entry understands many more ways to say priority',
+      'Amounts are gone; a task\'s Details has Favorites and Pin',
+    ],
+    changes: [
+      'Categories: the ☆ by the name moved into the category\'s ⋯ menu. Lists: the ★ moved into the list\'s ⋯, which now opens a menu (List settings is in it)',
+      'Tasks no longer have a ☆ on the right. Press and hold any task (or open it and look under Details) to add it to Favorites or Pin it',
+      '"work laptop!" and "work laptop important!" are High priority and saved as "Work laptop!"',
+      'Also High: asap, right away, immediately, top priority, time sensitive, p1, (urgent), #urgent, 🚨 and ALL CAPS. "urgent: renew passport" saves as "Renew passport", while "reply to urgent email" keeps its words',
+      'Medium: "don\'t forget to…", "remember to…", "Reminder:", p2. Low: "not urgent", "no rush", "at some point", "when I get a chance", p3',
+      'The Amount ($) field is gone. A dollar figure you type stays in the name',
+    ],
+    shots: [
+      { src: 'whatsnew/1.54.0-listmenu.jpg', caption: 'List ⋯ menu' },
+      { src: 'whatsnew/1.54.0-details.jpg', caption: 'Favorites and Pin in Details' },
+      { src: 'whatsnew/1.54.0-priority.jpg', caption: '"work laptop important!"' },
+    ],
+  },
+  {
     version: '1.53.0',
     date: '2026-12-04',
     released: '2026-12-04T16:42:46-08:00',

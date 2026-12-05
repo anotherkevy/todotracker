@@ -8,7 +8,7 @@ import { parseEntry, shopListFor } from './parse.js';
 //     on load and on every pull from the cloud — nothing is ever thrown away.
 //  3. Deletes are soft (`deleted: true`) so they sync correctly across devices.
 // ─────────────────────────────────────────────────────────────────────────────
-const APP_VERSION = '1.53.0';
+const APP_VERSION = '1.54.0';
 const ITEM_SCHEMA = 4;
 const PRIORITIES = [['', 'None'], ['optional', 'Optional'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];   // v1.53: Optional = nice to do, never late
 const isOptional = i => i.priority === 'optional';
@@ -552,7 +552,6 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   else if ((open || it.recur) && !(isOptional(it) && du !== null && du < 0)) m.push(dueChip(du, it.dueTime));   // v1.53: an optional task is never "From …"
   if (isOptional(it) && open) m.unshift('<span class="chip opt-chip">Optional</span>');
   if (it.recur && it.cat !== 'daily') m.push(`<span>↻ ${esc(recurLabel(it.recur))}</span>`);
-  if (it.amount) m.push(`<span>${money(it.amount)}</span>`);
   if (it.cat !== 'shopping' && !showCat && it.ctx?.length) m.push(`<span>${it.ctx.map(c => CTX[c]?.icon || '').join('')}</span>`);
   if (it.priority) m.unshift(`<span class="vh">${it.priority[0].toUpperCase() + it.priority.slice(1)} priority</span>`);   // v1.44: the edge stripe shows priority; this is for screen readers
   if (it.refund) m.unshift(`<span class="chip refund-chip">↩︎ Refund</span>`);
@@ -564,7 +563,7 @@ function row(it, { showCat = false, inList = null, lists = false, reorder = fals
   const tail = readonly ? '' : rec ? `<button class="notnow" data-act="notnow">Not now</button>` : reorder
     ? `<span class="drag-handle" aria-label="Drag to reorder" role="button"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`
     : inList ? `<button class="rm-list" data-act="removefromlist" data-list="${inList}" aria-label="Remove from list">✕</button>`
-    : `<button class="star ${it.pinned ? 'on' : ''}" data-act="pin" aria-label="${it.pinned ? 'Remove from Favorites' : 'Add to Favorites'}">${it.pinned ? '★' : '☆'}</button>`;
+    : '';   // v1.54: no ☆ on rows — Add to Favorites is in the press-and-hold menu
   return `<div class="swipe ${reorder ? 'reorder-item' : ''} ${readonly ? 'ro' : ''}" data-id="${it.id}" ${unpin ? 'data-swipe="unpin" data-kind="task"' : ''}>${readonly ? '' : swipeBg(unpin ? 'Remove from Favorites' : 'Delete')}<div class="item ${it.priority ? 'p-' + it.priority : ''} ${it.refund ? 'refund' : ''} ${open ? '' : 'checked'} ${open && du !== null && du < 0 ? 'overdue' : ''}" data-id="${it.id}">
     ${readonly ? '<span class="ro-dot"></span>' : `<button class="check" data-act="toggle" aria-label="${open ? 'Complete' : 'Undo'}">${open ? '' : '✓'}</button>`}
     <div class="body" ${readonly ? '' : 'data-act="edit"'}>
@@ -614,9 +613,7 @@ function render() {
     <button data-tab="pinned" class="${ui.tab === 'pinned' ? 'on' : ''}"><span class="ic">★</span><span>Favorites</span></button>
     <button data-tab="score" class="${ui.tab === 'score' ? 'on' : ''}"><span class="ic">${ACTIVITY_ICON}</span><span>Activity</span></button>`;
   // List pin toggle in the app bar
-  const lp = $('#listPin'); lp.classList.toggle('hidden', !CATS[ui.tab]);
   $('#catMore').classList.toggle('hidden', !CATS[ui.tab]);   // v1.44: ⋯ category menu (Archived lists, Category settings)
-  if (CATS[ui.tab]) { const on = pinnedLists().includes(ui.tab); lp.textContent = on ? '★' : '☆'; lp.classList.toggle('on', on); lp.setAttribute('aria-label', on ? 'Remove category from Favorites' : 'Add category to Favorites'); }
   renderAvatar();
   if (ui.tab === 'notifications') markNotifsSeen();   // opening the page clears the bell dot
   $('#searchBtn')?.classList.toggle('on', ui.tab === 'search');
@@ -1193,10 +1190,6 @@ function viewCat(cat) {
     // v1.40: "All items" (was To-dos): the first 5, then Show all; add with the floating +
     h += `<div class="sec-h"><span>All items${open.length ? ` · ${open.length}` : ''}</span></div>`;
     if (!open.length) h += `<p class="empty small-empty">Nothing here yet 🎉</p>`;
-    if (cat === 'finance') {
-      const soon = open.filter(i => i.amount && i.due && daysUntil(i) <= 30).reduce((s, i) => s + Number(i.amount), 0);
-      if (soon) h += `<div class="summary"><span>Due in the next 30 days: <b>${money(soon)}</b></span></div>`;
-    }
     const ordered = [...open.filter(i => !i.due || daysUntil(i) <= 7), ...open.filter(i => i.due && daysUntil(i) > 7)];   // due soon (or undated) first, far-off last
     const more = !!ui.allItems?.[cat], shown = more ? ordered : ordered.slice(0, ALL_ITEMS_MAX);
     if (shown.length) h += `<div class="list">${shown.map(i => row(i, { lists: true })).join('')}${allItemsBtn(cat, ordered.length)}</div>`;
@@ -1432,8 +1425,8 @@ function listDetailView(l) {
   // v1.40: ring + sharing next to the title; ⋯ opens List settings (name, stores, people); no bar or share link at the bottom
   const { its, done, total } = listProgress(l), kind = listKind(l), home = listHome(l) || 'general', by = listCreator(l);
   const fav = (prefs().pinnedListIds || []).includes(l.id), tack = listTacks().includes(l.id), stores = '';   // v1.41: no store chips (default lists replace them)
-  const acts = `<button class="lv-b tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin' : 'Pin'}">${TACK_IC(tack)}</button><button class="lv-b star-btn ${fav ? 'on' : ''}" data-act="pinlistid" data-id="${l.id}" aria-label="${fav ? 'Remove from Favorites' : 'Add to Favorites'}">${fav ? '★' : '☆'}</button>`
-    + (l.dflt ? `<button class="lv-b" data-act="listmenu" data-id="${l.id}" aria-label="More">${MORE_IC}</button>` : `<button class="lv-b" data-act="editlist" data-id="${l.id}" aria-label="List settings">${MORE_IC}</button>`);
+  const acts = `<button class="lv-b tack-btn ${tack ? 'on' : ''}" data-act="tack" data-id="${l.id}" aria-pressed="${tack}" aria-label="${tack ? 'Unpin' : 'Pin'}">${TACK_IC(tack)}</button>`
+    + `<button class="lv-b" data-act="listmenu" data-id="${l.id}" aria-label="More" aria-haspopup="menu">${MORE_IC}</button>`;   // v1.54: ★ moved into ⋯
   let h = listBar(home, acts) + `<div class="ld-top"><span class="ld-ring">${listRing(done, total, 40)}</span><div class="ld-t"><h2>${l.icon ? `${l.icon} ` : ''}${esc(l.name)}</h2>
       ${l.shared ? `<div class="ld-sub">${listFaces(l)}${by ? `<span>Created by ${esc(by)}</span>` : ''}</div>` : ''}</div></div>
     <div class="sec-h"><span>Items${total ? ` · ${done} of ${total} done` : ''}</span></div>`;   // v1.46: no "+ Add items" — the + adds to this list
@@ -1896,7 +1889,10 @@ function openSheet(it, isNew, opts = {}) {
     ${it.sl && user ? assignBlock(it) : ''}
     <button type="button" class="more-toggle" data-act="moreopts">${isNew ? 'More options' : 'Details'} <span class="chev">›</span></button>
     <div class="more-opts">
-      <label data-show="finance errands shopping">Amount ($)<input type="number" step="0.01" inputmode="decimal" name="amount" value="${it.amount ?? ''}"></label>
+      <div class="tl-card act-card">
+        <div class="tl-row"><span class="ti">${STAR_SM_IC(false)}</span>Add to Favorites<input type="checkbox" name="pinned" hidden ${it.pinned ? 'checked' : ''}><button type="button" class="rg-tog ${it.pinned ? 'on' : ''}" data-tog="pinned" aria-label="Add to Favorites" aria-pressed="${!!it.pinned}"></button></div>
+        <div class="tl-row"><span class="ti">${TACK_IC(false)}</span><span class="tl-lab">Pin<small>Keeps it at the top of its category</small></span><input type="checkbox" name="tack" hidden ${taskTacks().includes(it.id) ? 'checked' : ''}><button type="button" class="rg-tog ${taskTacks().includes(it.id) ? 'on' : ''}" data-tog="tack" aria-label="Pin" aria-pressed="${taskTacks().includes(it.id)}"></button></div>
+      </div>
       <div data-hide="shopping"><div class="label">Where</div>
         <div class="chips">${Object.entries(CTX).map(([k, c]) => `<label class="pill check-pill"><input type="checkbox" name="ctx" value="${k}" ${taskCtx(it).includes(k) ? 'checked' : ''}>${c.icon} ${c.label}</label>`).join('')}</div></div>
       <label>Notes<textarea name="notes" rows="3">${esc(it.notes || '')}</textarea></label>
@@ -2078,12 +2074,13 @@ function openSheet(it, isNew, opts = {}) {
     f.assignee2.value = f.assignee2.value === b.dataset.assign ? '' : b.dataset.assign;
     f.querySelectorAll('[data-assign]').forEach(x => { const on = x.dataset.assign === f.assignee2.value; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
   });
+  f.querySelectorAll('[data-tog]').forEach(b => { b.onclick = () => { const c = f.elements[b.dataset.tog]; c.checked = !c.checked; b.classList.toggle('on', c.checked); b.setAttribute('aria-pressed', c.checked); }; });   // v1.54
   f.querySelector('[data-refund]').onclick = () => { f.refund.checked = !f.refund.checked; touched.add('refund'); updateTiles(); };   // v1.41
 
   // ── Smart entry: read list, store, refund, dates, times, priority… from the name (new items only).
   // Anything you change by hand is left alone; everything else follows what you type.
   const touched = new Set(opts.list ? ['list', 'cat'] : []);   // v1.46: opened from a list page → that list (and its category) stay picked
-  const FIELDS = ['cat', 'refund', 'priority', 'due', 'time', 'recur', 'amount', 'assignee'];
+  const FIELDS = ['cat', 'refund', 'priority', 'due', 'time', 'recur', 'assignee'];
   FIELDS.forEach(k => f.querySelectorAll(`[name=${k}]`).forEach(el => el.addEventListener('change', () => touched.add(k))));
   f.querySelectorAll('input[name=ctx]').forEach(el => el.addEventListener('change', () => touched.add('ctx')));
   const setField = (k, v) => {
@@ -2102,7 +2099,7 @@ function openSheet(it, isNew, opts = {}) {
       const d = newItem(cat, '');
       const want = { cat, refund: parsed.refund, priority: parsed.priority || '',
         due: parsed.due || d.due || '', time: parsed.time || '', recur: recurToCode(parsed.recur || d.recur),
-        amount: parsed.amount ?? '', ctx: [...new Set([...(CATS[cat]?.ctx || d.ctx || []), ...(parsed.ctx || [])])], assignee: parsed.assignee || '' };   // v1.50: the category's places, plus any detected (📱 for calls)
+        ctx: [...new Set([...(CATS[cat]?.ctx || d.ctx || []), ...(parsed.ctx || [])])], assignee: parsed.assignee || '' };   // v1.50: the category's places, plus any detected (📱 for calls)
       for (const k of [...FIELDS, 'ctx']) if (!touched.has(k)) setField(k, want[k]);
       if (!touched.has('list')) {   // v1.41: smart pick of a default shopping list
         const det = cat === 'shopping' ? (parsed.store || shopListFor(f.title.value)) : null;
@@ -2132,7 +2129,6 @@ function openSheet(it, isNew, opts = {}) {
     if (p.recur) chips.push(`↻ ${recurLabel(p.recur)}`);
     if (p.daily) chips.push('↻ every day');
     if (p.priority) chips.push(p.priority === 'optional' ? 'Optional' : `<span class="pchip-${p.priority}">${PRIORITIES.find(x => x[0] === p.priority)[1]} priority</span>`);
-    if (p.amount != null) chips.push(money(p.amount));
     if (p.ctx?.includes('phone')) chips.push('📱 Phone');
     if (p.assignee) chips.push(`👤 ${esc(memberName(p.assignee))}`);
     const box = f.querySelector('.nlp');
@@ -2153,7 +2149,7 @@ function openSheet(it, isNew, opts = {}) {
       refund: f.cat.value === 'shopping' ? (f.refund.checked || undefined) : it.refund,
       due: f.due.value || null, dueTime: f.time.value || null, recur: recurFromCode(f.recur.value),
       priority: f.priority.value || null,
-      amount: f.amount.value ? Number(f.amount.value) : null,
+      pinned: f.pinned.checked,   // v1.54: Favorites and Pin in Details (amount removed; old values stay in the data, unused)
       ...(() => { const on = [...f.querySelectorAll('input[name=ctx]:checked')].map(x => x.value), set = touched.has('ctx') || !!it.ctxSet, cc = CATS[f.cat.value]?.ctx || [];
         return { ctx: set ? on : on.filter(x => !cc.includes(x)), ctxSet: set }; })() };   // v1.50: untouched = follows its category (only extras like 📱 are stored)
     n.assignee = n.sl ? ((f.elements.assignee2 && f.elements.assignee2.value) || null) : null;
@@ -2163,6 +2159,7 @@ function openSheet(it, isNew, opts = {}) {
     n.notify = n.due && n.cat !== 'daily' && f.notify.value !== '' ? Number(f.notify.value) : null;
     if (isRepeating(n) && n.hideUntil) n.hideUntil = restingUntil(n); else delete n.hideUntil;   // re-time a resting repeat after edits
     closeSheet(); upsertItem(n);
+    { const t = taskTacks(); if (f.tack.checked !== t.includes(n.id)) upsertItem({ ...prefs(), taskTacks: f.tack.checked ? [n.id, ...t].slice(0, 200) : t.filter(x => x !== n.id) }); }
     if (f.listId.value !== listChoice0) moveToList(n.id, f.listId.value);   // v1.40 / v1.41
     else if (!isNew) touchList(listsOfItem(n.id));
     if (isNew && n.cat !== ui.tab && CATS[n.cat]) toast(`Added to ${CATS[n.cat].label}${n.store && n.cat === 'shopping' ? ` · ${n.store}` : ''}${n.refund && n.cat === 'shopping' ? ' (refund)' : ''}${n.due ? ` · ${fmtDue(n.due, n.dueTime)}` : ''}`, null, { tapTo: () => gotoItem(n.id) });
@@ -2679,7 +2676,8 @@ function openCatMenu(btn) {
   closeListMenu(); const cat = ui.tab; if (!CATS[cat]) return;
   const hasLists = cat !== 'daily', arch = hasLists ? completedLists(cat).length + leftCopies(cat).length : 0;
   const nDone = hasLists ? items.filter(i => i.cat === cat && !i.deleted && !i.hh && !isOpen(i)).length : 0;   // v1.45
-  const acts = [...(hasLists ? [['archive', 'Archived lists', arch ? `<span class="cm-n">${arch}</span>${ARCHIVE_IC}` : ARCHIVE_IC, arch ? '' : 'off'],
+  const fv = pinnedLists().includes(cat);   // v1.54: Favorites moved here from the ☆ by the title
+  const acts = [['favcat', fv ? 'Remove from Favorites' : 'Add to Favorites', STAR_SM_IC(fv), ''], ...(hasLists ? [['archive', 'Archived lists', arch ? `<span class="cm-n">${arch}</span>${ARCHIVE_IC}` : ARCHIVE_IC, arch ? '' : 'off'],
       ['donetasks', 'Completed tasks', nDone ? `<span class="cm-n">${nDone}</span>${DONE_SM_IC}` : DONE_SM_IC, nDone ? '' : 'off']] : []),
     ...(cat === 'shared' ? [] : [
     ['editcat', 'Edit category', PEN_SM_IC, ''], ['hidecat', 'Hide category', HIDE_SM_IC, ''],
@@ -2691,6 +2689,7 @@ function openCatMenu(btn) {
   wrap.addEventListener('click', e => { e.stopPropagation(); const b = e.target.closest('[data-lp]'); if (!b) return; closeListMenu();
     if (b.dataset.lp === 'archive') { ui.nav = 'fwd'; ui.archPage = cat; ui.openList = null; ui.listsPage = null; render(); window.scrollTo(0, 0); }
     else if (b.dataset.lp === 'donetasks') { ui.nav = 'fwd'; ui.donePage = cat; ui.archPage = null; ui.openList = null; ui.listsPage = null; render(); window.scrollTo(0, 0); }
+    else if (b.dataset.lp === 'favcat') togglePinList(cat);
     else if (b.dataset.lp === 'editcat') openCatEditor(cat);
     else if (b.dataset.lp === 'hidecat') toggleCategory(cat);
     else if (b.dataset.lp === 'delcat') deleteCategory(cat); });
@@ -2701,22 +2700,25 @@ const PEN_SM_IC = SM_SVG('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l
 const HIDE_SM_IC = SM_SVG('<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6 0 9.5 7 9.5 7a17 17 0 0 1-3 3.8M6.4 6.4A17 17 0 0 0 2.5 12S6 19 12 19a9.6 9.6 0 0 0 4.2-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>');
 const TRASH_SM_IC = SM_SVG('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>');
 function openListMenu(el, id, fresh = false, kind = 'list') {
-  closeListMenu(); const acts = kind === 'task' ? taskMenuActs(id) : listMenuActs(id); if (!acts.length) return;
+  closeListMenu(); const bar = el.classList?.contains('lv-b');   // v1.54: the list page's ⋯
+  let acts = kind === 'task' ? taskMenuActs(id) : listMenuActs(id); if (!acts.length) return;
+  if (kind === 'task' && !CATS[ui.tab]) acts = acts.filter(x => x[0] !== 'tack');   // v1.54: Pin (top of its category) only means something on a category page
+  if (bar) acts = acts.filter(x => x[0] !== 'tack').map(x => x[0] === 'edit' ? ['edit', 'List settings', x[2]] : x);
   try { navigator.vibrate?.(10); } catch {}
   const r = el.getBoundingClientRect(), w = Math.min(240, innerWidth - 32), mh = 52 * acts.length;
   const top = r.bottom + 10 + mh < innerHeight - 10 ? r.bottom + 10 : Math.max(10, r.top - 10 - mh), left = Math.max(16, Math.min(r.right - w, innerWidth - w - 16));
   const wrap = document.createElement('div'); wrap.id = 'lpMenu';
-  wrap.innerHTML = `<div class="cm-scrim" data-lp="close"></div><div class="cm-menu" role="menu" style="top:${top}px;left:${left}px;width:${w}px">${acts.map(([a, l, ic, cls]) => `<button type="button" role="menuitem" class="${cls || ''}" data-lp="${a || 'close'}" ${cls === 'off' ? 'disabled' : ''}><span>${esc(l)}</span>${ic}</button>`).join('')}</div>`;
-  const lift = el.cloneNode(true); lift.classList.add('cm-lift'); lift.removeAttribute('data-act');
-  Object.assign(lift.style, { top: r.top + 'px', left: r.left + 'px', width: r.width + 'px', height: r.height + 'px' });
-  wrap.insertBefore(lift, wrap.lastChild);
+  wrap.innerHTML = `<div class="cm-scrim${bar ? ' light' : ''}" data-lp="close"></div><div class="cm-menu" role="menu" style="top:${top}px;left:${left}px;width:${w}px">${acts.map(([a, l, ic, cls]) => `<button type="button" role="menuitem" class="${cls || ''}" data-lp="${a || 'close'}" ${cls === 'off' ? 'disabled' : ''}><span>${esc(l)}</span>${ic}</button>`).join('')}</div>`;
+  if (!bar) { const lift = el.cloneNode(true); lift.classList.add('cm-lift'); lift.removeAttribute('data-act');
+    Object.assign(lift.style, { top: r.top + 'px', left: r.left + 'px', width: r.width + 'px', height: r.height + 'px' });
+    wrap.insertBefore(lift, wrap.lastChild); }
   document.body.appendChild(wrap);
   if (fresh) wrap.dataset.fresh = 'hold';   // the finger lifting after a long press isn't a tap (see pointerup below)
   wrap.addEventListener('click', e => { e.stopPropagation(); const fr = wrap.dataset.fresh; if (fr === 'hold' || (fr && Date.now() - Number(fr) < 120)) return; const b = e.target.closest('[data-lp]'); if (!b) return; closeListMenu(); if (b.dataset.lp !== 'close') (kind === 'task' ? runTaskAct : runListAct)(b.dataset.lp, id); });
 }
 let lp = null;
 const lpTarget = t => !t.closest?.('.fav-sort') && (t.closest?.('[data-act=openlist][data-id], [data-act=openleft][data-id]')
-  || (CATS[ui.tab] && !t.closest?.('.check, .rm-list, .unskip, .lock, .notnow') && t.closest?.('#view .swipe:not(.ro) > .item[data-id]')));   // v1.47: Favorites uses hold-to-edit; tasks in a category have a menu
+  || (ui.tab !== 'pinned' && !t.closest?.('.check, .rm-list, .unskip, .lock, .notnow') && t.closest?.('#view .swipe:not(.ro) > .item[data-id]')));   // v1.54: every task row (Today, Search, Scheduled too), since the ☆ is gone   // v1.47: Favorites uses hold-to-edit; tasks in a category have a menu
 const lpKind = el => el.classList.contains('item') ? 'task' : 'list';
 document.addEventListener('pointerdown', e => {
   const el = lpTarget(e.target); if (!el || e.button > 0 || document.getElementById('lpMenu')) return;
@@ -3199,7 +3201,7 @@ function notifView(x) {
     return { ic: avInner(a), bg: a.bg, text, sub: `${c ? c.icon + ' ' : ''}${esc(d.list || '')}` };
   }
   if (x.type === 'due') {
-    if (x.item) return { ic: '🔔', bg: '#f2b04b', text: `“${esc(x.item.title)}” is due ${daysUntil(x.item) === 1 ? 'tomorrow' : esc(fmtDue(x.item.due))}`, sub: `${CATS[x.item.cat]?.icon || ''} ${esc(CATS[x.item.cat]?.label || '')}${x.item.amount ? ' · ' + money(x.item.amount) : ''}` };
+    if (x.item) return { ic: '🔔', bg: '#f2b04b', text: `“${esc(x.item.title)}” is due ${daysUntil(x.item) === 1 ? 'tomorrow' : esc(fmtDue(x.item.due))}`, sub: `${CATS[x.item.cat]?.icon || ''} ${esc(CATS[x.item.cat]?.label || '')}` };
     return { ic: '🔔', bg: '#f2b04b', text: x.due.length === 1 ? `“${esc(x.due[0].title)}” is due today` : `${x.due.length} tasks are due today`, sub: esc(x.due.slice(0, 3).map(i => i.title).join(' · ')) };
   }
   if (x.type === 'activity') { const r = ringById(x.ring); return { ic: '◎', bg: r?.color || '#34c759', text: x.text, sub: x.sub }; }
@@ -3315,7 +3317,7 @@ function seedDemo() {
    D('stretch', 'daily', 'Stretch 10 minutes', { history: [addDays(t, -1), addDays(t, -3)] }),
    D('yoga', 'gym', 'Yoga class', { due: addDays(t, 1), dueTime: '18:00', recur: { n: 1, unit: 'week' } }),
    D('run', 'gym', 'Evening run', { due: addDays(t, (6 - new Date().getDay() + 7) % 7 || 7) }),
-   D('card', 'finance', 'Pay credit card bill', { ctx: ['laptop', 'phone'], recur: { n: 1, unit: 'month' }, due: addDays(t, 4), amount: 240 }),
+   D('card', 'finance', 'Pay credit card bill', { ctx: ['laptop', 'phone'], recur: { n: 1, unit: 'month' }, due: addDays(t, 4) }),
    D('rebalance', 'finance', 'Rebalance investments', { recur: { n: 3, unit: 'month' }, due: addDays(t, 14) }),
    D('401k', 'finance', 'Review 401k contributions', { priority: 'low' }),
    D('resume', 'desk', 'Update resume', { priority: 'medium', pinned: true }),

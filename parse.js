@@ -84,19 +84,46 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
     if (tag.test(s)) { out.assignee = m.id; s = s.replace(tag, ' '); break; }
   }
 
-  // 2. Priority
-  take(/\s(!{1,3})\s*$/, () => { out.priority = 'high'; });
-  take(/\b(urgent(ly)?|asap|a\.s\.a\.p\.?|high priority|top priority|important|critical)\b/i, () => { out.priority = 'high'; });
-  take(/\b(medium|med|normal) priority\b/i, () => { out.priority = 'medium'; });
+  // 2. Priority (v1.54: strongest wins — high > medium > low > optional; words that tag the task are dropped from the name,
+  //    words that describe it are kept: "urgent: renew passport" → "Renew passport", "reply to urgent email" stays)
+  const RANK = { optional: 1, low: 2, medium: 3, high: 4 };
+  const setP = p => { if (!out.priority || RANK[p] > RANK[out.priority]) out.priority = p; };
+  const raw = String(input || '');
+  // ALL CAPS ("CALL THE BANK") means High; the name goes back to normal case (acronyms like DMV stay)
+  const letters = raw.replace(/[^a-z]/gi, '');
+  if (letters.length >= 6 && /\s/.test(raw.trim()) && letters === letters.toUpperCase()) { setP('high'); s = s.toLowerCase(); out.__caps = true; }
+  // "!" at the end means High, and stays on the name ("work laptop!" / "work laptop important!" → "Work laptop!")
+  let bang = '';
+  take(/\s*(!+)\s*$/, (m, b) => { setP('high'); bang = b.length > 3 ? '!!!' : b; });
+  take(/\s*(?:‼️?|❗️?|❕|🚨|🔥|⚠️?)+\s*/g, () => { setP('high'); });
+  // tags: "(urgent)", "[p1]", "#important", "priority: high", "p2", "pri 3", "(low)", "[med]"
+  const LV = { high: 'high', hi: 'high', urgent: 'high', important: 'high', critical: 'high', asap: 'high', p1: 'high', '1': 'high',
+    medium: 'medium', med: 'medium', normal: 'medium', mid: 'medium', p2: 'medium', '2': 'medium', low: 'low', lo: 'low', p3: 'low', '3': 'low' };
+  take(/[([]\s*(high|hi|urgent|important|critical|asap|p1|medium|med|normal|mid|p2|low|lo|p3)(?:\s+pri(?:ority)?)?\s*[)\]]/i, (m, w) => { setP(LV[w.toLowerCase()]); });
+  take(/(?:^|\s)#(urgent|important|critical|asap|high|p1|medium|med|p2|low|p3)\b/i, (m, w) => { setP(LV[w.toLowerCase()]); });
+  take(/\b(?:pri(?:ority)?|prio)\s*[:=]?\s*(high|hi|medium|med|normal|low|lo|1|2|3)\b/i, (m, w) => { setP(LV[w.toLowerCase()]); });
+  take(/\b(p[123])\b/i, (m, w) => { setP(LV[w.toLowerCase()]); });
+  // Low, said as "not urgent" etc. — checked before the High words so "urgent" in it doesn't count
+  take(/\b(not (?:urgent|important|a priority|pressing|time.sensitive)|low[- ]pri(?:ority)?|lowpri|no rush|no hurry|someday|some day|one day|whenever(?: i (?:can|get (?:a chance|around to it)))?|when i (?:can|get (?:a chance|around to it|time))|at some point|eventually|backlog|when convenient|low prio)\b/i, () => { setP('low'); });
+  // High
+  take(/\b(asap|a\.s\.a\.p\.?|as soon as possible|right away|right now|immediately|high[- ]priority|top priority|highest priority|time[- ]sensitive|must do|must-do|do not miss|don'?t miss)\b/i, () => { setP('high'); });
+  take(/\bfirst thing(?: in the morning)?\b/i, () => { setP('high'); out.time ||= '09:00'; });   // "first thing tomorrow" = High, 9 am
+  const HI = 'urgent(?:ly)?|important|critical|emergency|crucial|vital|priority';
+  take(new RegExp(`^\\s*(${HI})\\s*(?:[:\\-–—,]+\\s*|\\s+(?=\\S))`, 'i'), (m, w) => {   // at the start: dropped when followed by ":" / "-" or written in caps
+    setP('high'); if (!/[:\-–—,]/.test(m) && !/^[A-Z]+$/.test(w) && !out.__caps) return false;
+  });
+  take(new RegExp(`\\s*[,\\-–—:;]*\\s*\\b(${HI})\\s*$`, 'i'), () => { setP('high'); });   // at the end: a tag, dropped
+  if (new RegExp(`\\b(${HI.replace('|priority', '')})\\b`, 'i').test(s)) setP('high');   // in the middle ("reply to urgent email"): kept in the name
+  // Medium
+  take(/\b(medium|med|normal|mid)[- ]pri(?:ority)?\b|\bsoonish\b/i, () => { setP('medium'); });
+  take(/^\s*(?:(?:please|pls|plz)\s+)?(?:don'?t|do not|dont)\s+forget\s+(?:to\s+|the\s+|about\s+(?:the\s+)?)?|^\s*(?:(?:please|pls|plz)\s+)?remember\s+to\s+|^\s*reminder\s*[:\-–—]\s*/i, () => { setP('medium'); });
   // v1.53: Optional — "camera (optional)", "climbing gear?", "maybe …", "if I have time", "nice to have"
-  take(/\(\s*(?:optional|opt\.?|maybe|if time|if needed|nice to have|bonus|not required|tbd)\s*\)/i, () => { out.priority = 'optional'; });
-  take(/\s*\?+(?=\s|$)/, () => { out.priority = 'optional'; });   // a question mark after the thing ("climbing gear?")
-  take(/^\s*(?:maybe|perhaps|possibly|might|optional(?:ly)?|opt)\s*[:,\-–—]?\s+(?:(?:we|i)\s+(?:should|could|can)\s+)?/i, () => { out.priority = 'optional'; });
-  take(/\b(optional|optionally|nice to have|nice-to-have|if (?:i|we) (?:have|get) (?:the )?time|if (?:there'?s )?time|if possible|if needed|if (?:i|we) need (?:it|them|to)|not required|not essential|no pressure|bonus points?|maybe|possibly|perhaps)\b/i, () => { out.priority = 'optional'; });
-  take(/\b(low priority|someday|whenever|no rush|eventually)\b/i, () => { out.priority = 'low'; });
+  take(/\(\s*(?:optional|opt\.?|maybe|if time|if needed|nice to have|bonus|not required|tbd)\s*\)/i, () => { setP('optional'); });
+  take(/\s*\?+(?=\s|$)/, () => { setP('optional'); });   // a question mark after the thing ("climbing gear?")
+  take(/^\s*(?:maybe|perhaps|possibly|might|optional(?:ly)?|opt)\s*[:,\-–—]?\s+(?:(?:we|i)\s+(?:should|could|can)\s+)?/i, () => { setP('optional'); });
+  take(/\b(optional|optionally|nice to have|nice-to-have|if (?:i|we) (?:have|get) (?:the )?time|if (?:there'?s )?time|if possible|if needed|if (?:i|we) need (?:it|them|to)|not required|not essential|no pressure|bonus points?|maybe|possibly|perhaps)\b/i, () => { setP('optional'); });
 
-  // 3. Amount
-  take(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)\b/, (m, a) => { out.amount = Number(a.replace(/,/g, '')); });
+  // 3. Amount — removed in v1.54 ("$120" stays in the name as typed)
 
   // 4. Repeats
   take(/\b(every ?day|daily|each day|every morning|every night|nightly|each morning|each night)\b/i, () => { out.daily = true; });
@@ -289,7 +316,10 @@ export function parseEntry(input, { now = new Date(), stores = [], members = [] 
   t = t.replace(/\s+/g, ' ').replace(/^[\s,;:.\-–—]+/, '').trim();
   for (let i = 0; i < 3; i++) t = t.replace(/\s*\b(by|on|at|from|for|due|before|until|til|till|in|the|to|and|this|next|every)\s*$/i, '').replace(/^\s*(to|and)\s+/i, '').replace(/[\s,;:.-]+$/, '').trim();
   if (!t && storeText) t = storeText;   // v1.51: "grocery run saturday" keeps a name
-  out.title = t ? cap(t) : '';
+  if (!t && out.priority) t = raw.trim().replace(/[!?]+$/, '');   // v1.54: the whole entry was a priority word ("important") — keep it as the name
+  if (out.__caps) t = t.replace(/\b(dmv|irs|usps|ups|tsa|atm|id|pto|hsa|fsa|ira|401k|cvs|ikea|rei|tv|ac|hvac|ssn|dds|pdf|ceo|hr|uk|nyc|sf)\b/gi, w => w.toUpperCase());
+  delete out.__caps;
+  out.title = t ? cap(t) + bang : '';
   out.changed = out.title !== String(input || '').trim();
   return out;
 }
